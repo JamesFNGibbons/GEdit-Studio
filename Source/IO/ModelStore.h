@@ -35,8 +35,10 @@ namespace gedit::io
     name only ("scnet-xl-ihf.onnx"), never by a path, so nothing outside the folder can be read or
     written through a store.
 
-    Deliberately minimal: downloading, verifying and listing models is the model manager's job
-    (issue #36). Writes go through AtomicFileWriter. Holds no state beyond the folder, so every method
+    A model can come with siblings that belong to it and go with it when it is removed: "<name>.part"
+    (a download in progress, see Downloader), "<name>.data" (ONNX external weights) and
+    "<stem>.json" (a spec file). Downloading lives in Downloader and engine::ModelInstallJob. Writes
+    go through AtomicFileWriter. Holds no state beyond the folder, so every method
     may be called from any thread except the audio thread. */
 class ModelStore
 {
@@ -67,6 +69,38 @@ public:
     /** Saves `data` as the model `fileName`, atomically, replacing any model of that name. Any thread
         except the audio thread. */
     juce::Result write(const juce::String& fileName, const juce::MemoryBlock& data) const;
+
+    /** The partial download of `fileName` ("<fileName>.part"), or an empty File for an invalid name.
+        Any thread except the audio thread. */
+    juce::File getPartFile(const juce::String& fileName) const;
+
+    /** True if a download of `fileName` was started but hasn't finished (its .part exists). Any thread
+        except the audio thread. */
+    bool hasPartialDownload(const juce::String& fileName) const;
+
+    /** Deletes model `fileName` and its siblings (.part, .data and .json). Succeeds if none of them
+        exist. Any thread except the audio thread. */
+    juce::Result remove(const juce::String& fileName) const;
+
+    /** Bytes used by model `fileName` and its siblings (0 if none exist or the name is invalid). Any
+        thread except the audio thread. */
+    juce::int64 getSizeOnDisk(const juce::String& fileName) const;
+
+    /** Bytes used by every file in the folder. Any thread except the audio thread. */
+    juce::int64 getTotalSize() const;
+
+    /** Bytes free on the disk the folder is on (or would be on, before it exists); 0 if unknown. Any
+        thread except the audio thread. */
+    juce::int64 getFreeSpace() const;
+
+    /** The models in the folder, by file name, sorted: every file that isn't another model's sibling,
+        plus models with only a partial download. Hidden files are skipped. Any thread except the audio
+        thread. */
+    juce::StringArray getModelFileNames() const;
+
+    /** The files that belong to model `fileName`: the model itself, then its siblings (they may not
+        exist). Empty for an invalid name. Any thread. */
+    juce::Array<juce::File> getFilesFor(const juce::String& fileName) const;
 
     /** Reads any model file into memory (e.g. one the user picked). Any thread except the audio
         thread. */

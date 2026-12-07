@@ -180,6 +180,55 @@ constexpr float settingsTextHeight = 13.0f;
 constexpr float settingsHintHeight = 11.5f; // the dim explanation under a control
 constexpr float settingsIconSize = 15.0f;
 
+// --- Stems setup wizard -------------------------------------------------------------------------
+// UI/Stems/StemsSetupWizard: the first-run flow that downloads the separation models. Centred
+// cards on a dark backdrop, a step indicator at the top, progress rings for the downloads.
+inline const juce::Colour wizardBackground{0xff17191d};
+inline const juce::Colour wizardGlow{0x14ffa53d}; // a soft accent glow behind the illustration
+inline const juce::Colour card{0xff202328};       // quality cards, the download list
+inline const juce::Colour cardHover{0xff262a30};
+inline const juce::Colour cardOutline{0xff30353c};
+inline const juce::Colour cardDivider{0xff2a2e34};
+inline const juce::Colour stepTodo{0xff3a3f46};      // step indicator: steps still to come
+inline const juce::Colour progressTrack{0x1affffff}; // the unfilled part of a ring or bar
+inline const juce::Colour success{0xff6fdc8c};       // installed, done
+inline const juce::Colour danger{0xffff5a5a};        // errors, destructive actions
+inline const juce::Colour dangerFaint{0x26ff5a5a};
+inline const juce::Colour illustrationMix{0xffc9ced6}; // the full mix before it splits
+// Stem colours, shared by everything that shows stems.
+inline const juce::Colour stemVocals{0xff5ec8f2};
+inline const juce::Colour stemDrums{0xffffa53d};
+inline const juce::Colour stemBass{0xffb18cff};
+inline const juce::Colour stemOther{0xff6fdc8c};
+constexpr int wizardMaxWidth = 640; // the content column
+constexpr int wizardPadding = 28;
+constexpr int wizardStepperHeight = 22;
+constexpr int wizardButtonHeight = 32;
+constexpr int wizardButtonWidth = 120;
+constexpr int wizardPrimaryButtonWidth = 196;
+constexpr int wizardButtonGap = 10;
+constexpr int wizardCardHeight = 214;
+constexpr int wizardCardGap = 16;
+constexpr int wizardModelRowHeight = 50;
+constexpr int wizardIllustrationHeight = 150;
+constexpr float wizardTitleHeight = 26.0f;
+constexpr float wizardTextHeight = 14.0f;
+constexpr float wizardSmallHeight = 11.5f;
+constexpr float wizardLabelHeight = 10.0f; // small caps labels ("DOWNLOAD")
+constexpr float cardRadius = 8.0f;
+constexpr float progressRingSize = 104.0f;
+constexpr float progressRingThickness = 7.0f;
+constexpr float progressRingSmallSize = 24.0f;
+constexpr float progressRingSmallThickness = 2.5f;
+
+// --- Settings > Models ---------------------------------------------------------------------------
+// UI/Settings/ModelsSettingsPage: the models folder, the disk they use and a row per model.
+constexpr int modelsRowHeight = 50;
+constexpr int modelsDiskBarHeight = 8;
+constexpr int modelsButtonWidth = 86;
+constexpr int modelsButtonHeight = 24;
+constexpr int modelsStatusWidth = 92;
+
 inline juce::Font font(float height = 13.0f, bool bold = false)
 {
     return juce::Font(juce::FontOptions(height, bold ? juce::Font::bold : juce::Font::plain));

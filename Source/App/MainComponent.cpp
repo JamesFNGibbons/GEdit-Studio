@@ -23,8 +23,11 @@
 #include "MainComponent.h"
 
 #include "Core/TimeFormat.h"
+#include "Engine/ModelInstallJob.h"
+#include "IO/ModelStore.h"
 #include "UI/Settings/AudioSettingsPage.h"
 #include "UI/Settings/GeneralSettingsPage.h"
+#include "UI/Settings/ModelsSettingsPage.h"
 #include "UI/Theme.h"
 
 namespace gedit::app
@@ -821,13 +824,39 @@ void MainComponent::showSettings(const juce::String& pageId)
 {
     if (settingsWindow == nullptr)
     {
-        // Every page, in sidebar order. Later releases add theirs here (e.g. v1.2's "models").
+        // Every page, in sidebar order.
         settingsWindow = std::make_unique<ui::SettingsWindow>();
 
         auto general = std::make_unique<ui::GeneralSettingsPage>(settings);
         general->onAutosaveChanged = [this](int seconds) { setAutosaveInterval(seconds); };
         settingsWindow->addPage(std::move(general));
         settingsWindow->addPage(std::make_unique<ui::AudioSettingsPage>(engine.getDeviceManager()));
+
+        // The models' catalogue comes from ai::ModelCatalogue once separation lands (setCatalogue per
+        // quality); until then the page lists whatever is in the folder.
+        auto models = std::make_unique<ui::ModelsSettingsPage>(io::ModelStore::getDefaultFolder());
+        models->onOpenWizard = [this] { showSection(ui::Section::stems); };
+        models->onDownloadRequested = [this, page = juce::Component::SafePointer<ui::ModelsSettingsPage>(models.get())](
+                                          const ai::ModelInfo& model)
+        {
+            auto job = std::make_unique<engine::ModelInstallJob>(std::vector<ai::ModelInfo>{model}, io::ModelStore());
+            const auto fileName = model.fileName;
+            job->onProgress = [page, fileName](int, float progress, double, const juce::String&)
+            {
+                if (page != nullptr)
+                    page->setDownloadProgress(fileName, progress);
+            };
+            job->onFinished = [page, fileName](const juce::Result&)
+            {
+                if (page == nullptr)
+                    return;
+                page->setDownloadProgress(fileName, -1.0f);
+                page->refresh();
+            };
+            page->setDownloadProgress(fileName, 0.0f);
+            engine::ModelInstallJob::start(jobQueue, std::move(job));
+        };
+        settingsWindow->addPage(std::move(models));
     }
     settingsWindow->showPage(pageId, this);
 }

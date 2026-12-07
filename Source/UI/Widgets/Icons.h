@@ -139,7 +139,35 @@ inline juce::Path sliders()
     return p;
 }
 
-/** The icon called `name` ("speaker", "sliders"), or an empty path for an unknown name. Settings
+/** Three stacked layers, like a stack of model weights (Settings > Models). */
+inline juce::Path layers()
+{
+    juce::Path p;
+    auto addLayer = [&p](float y, bool filled)
+    {
+        juce::Path diamond;
+        diamond.startNewSubPath(0.5f, y);
+        diamond.lineTo(1.0f, y + 0.22f);
+        diamond.lineTo(0.5f, y + 0.44f);
+        diamond.lineTo(0.0f, y + 0.22f);
+        diamond.closeSubPath();
+        if (filled)
+            p.addPath(diamond);
+        else
+        {
+            juce::Path stroked;
+            juce::PathStrokeType(0.08f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)
+                .createStrokedPath(stroked, diamond);
+            p.addPath(stroked);
+        }
+    };
+    addLayer(0.56f, false);
+    addLayer(0.33f, false);
+    addLayer(0.06f, true);
+    return p;
+}
+
+/** The icon called `name` ("speaker", "sliders", "layers"), or an empty path for an unknown name. Settings
     pages name their sidebar icon this way; add new icons here. */
 inline juce::Path byName(const juce::String& name)
 {
@@ -147,6 +175,8 @@ inline juce::Path byName(const juce::String& name)
         return speaker();
     if (name == "sliders")
         return sliders();
+    if (name == "layers")
+        return layers();
     return {};
 }
 
