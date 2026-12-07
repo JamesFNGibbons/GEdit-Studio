@@ -4,14 +4,508 @@
 namespace gedit
 {
 
-MainComponent::MainComponent() { setSize(1400, 860); }
-
-void MainComponent::paint(juce::Graphics& g)
+// =============================================================================================
+/** A thin draggable bar between two panels. Reports the drag delta in pixels. */
+class MainComponent::Divider : public juce::Component
 {
-    g.fillAll(theme::background);
-    g.setColour(theme::textDim);
-    g.setFont(theme::font(14.0f));
-    g.drawText("GEdit Studio", getLocalBounds(), juce::Justification::centred);
+public:
+    explicit Divider(bool isVertical) : vertical(isVertical)
+    {
+        setMouseCursor(vertical ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::UpDownResizeCursor);
+    }
+
+    std::function<void()> onDragStart;
+    std::function<void(int)> onDrag;
+
+    void paint(juce::Graphics& g) override { g.fillAll(isMouseOverOrDragging() ? theme::controlHover : theme::background); }
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { repaint(); }
+    void mouseDown(const juce::MouseEvent&) override { if (onDragStart) onDragStart(); }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (onDrag)
+            onDrag(vertical ? e.getDistanceFromDragStartX() : e.getDistanceFromDragStartY());
+    }
+
+private:
+    bool vertical;
+};
+
+// =============================================================================================
+MainComponent::MainComponent()
+{
+    setLookAndFeel(&lookAndFeel);
+    juce::LookAndFeel::setDefaultLookAndFeel(&lookAndFeel);
+
+    for (auto* c : std::initializer_list<juce::Component*>{&controlBar, &browser, &arrangement, &detail, &statusBar})
+        addAndMakeVisible(c);
+
+    browserDivider = std::make_unique<Divider>(true);
+    detailDivider = std::make_unique<Divider>(false);
+    addAndMakeVisible(*browserDivider);
+    addAndMakeVisible(*detailDivider);
+
+    browserDivider->onDragStart = [this] { panelSizeAtDragStart = browserWidth; };
+    browserDivider->onDrag = [this](int dx)
+    {
+        browserWidth = juce::jlimit(160, juce::jmax(160, getWidth() / 2), panelSizeAtDragStart + dx);
+        resized();
+    };
+    detailDivider->onDragStart = [this] { panelSizeAtDragStart = detailHeight; };
+    detailDivider->onDrag = [this](int dy)
+    {
+        detailHeight = juce::jlimit(ClipDetailView::minimumHeight, juce::jmax(ClipDetailView::minimumHeight, getHeight() / 2), panelSizeAtDragStart - dy);
+        resized();
+    };
+
+    controlBar.onPlay = [this] { play(true); };
+    controlBar.onStop = [this] { stop(); };
+    browser.onFileChosen = [this](const juce::File& f) { loadFile(f); };
+    arrangement.onFileDropped = [this](const juce::File& f) { loadFile(f); };
+
+    edit.addListener(this);
+    editorState.addChangeListener(this);
+
+    commandManager.registerAllCommandsForTarget(this);
+    commandManager.setFirstCommandTarget(this);
+    addKeyListener(commandManager.getKeyMappings());
+    setApplicationCommandManagerToWatch(&commandManager);
+
+   #if JUCE_MAC
+    juce::MenuBarModel::setMacMainMenu(this);
+   #endif
+
+    setWantsKeyboardFocus(true);
+    setSize(1440, 880);
+    updateTitle();
+}
+
+MainComponent::~MainComponent()
+{
+   #if JUCE_MAC
+    juce::MenuBarModel::setMacMainMenu(nullptr);
+   #endif
+    editorState.removeChangeListener(this);
+    edit.removeListener(this);
+    engine.stop();
+    juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
+    setLookAndFeel(nullptr);
+}
+
+// --- layout ---------------------------------------------------------------------------------
+void MainComponent::paint(juce::Graphics& g) { g.fillAll(theme::background); }
+
+void MainComponent::resized()
+{
+    auto area = getLocalBounds();
+    controlBar.setBounds(area.removeFromTop(theme::controlBarHeight));
+    statusBar.setBounds(area.removeFromBottom(theme::statusBarHeight));
+    area.reduce(theme::panelGap, theme::panelGap);
+
+    browser.setVisible(browserVisible);
+    browserDivider->setVisible(browserVisible);
+    if (browserVisible)
+    {
+        browser.setBounds(area.removeFromLeft(browserWidth));
+        browserDivider->setBounds(area.removeFromLeft(theme::panelGap * 2));
+    }
+
+    detail.setVisible(detailVisible);
+    detailDivider->setVisible(detailVisible);
+    if (detailVisible)
+    {
+        detail.setBounds(area.removeFromBottom(detailHeight));
+        detailDivider->setBounds(area.removeFromBottom(theme::panelGap * 2));
+    }
+
+    arrangement.setBounds(area);
+}
+
+// --- loading --------------------------------------------------------------------------------
+void MainComponent::loadFile(const juce::File& file)
+{
+    if (!engine.loadSource(file))
+    {
+        statusBar.setMessage("Couldn't open " + file.getFileName());
+        return;
+    }
+
+    thumbnail.setSource(file);
+    editorState.clearClipSelection();
+    editorState.setTimeSelection(std::nullopt);
+    editorState.setInsertMarkerBeats(0.0);
+    if (!edit.getClips().empty())
+        editorState.selectClip(edit.getClips().front().id);
+
+    arrangement.zoomToFit();
+    updateTitle();
+    statusBar.setMessage("Loaded " + file.getFileName());
+}
+
+void MainComponent::openFileChooser()
+{
+    fileChooser = std::make_unique<juce::FileChooser>("Open audio file",
+                                                      juce::File::getSpecialLocation(juce::File::userMusicDirectory),
+                                                      engine.getFormatManager().getWildcardForAllFormats());
+
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [this](const juce::FileChooser& fc)
+                             {
+                                 if (fc.getResult().existsAsFile())
+                                     loadFile(fc.getResult());
+                             });
+}
+
+void MainComponent::updateTitle()
+{
+    const auto name = edit.hasSource() ? edit.getSourceFile().getFileNameWithoutExtension() + " - GEdit Studio"
+                                       : juce::String("GEdit Studio");
+    if (onTitleChanged)
+        onTitleChanged(name);
+}
+
+// --- transport ------------------------------------------------------------------------------
+// Ableton-style: Space plays from the insert marker and, on stop, the playhead returns there.
+// Shift+Space continues from wherever playback stopped.
+void MainComponent::play(bool fromInsertMarker)
+{
+    if (fromInsertMarker)
+        engine.setPositionBeats(editorState.getInsertMarkerBeats());
+    engine.play();
+}
+
+void MainComponent::stop()
+{
+    engine.stop();
+    engine.setPositionBeats(editorState.getInsertMarkerBeats());
+}
+
+void MainComponent::togglePlayback(bool fromInsertMarker)
+{
+    if (engine.isPlaying())
+    {
+        engine.stop();
+        if (fromInsertMarker)
+            engine.setPositionBeats(editorState.getInsertMarkerBeats());
+    }
+    else
+    {
+        play(fromInsertMarker);
+    }
+}
+
+// --- editing --------------------------------------------------------------------------------
+std::optional<BeatRange> MainComponent::getActionRange() const
+{
+    if (const auto& sel = editorState.getTimeSelection())
+        return sel;
+
+    std::optional<BeatRange> range;
+    for (const auto& id : editorState.getSelectedClips())
+    {
+        if (const auto* c = edit.findClip(id))
+        {
+            const auto r = edit.getClipRange(*c);
+            range = range ? BeatRange{juce::jmin(range->start, r.start), juce::jmax(range->end, r.end)} : r;
+        }
+    }
+    return range;
+}
+
+void MainComponent::split()
+{
+    if (const auto& sel = editorState.getTimeSelection())
+    {
+        edit.splitRange(*sel);
+        statusBar.setMessage("Split at selection");
+    }
+    else if (edit.splitAt(editorState.getInsertMarkerBeats()))
+    {
+        statusBar.setMessage("Split clip");
+    }
+}
+
+void MainComponent::deleteSelection()
+{
+    if (const auto& sel = editorState.getTimeSelection())
+        edit.clearRange(*sel);
+    else if (!editorState.getSelectedClips().isEmpty())
+        edit.deleteClips(editorState.getSelectedClips());
+    else
+        return;
+
+    editorState.clearClipSelection();
+}
+
+void MainComponent::deleteTime()
+{
+    if (const auto range = getActionRange())
+    {
+        edit.deleteTime(*range);
+        editorState.clearClipSelection();
+        editorState.setTimeSelection(BeatRange{range->start, range->start});
+        editorState.setInsertMarkerBeats(range->start);
+        statusBar.setMessage("Deleted time");
+    }
+}
+
+void MainComponent::duplicate()
+{
+    if (const auto range = getActionRange())
+    {
+        edit.duplicateTime(*range);
+        // Like Ableton, the selection moves onto the copy so Cmd+D repeats it again.
+        const BeatRange copy{range->end, range->end + range->length()};
+        editorState.clearClipSelection();
+        editorState.setTimeSelection(copy);
+        statusBar.setMessage("Duplicated time");
+    }
+}
+
+void MainComponent::insertSilence()
+{
+    if (const auto range = getActionRange())
+        edit.insertSilence(*range);
+}
+
+void MainComponent::loopSelection()
+{
+    if (const auto range = getActionRange())
+        edit.setLoop({*range, true});
+}
+
+void MainComponent::selectAll()
+{
+    editorState.setTimeSelection(BeatRange{0.0, edit.getLengthBeats()});
+    juce::Array<juce::Uuid> ids;
+    for (const auto& c : edit.getClips())
+        ids.add(c.id);
+    editorState.setSelectedClips(ids);
+}
+
+void MainComponent::editChanged()
+{
+    // Drop selections that refer to clips undo/delete removed.
+    juce::Array<juce::Uuid> alive;
+    for (const auto& id : editorState.getSelectedClips())
+        if (edit.findClip(id) != nullptr)
+            alive.add(id);
+    if (alive.size() != editorState.getSelectedClips().size())
+        editorState.setSelectedClips(alive);
+
+    commandManager.commandStatusChanged();
+}
+
+void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandManager.commandStatusChanged(); }
+
+// --- commands -------------------------------------------------------------------------------
+void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
+{
+    commands.addArray({cmdOpen, cmdPlayStop, cmdContinue, cmdSplit, cmdDelete, cmdDeleteTime, cmdDuplicate,
+                       cmdInsertSilence, cmdLoopSelection, cmdToggleLoop, cmdSelectAll, cmdDeselect, cmdUndo,
+                       cmdRedo, cmdZoomIn, cmdZoomOut, cmdZoomFit, cmdToggleBrowser, cmdToggleDetail,
+                       cmdToggleFollow, cmdToggleMetronome, cmdSearch});
+}
+
+void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
+{
+    using KP = juce::KeyPress;
+    using MK = juce::ModifierKeys;
+    const auto cmd = MK::commandModifier;
+    const bool hasSource = edit.hasSource();
+    const bool hasRange = getActionRange().has_value();
+
+    switch (id)
+    {
+        case cmdOpen:
+            info.setInfo("Open Audio File...", "Open an audio file to edit", "File", 0);
+            info.addDefaultKeypress('o', cmd);
+            break;
+        case cmdPlayStop:
+            info.setInfo(engine.isPlaying() ? "Stop" : "Play", "Play from the insert marker / stop", "Transport", 0);
+            info.addDefaultKeypress(KP::spaceKey, 0);
+            break;
+        case cmdContinue:
+            info.setInfo("Continue Play", "Continue from where playback stopped", "Transport", 0);
+            info.addDefaultKeypress(KP::spaceKey, MK::shiftModifier);
+            break;
+        case cmdSplit:
+            info.setInfo("Split", "Split the clip at the insert marker or selection edges", "Edit", 0);
+            info.addDefaultKeypress('e', cmd);
+            info.setActive(hasSource);
+            break;
+        case cmdDelete:
+            info.setInfo("Delete", "Delete the selected clips or clear the selected time", "Edit", 0);
+            info.addDefaultKeypress(KP::deleteKey, 0);
+            info.addDefaultKeypress(KP::backspaceKey, 0);
+            info.setActive(hasRange);
+            break;
+        case cmdDeleteTime:
+            info.setInfo("Delete Time", "Remove the selected time and close the gap", "Edit", 0);
+            info.addDefaultKeypress(KP::deleteKey, cmd | MK::shiftModifier);
+            info.addDefaultKeypress(KP::backspaceKey, cmd | MK::shiftModifier);
+            info.setActive(hasRange);
+            break;
+        case cmdDuplicate:
+            info.setInfo("Duplicate", "Repeat the selection straight after itself", "Edit", 0);
+            info.addDefaultKeypress('d', cmd);
+            info.setActive(hasRange);
+            break;
+        case cmdInsertSilence:
+            info.setInfo("Insert Silence", "Insert empty time the length of the selection", "Edit", 0);
+            info.addDefaultKeypress('i', cmd);
+            info.setActive(hasRange);
+            break;
+        case cmdLoopSelection:
+            info.setInfo("Loop Selection", "Set the loop to the selection and switch it on", "Edit", 0);
+            info.addDefaultKeypress('l', cmd);
+            info.setActive(hasRange);
+            break;
+        case cmdToggleLoop:
+            info.setInfo("Loop", "Switch the loop on or off", "Transport", 0);
+            info.setTicked(edit.getLoop().enabled);
+            info.addDefaultKeypress('l', cmd | MK::shiftModifier);
+            break;
+        case cmdSelectAll:
+            info.setInfo("Select All", "Select the whole arrangement", "Edit", 0);
+            info.addDefaultKeypress('a', cmd);
+            break;
+        case cmdDeselect:
+            info.setInfo("Deselect", "Clear the selection", "Edit", 0);
+            info.addDefaultKeypress(KP::escapeKey, 0);
+            break;
+        case cmdUndo:
+            info.setInfo("Undo " + edit.getUndoManager().getUndoDescription(), "Undo", "Edit", 0);
+            info.addDefaultKeypress('z', cmd);
+            info.setActive(edit.getUndoManager().canUndo());
+            break;
+        case cmdRedo:
+            info.setInfo("Redo " + edit.getUndoManager().getRedoDescription(), "Redo", "Edit", 0);
+            info.addDefaultKeypress('z', cmd | MK::shiftModifier);
+            info.addDefaultKeypress('y', cmd);
+            info.setActive(edit.getUndoManager().canRedo());
+            break;
+        case cmdZoomIn:
+            info.setInfo("Zoom In", "Zoom the arrangement in", "View", 0);
+            info.addDefaultKeypress('=', 0);
+            info.addDefaultKeypress('+', 0);
+            break;
+        case cmdZoomOut:
+            info.setInfo("Zoom Out", "Zoom the arrangement out", "View", 0);
+            info.addDefaultKeypress('-', 0);
+            break;
+        case cmdZoomFit:
+            info.setInfo("Zoom to Fit", "Show the whole arrangement", "View", 0);
+            info.addDefaultKeypress('z', MK::shiftModifier);
+            break;
+        case cmdToggleBrowser:
+            info.setInfo("Browser", "Show or hide the browser", "View", 0);
+            info.setTicked(browserVisible);
+            info.addDefaultKeypress('b', cmd | MK::altModifier);
+            break;
+        case cmdToggleDetail:
+            info.setInfo("Clip Detail", "Show or hide the clip detail view", "View", 0);
+            info.setTicked(detailVisible);
+            info.addDefaultKeypress('l', cmd | MK::altModifier);
+            break;
+        case cmdToggleFollow:
+            info.setInfo("Follow Playhead", "Scroll the arrangement to follow playback", "View", 0);
+            info.setTicked(editorState.isFollowEnabled());
+            info.addDefaultKeypress('f', cmd | MK::shiftModifier);
+            break;
+        case cmdToggleMetronome:
+            info.setInfo("Metronome", "Click on every beat during playback", "Transport", 0);
+            info.setTicked(engine.isMetronomeEnabled());
+            info.addDefaultKeypress('m', cmd | MK::shiftModifier);
+            break;
+        case cmdSearch:
+            info.setInfo("Search Browser", "Search for audio files", "View", 0);
+            info.addDefaultKeypress('f', cmd);
+            break;
+        default:
+            break;
+    }
+}
+
+bool MainComponent::perform(const InvocationInfo& info)
+{
+    switch (info.commandID)
+    {
+        case cmdOpen: openFileChooser(); break;
+        case cmdPlayStop: togglePlayback(true); break;
+        case cmdContinue: togglePlayback(false); break;
+        case cmdSplit: split(); break;
+        case cmdDelete: deleteSelection(); break;
+        case cmdDeleteTime: deleteTime(); break;
+        case cmdDuplicate: duplicate(); break;
+        case cmdInsertSilence: insertSilence(); break;
+        case cmdLoopSelection: loopSelection(); break;
+        case cmdToggleLoop: edit.setLoopEnabled(!edit.getLoop().enabled); break;
+        case cmdSelectAll: selectAll(); break;
+        case cmdDeselect:
+            editorState.clearClipSelection();
+            editorState.setTimeSelection(std::nullopt);
+            break;
+        case cmdUndo: edit.undo(); break;
+        case cmdRedo: edit.redo(); break;
+        case cmdZoomIn: arrangement.zoomIn(); break;
+        case cmdZoomOut: arrangement.zoomOut(); break;
+        case cmdZoomFit: arrangement.zoomToFit(); break;
+        case cmdToggleBrowser: browserVisible = !browserVisible; resized(); break;
+        case cmdToggleDetail: detailVisible = !detailVisible; resized(); break;
+        case cmdToggleFollow: editorState.setFollowEnabled(!editorState.isFollowEnabled()); break;
+        case cmdToggleMetronome: engine.setMetronomeEnabled(!engine.isMetronomeEnabled()); break;
+        case cmdSearch:
+            if (!browserVisible)
+            {
+                browserVisible = true;
+                resized();
+            }
+            browser.focusSearch();
+            break;
+        default: return false;
+    }
+
+    commandManager.commandStatusChanged();
+    return true;
+}
+
+// --- menus ----------------------------------------------------------------------------------
+juce::StringArray MainComponent::getMenuBarNames() { return {"File", "Edit", "View", "Transport"}; }
+
+juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
+{
+    juce::PopupMenu m;
+    auto add = [&](juce::CommandID id) { m.addCommandItem(&commandManager, id); };
+
+    switch (index)
+    {
+        case 0:
+            add(cmdOpen);
+           #if !JUCE_MAC
+            m.addSeparator();
+            m.addCommandItem(&commandManager, juce::StandardApplicationCommandIDs::quit);
+           #endif
+            break;
+        case 1:
+            add(cmdUndo); add(cmdRedo);
+            m.addSeparator();
+            add(cmdSplit); add(cmdDuplicate); add(cmdDelete); add(cmdDeleteTime); add(cmdInsertSilence);
+            m.addSeparator();
+            add(cmdSelectAll); add(cmdDeselect); add(cmdLoopSelection);
+            break;
+        case 2:
+            add(cmdToggleBrowser); add(cmdToggleDetail); add(cmdSearch);
+            m.addSeparator();
+            add(cmdZoomIn); add(cmdZoomOut); add(cmdZoomFit); add(cmdToggleFollow);
+            break;
+        case 3:
+            add(cmdPlayStop); add(cmdContinue); add(cmdToggleLoop); add(cmdToggleMetronome);
+            break;
+        default:
+            break;
+    }
+    return m;
 }
 
 } // namespace gedit
