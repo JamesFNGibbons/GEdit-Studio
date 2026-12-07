@@ -178,6 +178,22 @@ constexpr float settingsTextHeight = 13.0f;
 constexpr float settingsHintHeight = 11.5f; // the dim explanation under a control
 constexpr float settingsIconSize = 15.0f;
 
+// --- Musical key ---------------------------------------------------------------------------------
+// The key chip (UI/Widgets/KeyChip) in the clip detail and the track headers. Each Camelot number
+// has its own hue going round the wheel, as on DJ software, so compatible keys look alike.
+constexpr float keyChipFontHeight = 11.0f;
+constexpr int keyChipHeight = 15;
+constexpr int keyChipPadding = 5;        // text inset from the chip's sides
+constexpr int keyChipDotSize = 6;        // the Camelot-coloured dot before the text
+constexpr float keyChipDimAlpha = 0.45f; // a low-confidence key is drawn this faint
+
+/** The colour of Camelot number 1..12 (1A/1B share it). */
+inline juce::Colour camelotColour(int camelotNumber)
+{
+    const auto step = static_cast<float>((juce::jlimit(1, 12, camelotNumber) - 1) % 12);
+    return juce::Colour::fromHSV(step / 12.0f, 0.55f, 0.9f, 1.0f);
+}
+
 inline juce::Font font(float height = 13.0f, bool bold = false)
 {
     return juce::Font(juce::FontOptions(height, bold ? juce::Font::bold : juce::Font::plain));

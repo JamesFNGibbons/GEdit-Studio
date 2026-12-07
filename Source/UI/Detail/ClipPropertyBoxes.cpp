@@ -230,6 +230,8 @@ SampleBox::SampleBox(model::Edit& e) : PropertyBox("Sample"), edit(e)
     doubleButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
     nudgeLeftButton.setConnectedEdges(juce::Button::ConnectedOnRight);
     nudgeRightButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
+
+    addChildComponent(keyChip); // shown once the file's key is known
 }
 
 void SampleBox::wrapInGesture(NumberBox& box, const juce::String& name)
@@ -282,6 +284,12 @@ void SampleBox::update(const model::Clip& clip, const SourceInfo& info)
     facts.add(core::timeformat::formatMinSec(length));
     infoText = facts.joinIntoString(utf8("  \xc2\xb7  "));
 
+    if (source != nullptr)
+        keyChip.setKey(source->key, source->keyConfidence);
+    else
+        keyChip.setKey(std::nullopt, 0.0);
+    layoutFileRow();
+
     const auto bpm = source != nullptr && source->bpm > 0.0 ? source->bpm : edit.getBeatGrid().getBpm();
     bpmBox.setValue(bpm, juce::dontSendNotification);
 
@@ -299,7 +307,7 @@ void SampleBox::paint(juce::Graphics& g)
 
     g.setColour(theme::text);
     g.setFont(theme::font(12.0f));
-    g.drawText(fileName, fileRow, juce::Justification::centredLeft, true);
+    g.drawText(fileName, fileNameArea, juce::Justification::centredLeft, true);
 
     g.setColour(theme::textDim);
     g.setFont(theme::font(11.0f));
@@ -310,11 +318,24 @@ void SampleBox::paint(juce::Graphics& g)
     drawCaption(g, endCaption, "End");
 }
 
+void SampleBox::layoutFileRow()
+{
+    fileNameArea = fileRow;
+    if (!keyChip.hasKey())
+        return;
+    auto row = fileRow;
+    const auto chipWidth = juce::jmin(keyChip.getPreferredWidth(), row.getWidth() / 2);
+    keyChip.setBounds(row.removeFromRight(chipWidth).withSizeKeepingCentre(chipWidth, theme::keyChipHeight));
+    row.removeFromRight(4);
+    fileNameArea = row;
+}
+
 void SampleBox::resized()
 {
     auto r = getContentArea();
 
     fileRow = r.removeFromTop(rowHeight);
+    layoutFileRow();
     infoRow = r.removeFromTop(14);
     r.removeFromTop(rowGap);
 
