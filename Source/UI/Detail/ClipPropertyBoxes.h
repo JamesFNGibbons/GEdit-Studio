@@ -23,6 +23,7 @@
 #pragma once
 
 #include "Model/Edit.h"
+#include "UI/Widgets/ColourSwatch.h"
 #include "UI/Widgets/NumberBox.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -60,22 +61,6 @@ protected:
 
 private:
     juce::String title;
-};
-
-//==============================================================================================
-/** Clickable colour chip; opens a small grid of the clip palette. */
-class ColourSwatch : public juce::Component, public juce::SettableTooltipClient
-{
-public:
-    ColourSwatch();
-    void setSwatchColour(juce::Colour c);
-    std::function<void(juce::Colour)> onColourChosen;
-
-    void paint(juce::Graphics&) override;
-    void mouseUp(const juce::MouseEvent&) override;
-
-private:
-    juce::Colour colour;
 };
 
 //==============================================================================================
@@ -120,6 +105,9 @@ public:
 
 private:
     const model::Clip* getClip() const;
+    const model::Source* getSource() const;
+    /** Set the clip's source tempo and bar 1 (the project grid for the first source). */
+    void setSourceGrid(std::optional<double> bpm, std::optional<double> firstBeatSeconds);
     void nudgeFirstBeat(double direction);
     void wrapInGesture(NumberBox&, const juce::String& name);
 

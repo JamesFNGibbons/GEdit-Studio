@@ -23,26 +23,40 @@
 #include "ArrangementView.h"
 
 #include "Engine/AudioEngine.h"
-#include "UI/SourceThumbnail.h"
+#include "UI/SourceThumbnails.h"
 
 namespace gedit::ui
 {
 
 namespace
 {
-constexpr int maxDropAreaHeight = 48;
 constexpr double wheelScrollPixels = 300.0; // px scrolled per unit of wheel delta
 constexpr double minFitBars = 8.0;          // never zoom out to less than this when fitting an empty edit
+constexpr int verticalScrollBarWidth = 8;
+constexpr int resizerHeight = 6;
 } // namespace
+
+// =============================================================================================
+class ArrangementView::HeaderColumn : public juce::Component
+{
+public:
+    HeaderColumn() { setOpaque(true); }
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(theme::panel); // the drop area beside the lanes
+        g.setColour(theme::outline);
+        g.fillRect(0, 0, 1, getHeight());
+    }
+};
 
 // =============================================================================================
 class ArrangementView::TrackResizer : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    explicit TrackResizer(ArrangementView& o) : owner(o)
+    TrackResizer(ArrangementView& o, juce::Uuid id) : trackId(id), owner(o)
     {
         setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
-        setTooltip("Drag to resize the track. Alt+scroll also resizes; double-click to fill the view.");
+        setTooltip("Drag to resize the track. Alt+scroll also resizes; double-click to reset.");
     }
 
     void paint(juce::Graphics& g) override
@@ -56,12 +70,19 @@ public:
 
     void mouseEnter(const juce::MouseEvent&) override { repaint(); }
     void mouseExit(const juce::MouseEvent&) override { repaint(); }
-    void mouseDown(const juce::MouseEvent&) override { heightAtDragStart = owner.getTrackHeight(); }
+    void mouseDown(const juce::MouseEvent&) override
+    {
+        const auto index = owner.edit.indexOfTrack(trackId);
+        heightAtDragStart = index && *index < owner.layout.size() ? owner.layout.getHeight(*index) : 0;
+    }
     void mouseDrag(const juce::MouseEvent& e) override
     {
-        owner.setTrackHeight(juce::jmax(minTrackHeight, heightAtDragStart + e.getDistanceFromDragStartY()));
+        owner.setTrackHeight(trackId,
+                             juce::jmax(theme::minTrackHeight, heightAtDragStart + e.getDistanceFromDragStartY()));
     }
-    void mouseDoubleClick(const juce::MouseEvent&) override { owner.setTrackHeight(0); }
+    void mouseDoubleClick(const juce::MouseEvent&) override { owner.setTrackHeight(trackId, 0); }
+
+    const juce::Uuid trackId;
 
 private:
     ArrangementView& owner;
@@ -70,41 +91,51 @@ private:
 
 // =============================================================================================
 ArrangementView::ArrangementView(model::Edit& e, model::EditorState& s, engine::AudioEngine& eng,
-                                 SourceThumbnail& thumb)
+                                 SourceThumbnails& thumbs)
     : edit(e),
       editorState(s),
       engine(eng),
-      thumbnail(thumb),
+      thumbnails(thumbs),
       barRuler(e, s, zoom, eng),
-      lane(e, s, zoom, eng, thumb),
-      timeRuler(e, s, zoom),
-      trackHeader(e)
+      lane(e, s, zoom, eng, thumbs),
+      timeRuler(e, s, zoom)
 {
     setOpaque(true);
 
+    headerColumn = std::make_unique<HeaderColumn>();
     addAndMakeVisible(barRuler);
     addAndMakeVisible(lane);
     addAndMakeVisible(timeRuler);
-    addAndMakeVisible(trackHeader);
+    addAndMakeVisible(*headerColumn);
     addAndMakeVisible(scrollBar);
+    addChildComponent(verticalScrollBar);
 
-    trackResizer = std::make_unique<TrackResizer>(*this);
-    addAndMakeVisible(*trackResizer); // added last so it sits above the lane and header
-
-    scrollBar.setAutoHide(false);
-    scrollBar.setColour(juce::ScrollBar::backgroundColourId, theme::panel);
-    scrollBar.setColour(juce::ScrollBar::thumbColourId, theme::control);
-    scrollBar.setColour(juce::ScrollBar::trackColourId, theme::panel);
-    scrollBar.addListener(this);
+    for (auto* bar : {&scrollBar, &verticalScrollBar})
+    {
+        bar->setAutoHide(false);
+        bar->setColour(juce::ScrollBar::backgroundColourId, theme::panel);
+        bar->setColour(juce::ScrollBar::thumbColourId, theme::control);
+        bar->setColour(juce::ScrollBar::trackColourId, theme::panel);
+        bar->addListener(this);
+    }
 
     timeRuler.onPositionClicked = [this](double beat) { engine.setPositionBeats(beat); };
     zoom.onChange = [this] { zoomChanged(); };
+    lane.onAutoScrollY = [this](int dy) { setScrollY(scrollY + dy); };
+    lane.onRenameTrack = [this](const juce::Uuid& id)
+    {
+        for (auto& h : headers)
+            if (h->getTrackId() == id)
+                h->startRename();
+    };
 
     edit.addListener(this);
     editorState.addChangeListener(this);
-    thumbnail.addChangeListener(this);
+    thumbnails.addChangeListener(this);
 
-    lastSource = edit.getSourceFile();
+    if (const auto* primary = edit.getPrimarySource())
+        lastPrimarySource = primary->id;
+    updateTracks();
     startTimerHz(60);
 }
 
@@ -113,7 +144,8 @@ ArrangementView::~ArrangementView()
     stopTimer();
     zoom.onChange = nullptr;
     scrollBar.removeListener(this);
-    thumbnail.removeChangeListener(this);
+    verticalScrollBar.removeListener(this);
+    thumbnails.removeChangeListener(this);
     editorState.removeChangeListener(this);
     edit.removeListener(this);
 }
@@ -126,19 +158,20 @@ void ArrangementView::paint(juce::Graphics& g)
 {
     g.fillAll(theme::background);
 
-    // Corners beside the rulers/scrollbar above and below the track header.
+    // Corners beside the rulers/scrollbar above and below the track headers.
     const auto headerX = getWidth() - theme::trackHeaderWidth;
     g.setColour(theme::panelRaised);
     g.fillRect(headerX, 0, theme::trackHeaderWidth, theme::rulerHeight);
     g.fillRect(headerX, timeRuler.getY(), theme::trackHeaderWidth, getHeight() - timeRuler.getY());
 
-    // Panel body under the header, level with the drop area.
-    g.setColour(theme::panel);
-    g.fillRect(headerX, trackHeader.getBottom(), theme::trackHeaderWidth, timeRuler.getY() - trackHeader.getBottom());
-
     g.setColour(theme::outline);
     g.fillRect(headerX, 0, 1, getHeight());
     g.fillRect(headerX, theme::rulerHeight - 1, theme::trackHeaderWidth, 1);
+}
+
+juce::Rectangle<int> ArrangementView::getTracksArea() const
+{
+    return getLocalBounds().withTrimmedTop(theme::rulerHeight).withTrimmedBottom(theme::rulerHeight + scrollBarHeight);
 }
 
 void ArrangementView::resized()
@@ -149,19 +182,9 @@ void ArrangementView::resized()
     barRuler.setBounds(r.removeFromTop(theme::rulerHeight).withWidth(laneWidth));
     scrollBar.setBounds(r.removeFromBottom(scrollBarHeight).withWidth(laneWidth));
     timeRuler.setBounds(r.removeFromBottom(theme::rulerHeight).withWidth(laneWidth));
-
-    // By default the track fills the height, leaving a short empty drop area beneath when there's
-    // room. Once the user sizes it, it keeps that height (clamped to what fits).
-    const auto dropArea = juce::jlimit(0, maxDropAreaHeight, r.getHeight() - minLaneHeight);
-    const auto fillHeight = juce::jmax(0, r.getHeight() - dropArea);
-    const auto trackHeight =
-        userTrackHeight > 0 ? juce::jlimit(juce::jmin(minTrackHeight, r.getHeight()), r.getHeight(), userTrackHeight)
-                            : fillHeight;
-
     lane.setBounds(r.withWidth(laneWidth));
-    lane.setTrackHeight(trackHeight);
-    trackHeader.setBounds(laneWidth, r.getY(), theme::trackHeaderWidth, trackHeight);
-    trackResizer->setBounds(0, r.getY() + trackHeight - 3, getWidth(), 6);
+
+    layoutTracks();
 
     zoom.setViewWidth(laneWidth);
     updateZoomLimits();
@@ -172,6 +195,142 @@ void ArrangementView::resized()
         zoomToFit();
     }
     updateScrollBar();
+}
+
+void ArrangementView::layoutTracks()
+{
+    const auto area = getTracksArea();
+    const auto laneWidth = lane.getWidth();
+    const auto& tracks = edit.getTracks();
+
+    std::vector<int> heights;
+    for (const auto& t : tracks)
+    {
+        const auto it = userHeights.find(t.id);
+        heights.push_back(it != userHeights.end() ? it->second : 0);
+    }
+
+    TrackLayout::Params params;
+    params.availableHeight = area.getHeight();
+    params.defaultHeight = theme::defaultTrackHeight;
+    params.minHeight = theme::minTrackHeight;
+    params.minFillHeight = minLaneHeight;
+    layout = TrackLayout::compute(heights, params);
+    scrollY = juce::jlimit(0, layout.maxScroll(area.getHeight()), scrollY);
+
+    // Vertical scrollbar at the far right while the tracks don't fit.
+    const bool overflow = layout.maxScroll(area.getHeight()) > 0;
+    verticalScrollBar.setVisible(overflow);
+    auto headerArea = area.withLeft(laneWidth);
+    if (overflow)
+    {
+        verticalScrollBar.setBounds(headerArea.removeFromRight(verticalScrollBarWidth));
+        verticalScrollBar.setRangeLimits(0.0, static_cast<double>(layout.contentHeight), juce::dontSendNotification);
+        verticalScrollBar.setCurrentRange(static_cast<double>(scrollY), static_cast<double>(area.getHeight()),
+                                          juce::dontSendNotification);
+        verticalScrollBar.setSingleStepSize(static_cast<double>(theme::defaultTrackHeight) / 4.0);
+    }
+    headerColumn->setBounds(headerArea);
+
+    for (size_t i = 0; i < headers.size() && static_cast<int>(i) < layout.size(); ++i)
+    {
+        const auto index = static_cast<int>(i);
+        headers[i]->setBounds(0, layout.getTop(index) - scrollY, headerArea.getWidth(), layout.getHeight(index));
+    }
+
+    for (size_t i = 0; i < resizers.size() && static_cast<int>(i) < layout.size(); ++i)
+    {
+        const auto y = area.getY() + layout.getBottom(static_cast<int>(i)) - scrollY - resizerHeight / 2;
+        auto& resizer = *resizers[i];
+        resizer.setBounds(0, y, laneWidth + headerArea.getWidth(), resizerHeight);
+        resizer.setVisible(y >= area.getY() && y + resizerHeight <= area.getBottom());
+    }
+
+    lane.setLayout(layout, scrollY);
+}
+
+void ArrangementView::setScrollY(int y)
+{
+    const auto clamped = juce::jlimit(0, layout.maxScroll(getTracksArea().getHeight()), y);
+    if (clamped != scrollY)
+    {
+        scrollY = clamped;
+        layoutTracks();
+    }
+}
+
+void ArrangementView::updateTracks()
+{
+    const auto& tracks = edit.getTracks();
+
+    // Reuse headers by track id, so a reorder or rename keeps them (and any edit in progress).
+    bool sameTracks = headers.size() == tracks.size();
+    for (size_t i = 0; sameTracks && i < tracks.size(); ++i)
+        sameTracks = headers[i]->getTrackId() == tracks[i].id;
+
+    if (!sameTracks)
+    {
+        std::vector<std::unique_ptr<TrackHeader>> old;
+        std::swap(old, headers);
+        for (const auto& t : tracks)
+        {
+            auto it = std::find_if(old.begin(), old.end(),
+                                   [&](const auto& h) { return h != nullptr && h->getTrackId() == t.id; });
+            if (it != old.end())
+            {
+                headers.push_back(std::move(*it));
+                continue;
+            }
+
+            auto header = std::make_unique<TrackHeader>(edit, editorState);
+            const auto id = t.id;
+            header->onReorderDrag = [this, id](int y) { reorderDrag(id, y); };
+            header->onReorderEnd = [this, id](bool commit) { reorderEnd(id, commit); };
+            headerColumn->addAndMakeVisible(*header);
+            headers.push_back(std::move(header));
+        }
+
+        resizers.clear();
+        for (const auto& t : tracks)
+        {
+            resizers.push_back(std::make_unique<TrackResizer>(*this, t.id));
+            addAndMakeVisible(*resizers.back()); // above the lanes and headers
+        }
+
+        // Forget heights of tracks that are gone.
+        for (auto it = userHeights.begin(); it != userHeights.end();)
+            it = edit.findTrack(it->first) == nullptr ? userHeights.erase(it) : std::next(it);
+    }
+
+    for (size_t i = 0; i < tracks.size(); ++i)
+        headers[i]->setTrack(tracks[i], static_cast<int>(i));
+
+    layoutTracks();
+}
+
+void ArrangementView::setTrackHeight(const juce::Uuid& trackId, int heightOrZeroForDefault)
+{
+    if (heightOrZeroForDefault > 0)
+        userHeights[trackId] = juce::jmax(theme::minTrackHeight, heightOrZeroForDefault);
+    else
+        userHeights.erase(trackId);
+    layoutTracks();
+}
+
+void ArrangementView::fitTrackHeights()
+{
+    userHeights.clear();
+    const auto& tracks = edit.getTracks();
+    if (tracks.size() > 1)
+    {
+        const TrackLayout::Params params;
+        const auto each = juce::jmax(theme::minTrackHeight, (getTracksArea().getHeight() - params.minDropArea) /
+                                                                static_cast<int>(tracks.size()));
+        for (const auto& t : tracks)
+            userHeights[t.id] = each;
+    }
+    scrollY = 0;
+    layoutTracks();
 }
 
 // =============================================================================================
@@ -196,9 +355,11 @@ void ArrangementView::updateScrollBar()
     scrollBar.setSingleStepSize(bpb);
 }
 
-void ArrangementView::scrollBarMoved(juce::ScrollBar*, double newRangeStart)
+void ArrangementView::scrollBarMoved(juce::ScrollBar* bar, double newRangeStart)
 {
-    if (!updatingScrollBar)
+    if (bar == &verticalScrollBar)
+        setScrollY(juce::roundToInt(newRangeStart));
+    else if (!updatingScrollBar)
         zoom.setScrollBeats(newRangeStart);
 }
 
@@ -258,7 +419,8 @@ void ArrangementView::scrollToBeat(double beat)
 
 void ArrangementView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    const auto x = static_cast<double>(e.getEventRelativeTo(&lane).position.x);
+    const auto local = e.getEventRelativeTo(&lane).position;
+    const auto x = static_cast<double>(local.x);
     const auto verticalDelta = std::abs(wheel.deltaY) >= std::abs(wheel.deltaX) ? wheel.deltaY : wheel.deltaX;
 
     // Cmd+Alt+wheel: waveform vertical zoom (amplitude), like Ableton.
@@ -268,10 +430,21 @@ void ArrangementView::mouseWheelMove(const juce::MouseEvent& e, const juce::Mous
         return;
     }
 
-    // Alt+wheel: track height.
+    // Alt+wheel: height of the track under the pointer (or the selected / only track).
     if (e.mods.isAltDown())
     {
-        setTrackHeight(juce::jmax(minTrackHeight, getTrackHeight() + juce::roundToInt(verticalDelta * 200.0f)));
+        auto index = layout.trackAt(lane.toContentY(local.y));
+        if (!index)
+            if (const auto selected = editorState.getSelectedTrack())
+                index = edit.indexOfTrack(*selected);
+        if (!index && layout.size() == 1)
+            index = 0;
+        if (index && *index < layout.size())
+        {
+            const auto& id = edit.getTracks()[static_cast<size_t>(*index)].id;
+            setTrackHeight(id, juce::jmax(theme::minTrackHeight,
+                                          layout.getHeight(*index) + juce::roundToInt(verticalDelta * 200.0f)));
+        }
         return;
     }
 
@@ -281,7 +454,15 @@ void ArrangementView::mouseWheelMove(const juce::MouseEvent& e, const juce::Mous
         return;
     }
 
-    // One track only, so both wheel axes scroll the timeline horizontally.
+    // With more tracks than fit, an upright wheel scrolls through them; sideways swipes and Shift
+    // scroll the timeline. Otherwise both axes scroll the timeline.
+    const bool canScrollVertically = layout.maxScroll(getTracksArea().getHeight()) > 0;
+    if (canScrollVertically && !e.mods.isShiftDown() && std::abs(wheel.deltaY) >= std::abs(wheel.deltaX))
+    {
+        setScrollY(scrollY - juce::roundToInt(wheel.deltaY * static_cast<float>(wheelScrollPixels)));
+        return;
+    }
+
     const auto delta = std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
     const auto target =
         zoom.getScrollBeats() - static_cast<double>(delta) * wheelScrollPixels / zoom.getPixelsPerBeat();
@@ -289,13 +470,6 @@ void ArrangementView::mouseWheelMove(const juce::MouseEvent& e, const juce::Mous
     // may already sit past the limit after following the playhead).
     const auto current = zoom.getScrollBeats();
     zoom.setScrollBeats(target > current ? juce::jmax(current, clampScroll(target)) : target);
-}
-
-void ArrangementView::setTrackHeight(int heightOrZeroToFill)
-{
-    userTrackHeight = juce::jmax(0, heightOrZeroToFill);
-    resized();
-    repaint();
 }
 
 void ArrangementView::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)
@@ -310,12 +484,15 @@ void ArrangementView::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)
 
 void ArrangementView::editChanged()
 {
-    if (edit.getSourceFile() != lastSource)
+    const auto* primary = edit.getPrimarySource();
+    const auto primaryId = primary != nullptr ? primary->id : juce::Uuid::null();
+    if (primaryId != lastPrimarySource)
     {
-        lastSource = edit.getSourceFile();
+        lastPrimarySource = primaryId;
         needsFit = true;
     }
 
+    updateTracks();
     updateZoomLimits();
     if (needsFit && getWidth() > theme::trackHeaderWidth)
     {
@@ -325,15 +502,21 @@ void ArrangementView::editChanged()
 
     updateScrollBar();
     repaintTimeline();
-    trackHeader.repaint();
 }
 
 void ArrangementView::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
-    if (source == &thumbnail)
+    if (source == &thumbnails)
+    {
         lane.repaint();
-    else
-        repaintTimeline(); // grid, selection, insert marker
+        return;
+    }
+
+    // Grid, selection, insert marker; headers show the track selection.
+    const auto& tracks = edit.getTracks();
+    for (size_t i = 0; i < tracks.size() && i < headers.size(); ++i)
+        headers[i]->setTrack(tracks[i], static_cast<int>(i));
+    repaintTimeline();
 }
 
 void ArrangementView::timerCallback()
@@ -352,6 +535,46 @@ void ArrangementView::timerCallback()
     barRuler.setTransport(pos, playing);
     lane.setTransport(pos, playing);
     timeRuler.setTransport(pos, playing);
+
+    // Meters at half the rate (~30 Hz).
+    if ((++meterTick & 1) == 0)
+        for (auto& h : headers)
+            if (h->isShowing())
+                h->updateMeter(engine);
+}
+
+// =============================================================================================
+// Track reordering (drag a header)
+// =============================================================================================
+
+void ArrangementView::reorderDrag(const juce::Uuid& trackId, int headerColumnY)
+{
+    const auto from = edit.indexOfTrack(trackId);
+    if (!from)
+        return;
+
+    const auto contentY = headerColumnY + scrollY;
+    const auto to = layout.reorderIndex(*from, contentY);
+    reorderIndex = to;
+
+    // The line sits between the tracks it would land between.
+    lane.setDropIndicator(layout.insertLineY(to <= *from ? to : to + 1));
+
+    const auto area = getTracksArea();
+    const auto viewY = headerColumnY;
+    if (viewY < 0)
+        setScrollY(scrollY + juce::jmax(-30, viewY));
+    else if (viewY > area.getHeight())
+        setScrollY(scrollY + juce::jmin(30, viewY - area.getHeight()));
+}
+
+void ArrangementView::reorderEnd(const juce::Uuid& trackId, bool commit)
+{
+    lane.setDropIndicator(std::nullopt);
+    const auto target = reorderIndex;
+    reorderIndex.reset();
+    if (commit && target && edit.indexOfTrack(trackId) != target)
+        edit.moveTrack(trackId, *target);
 }
 
 // =============================================================================================
@@ -379,20 +602,57 @@ std::optional<juce::File> ArrangementView::fileFromDescription(const juce::var& 
     return juce::File(path);
 }
 
+ArrangementView::DropTarget ArrangementView::getDropTarget(juce::Point<int> p) const
+{
+    const auto lanePoint = p - lane.getPosition();
+    DropTarget target;
+    target.insertIndex = layout.dropInsertIndex(lane.toContentY(static_cast<float>(lanePoint.y)));
+
+    // Bar 1 of the file lands on a bar while quantise is on.
+    auto beat = juce::jmax(0.0, zoom.xToBeat(juce::jlimit(0, lane.getWidth(), lanePoint.x)));
+    if (editorState.isQuantiseEnabled())
+    {
+        const auto bpb = static_cast<double>(edit.getBeatGrid().getBeatsPerBar());
+        beat = std::round(beat / bpb) * bpb;
+    }
+    target.beat = beat;
+    return target;
+}
+
+void ArrangementView::showDropIndicator(juce::Point<int> p)
+{
+    const auto target = getDropTarget(p);
+    lane.setDropIndicator(layout.insertLineY(target.insertIndex),
+                          edit.hasSource() ? std::optional<double>(target.beat) : std::nullopt);
+}
+
+void ArrangementView::hideDropIndicator() { lane.setDropIndicator(std::nullopt); }
+
+void ArrangementView::dropFiles(const juce::Array<juce::File>& files, juce::Point<int> p)
+{
+    hideDropIndicator();
+    if (files.isEmpty() || !onFilesDropped)
+        return;
+    const auto target = getDropTarget(p);
+    onFilesDropped(files, target.insertIndex, target.beat);
+}
+
 bool ArrangementView::isInterestedInDragSource(const SourceDetails& details)
 {
     const auto f = fileFromDescription(details.description);
     return f.has_value() && isAudioFile(*f);
 }
 
-void ArrangementView::itemDragEnter(const SourceDetails&) { lane.setDropHighlight(true); }
-void ArrangementView::itemDragExit(const SourceDetails&) { lane.setDropHighlight(false); }
+void ArrangementView::itemDragEnter(const SourceDetails& d) { showDropIndicator(d.localPosition); }
+void ArrangementView::itemDragMove(const SourceDetails& d) { showDropIndicator(d.localPosition); }
+void ArrangementView::itemDragExit(const SourceDetails&) { hideDropIndicator(); }
 
 void ArrangementView::itemDropped(const SourceDetails& details)
 {
-    lane.setDropHighlight(false);
-    if (const auto f = fileFromDescription(details.description); f && isAudioFile(*f) && onFileDropped)
-        onFileDropped(*f);
+    juce::Array<juce::File> files;
+    if (const auto f = fileFromDescription(details.description); f && isAudioFile(*f))
+        files.add(*f);
+    dropFiles(files, details.localPosition);
 }
 
 bool ArrangementView::isInterestedInFileDrag(const juce::StringArray& files)
@@ -403,22 +663,17 @@ bool ArrangementView::isInterestedInFileDrag(const juce::StringArray& files)
     return false;
 }
 
-void ArrangementView::fileDragEnter(const juce::StringArray&, int, int) { lane.setDropHighlight(true); }
-void ArrangementView::fileDragExit(const juce::StringArray&) { lane.setDropHighlight(false); }
+void ArrangementView::fileDragEnter(const juce::StringArray&, int x, int y) { showDropIndicator({x, y}); }
+void ArrangementView::fileDragMove(const juce::StringArray&, int x, int y) { showDropIndicator({x, y}); }
+void ArrangementView::fileDragExit(const juce::StringArray&) { hideDropIndicator(); }
 
-void ArrangementView::filesDropped(const juce::StringArray& files, int, int)
+void ArrangementView::filesDropped(const juce::StringArray& paths, int x, int y)
 {
-    lane.setDropHighlight(false);
-    for (const auto& path : files)
-    {
-        const juce::File f(path);
-        if (isAudioFile(f))
-        {
-            if (onFileDropped)
-                onFileDropped(f);
-            return; // single-source edit: first audio file wins
-        }
-    }
+    juce::Array<juce::File> files;
+    for (const auto& path : paths)
+        if (const juce::File f(path); isAudioFile(f))
+            files.add(f);
+    dropFiles(files, {x, y});
 }
 
 } // namespace gedit::ui

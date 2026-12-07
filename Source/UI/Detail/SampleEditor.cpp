@@ -22,7 +22,7 @@
 
 #include "SampleEditor.h"
 #include "Engine/AudioEngine.h"
-#include "UI/SourceThumbnail.h"
+#include "UI/SourceThumbnails.h"
 #include "UI/Theme.h"
 
 #include <cmath>
@@ -41,11 +41,11 @@ constexpr float firstBeatLabelWidth = 30.0f;
 long long positiveMod(long long a, long long b) { return ((a % b) + b) % b; }
 } // namespace
 
-SampleEditor::SampleEditor(model::Edit& e, model::EditorState& s, engine::AudioEngine& en, SourceThumbnail& t)
+SampleEditor::SampleEditor(model::Edit& e, model::EditorState& s, engine::AudioEngine& en, SourceThumbnails& t)
     : edit(e),
       editorState(s),
       engine(en),
-      thumbnail(t)
+      thumbnails(t)
 {
     setOpaque(true);
     refresh();
@@ -73,9 +73,9 @@ void SampleEditor::setClip(std::optional<juce::Uuid> newClipId)
 void SampleEditor::refresh()
 {
     // New or reloaded source: show all of it.
-    if (edit.getSourceFile() != shownSource || std::abs(getSourceLength() - shownSourceLength) > 1.0e-9)
+    if (getSourceFile() != shownSource || std::abs(getSourceLength() - shownSourceLength) > 1.0e-9)
     {
-        shownSource = edit.getSourceFile();
+        shownSource = getSourceFile();
         shownSourceLength = getSourceLength();
         zoomToFit();
     }
@@ -83,6 +83,33 @@ void SampleEditor::refresh()
 }
 
 const model::Clip* SampleEditor::getClip() const { return clipId ? edit.findClip(*clipId) : nullptr; }
+
+const model::Source* SampleEditor::getSource() const
+{
+    const auto* clip = getClip();
+    return clip != nullptr ? edit.findSourceOfClip(*clip) : nullptr;
+}
+
+juce::File SampleEditor::getSourceFile() const
+{
+    const auto* source = getSource();
+    return source != nullptr ? source->file : juce::File();
+}
+
+double SampleEditor::getSourceLength() const
+{
+    const auto* source = getSource();
+    return source != nullptr ? source->lengthSeconds : 0.0;
+}
+
+model::BeatGrid SampleEditor::getSourceGrid() const
+{
+    const auto& project = edit.getBeatGrid();
+    const auto* source = getSource();
+    if (source == nullptr || source->bpm <= 0.0)
+        return project; // tempo unknown: show the project grid
+    return model::BeatGrid(source->bpm, source->firstBeatSeconds, project.getBeatsPerBar());
+}
 
 void SampleEditor::zoomToFit()
 {
@@ -136,7 +163,7 @@ void SampleEditor::paint(juce::Graphics& g)
     g.setColour(theme::outline);
     g.fillRect(ruler.removeFromBottom(1));
 
-    if (!edit.hasSource())
+    if (getSource() == nullptr)
     {
         g.setColour(theme::textDim);
         g.setFont(theme::font(12.0f));
@@ -161,7 +188,7 @@ void SampleEditor::paint(juce::Graphics& g)
     // Waveform: whole source dim, then the clip region again in the clip's colour.
     const auto waveArea = wave.reduced(0, 3).withTrimmedBottom(scrollIndicatorHeight);
     g.setColour(theme::textDim.withAlpha(0.75f));
-    thumbnail.drawRange(g, waveArea, viewStart, viewEnd, editorState.getWaveformZoom());
+    thumbnails.drawRange(g, getSourceFile(), waveArea, viewStart, viewEnd, editorState.getWaveformZoom());
 
     if (clip != nullptr)
         paintRegion(g, *clip);
@@ -177,7 +204,7 @@ void SampleEditor::paint(juce::Graphics& g)
 
     paintScrollIndicator(g);
 
-    if (thumbnail.isEmpty())
+    if (!thumbnails.isLoaded(getSourceFile()))
     {
         g.setColour(theme::textDim);
         g.setFont(theme::font(12.0f));
@@ -187,7 +214,7 @@ void SampleEditor::paint(juce::Graphics& g)
 
 void SampleEditor::paintGrid(juce::Graphics& g) const
 {
-    const auto& grid = edit.getBeatGrid();
+    const auto grid = getSourceGrid();
     const auto width = static_cast<float>(getWidth());
     if (width <= 0.0f)
         return;
@@ -256,7 +283,7 @@ void SampleEditor::paintRegion(juce::Graphics& g, const model::Clip& clip) const
         juce::Graphics::ScopedSaveState save(g);
         g.reduceClipRegion(juce::Rectangle<float>(x0, top, x1 - x0, height).getSmallestIntegerContainer());
         g.setColour(clip.colour);
-        thumbnail.drawRange(g, waveArea, viewStart, viewEnd, editorState.getWaveformZoom());
+        thumbnails.drawRange(g, getSourceFile(), waveArea, viewStart, viewEnd, editorState.getWaveformZoom());
     }
 
     // Dim everything outside the region.
@@ -279,7 +306,7 @@ void SampleEditor::paintRegion(juce::Graphics& g, const model::Clip& clip) const
 
 void SampleEditor::paintFirstBeatMarker(juce::Graphics& g) const
 {
-    const auto x = secondsToX(edit.getBeatGrid().getFirstBeatSeconds());
+    const auto x = secondsToX(getSourceGrid().getFirstBeatSeconds());
     if (x < -firstBeatLabelWidth || x > static_cast<float>(getWidth()) + 6.0f)
         return;
 
@@ -324,10 +351,10 @@ void SampleEditor::paintScrollIndicator(juce::Graphics& g) const
 // Mouse
 SampleEditor::Target SampleEditor::hitTestTarget(juce::Point<float> p) const
 {
-    if (!edit.hasSource())
+    if (getSource() == nullptr)
         return Target::none;
 
-    const auto firstBeatX = secondsToX(edit.getBeatGrid().getFirstBeatSeconds());
+    const auto firstBeatX = secondsToX(getSourceGrid().getFirstBeatSeconds());
     if (p.y < static_cast<float>(rulerHeight))
     {
         if (p.x >= firstBeatX - 6.0f && p.x <= firstBeatX + firstBeatLabelWidth)
@@ -386,7 +413,7 @@ void SampleEditor::mouseDown(const juce::MouseEvent& e)
             break;
 
         case Target::firstBeat:
-            dragStartValue = edit.getBeatGrid().getFirstBeatSeconds();
+            dragStartValue = getSourceGrid().getFirstBeatSeconds();
             edit.beginGesture("Move First Beat");
             inGesture = true;
             break;
@@ -400,7 +427,7 @@ void SampleEditor::mouseDown(const juce::MouseEvent& e)
 
 void SampleEditor::mouseDrag(const juce::MouseEvent& e)
 {
-    const auto& grid = edit.getBeatGrid();
+    const auto grid = getSourceGrid();
 
     switch (dragTarget)
     {
@@ -431,7 +458,9 @@ void SampleEditor::mouseDrag(const juce::MouseEvent& e)
             // Shift for fine adjustment, like the number boxes.
             const auto fine = e.mods.isShiftDown() ? 0.1 : 1.0;
             const auto t = dragStartValue + (xToSeconds(e.position.x) - dragStartSeconds) * fine;
-            edit.setFirstBeatSeconds(juce::jlimit(-grid.secondsPerBar(), getSourceLength(), t));
+            if (const auto* source = getSource())
+                edit.setSourceGrid(source->id, grid.getBpm(),
+                                   juce::jlimit(-grid.secondsPerBar(), getSourceLength(), t));
             break;
         }
 
@@ -496,7 +525,9 @@ std::optional<double> SampleEditor::computePlayheadSeconds() const
         return std::nullopt;
 
     const auto beat = engine.getPositionBeats();
-    const auto* clip = edit.clipAt(beat);
+    const auto* track = edit.findTrackOfClip(*clipId);
+    const auto trackIndex = track != nullptr ? edit.indexOfTrack(track->id) : std::nullopt;
+    const auto* clip = trackIndex ? edit.clipAt(*trackIndex, beat) : nullptr;
     if (clip == nullptr || clip->id != *clipId)
         return std::nullopt;
 

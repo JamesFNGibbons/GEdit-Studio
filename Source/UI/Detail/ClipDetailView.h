@@ -38,7 +38,7 @@ class AudioEngine;
 namespace gedit::ui
 {
 
-class SourceThumbnail;
+class SourceThumbnails;
 
 /** Bottom panel showing the focused clip, in the spirit of Ableton's Clip View.
 
@@ -47,11 +47,11 @@ class SourceThumbnail;
     waveform, grid, the clip's region handles and the first-downbeat marker.
 
     Shows a dim hint when no clip is focused. Follows Edit (including undo/redo), EditorState and
-    SourceThumbnail changes. */
+    SourceThumbnails changes. Works on the focused clip's own source, on any track. */
 class ClipDetailView : public juce::Component, private model::Edit::Listener, private juce::ChangeListener
 {
 public:
-    ClipDetailView(model::Edit&, model::EditorState&, engine::AudioEngine&, SourceThumbnail&);
+    ClipDetailView(model::Edit&, model::EditorState&, engine::AudioEngine&, SourceThumbnails&);
     ~ClipDetailView() override;
 
     /** Height the panel is designed for (title + five property rows). */
@@ -68,12 +68,12 @@ private:
 
     /** Pull everything from the model into the child components. */
     void refresh();
-    void updateSourceInfo();
+    void updateSourceInfo(const juce::File& file);
 
     model::Edit& edit;
     model::EditorState& editorState;
     engine::AudioEngine& engine;
-    SourceThumbnail& thumbnail;
+    SourceThumbnails& thumbnails;
 
     ClipBox clipBox;
     SampleBox sampleBox;

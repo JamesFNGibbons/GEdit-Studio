@@ -23,6 +23,9 @@
 #pragma once
 
 #include "TimelineStrip.h"
+#include "TrackLayout.h"
+
+#include <optional>
 
 namespace gedit::engine
 {
@@ -32,36 +35,51 @@ class AudioEngine;
 namespace gedit::ui
 {
 
-class SourceThumbnail;
+class SourceThumbnails;
 
-/** The audio track lane: grid, clips (painted directly, no child components), time selection,
-    insert marker / playhead, and the empty drop area underneath.
+/** The stacked audio track lanes: per track the grid and its clips (painted directly, no child
+    components, each with its own source's waveform), the time selection, insert marker /
+    playhead, the empty drop area under the last track and the drop indicator.
+
+    The owner (ArrangementView) gives it the vertical layout and scroll offset (setLayout).
 
     Mouse (snapped to the EditorState grid; hold Cmd to bypass the grid):
-      - title strip: click selects (Shift/Cmd toggles in the selection), drag moves the
-        selected clips;
+      - title strip: click selects (Shift/Cmd toggles in the selection), drag moves the selected
+        clips in time and between tracks; Alt-drag copies;
       - within ~5 px of a clip edge (body): trim that edge;
-      - body / empty lane: click sets the insert marker (and the playhead when stopped), drag makes
-        a time selection, Shift-click extends it. Clicking a clip body focuses that clip;
-        clicking empty lane clears the clip selection;
+      - body / empty lane: click sets the insert marker (and the playhead when stopped) and selects
+        the track, drag makes a time selection (it may span tracks; time edits still apply to every
+        track), Shift-click extends it. Clicking a clip body focuses that clip; clicking empty lane
+        clears the clip selection;
       - double-click a clip: select it;
-      - right-click a clip: Split / Delete / Rename / Colour / Reset Gain menu.
+      - right-click a clip: Split / Delete / Rename / Colour / Reset Gain menu; right-click empty
+        lane: the track menu.
 
     Moves and trims are previewed while dragging and committed on mouse-up as one undo step,
     because Edit overwrites whatever a clip lands on: committing every mouse move would chew
-    through the neighbours the clip passes over. */
+    through the neighbours the clip passes over. Message thread. */
 class ClipLane : public TimelineStrip
 {
 public:
-    ClipLane(model::Edit&, model::EditorState&, TimelineZoom&, engine::AudioEngine&, SourceThumbnail&);
+    ClipLane(model::Edit&, model::EditorState&, TimelineZoom&, engine::AudioEngine&, SourceThumbnails&);
     ~ClipLane() override;
 
-    /** Height of the track itself; anything below it is the empty drop area. */
-    void setTrackHeight(int h);
-    int getTrackHeight() const noexcept { return trackHeight; }
+    /** Where the tracks are (content coordinates) and how far the view is scrolled down. */
+    void setLayout(const TrackLayout& layout, int scrollY);
+    const TrackLayout& getLayout() const noexcept { return layout; }
+    int getScrollY() const noexcept { return scrollY; }
 
-    /** Highlight the lane while a file is dragged over it. */
-    void setDropHighlight(bool shouldHighlight);
+    /** Content y (track layout coordinates) of a y in this component. */
+    int toContentY(float y) const noexcept { return static_cast<int>(std::floor(y)) + scrollY; }
+
+    /** Show where a dragged file would land: a line at content y and a marker at `beat`, or hide
+        it (nullopt). */
+    void setDropIndicator(std::optional<int> contentY, std::optional<double> beat = std::nullopt);
+
+    /** Asked to scroll vertically by this many pixels while a drag runs off the top or bottom. */
+    std::function<void(int)> onAutoScrollY;
+    /** "Rename" was picked in the track menu. */
+    std::function<void(const juce::Uuid&)> onRenameTrack;
 
     void paint(juce::Graphics&) override;
     void mouseMove(const juce::MouseEvent&) override;
@@ -83,6 +101,7 @@ private:
     {
         Zone zone = Zone::empty;
         const model::Clip* clip = nullptr;
+        int track = -1; ///< track under the pointer, -1 in the drop area
     };
     enum class Drag
     {
@@ -93,21 +112,31 @@ private:
         timeSelect
     };
 
+    juce::Rectangle<int> getTrackBounds(int trackIndex) const;
     Hit hitTestClips(juce::Point<float>) const;
     void paintGrid(juce::Graphics&, juce::Rectangle<int> area) const;
-    void paintClip(juce::Graphics&, const model::Clip&, double displayStartBeats, bool selected) const;
-    void paintGhost(juce::Graphics&, const model::Clip&) const;
+    void paintClip(juce::Graphics&, const model::Clip&, double displayStartBeats, bool selected,
+                   juce::Rectangle<int> trackArea) const;
+    void paintGhost(juce::Graphics&, const model::Clip&, juce::Rectangle<int> trackArea) const;
+    void paintTimeSelection(juce::Graphics&) const;
+    double clipSourceLength(const model::Clip&) const;
 
     void showClipMenu(const model::Clip&, double beat);
     void showRenameDialog(const juce::Uuid& id);
     void autoScroll(const juce::MouseEvent&);
     void setPositionFromClick(double beat);
+    /** Select the tracks from index a to index b (either order). */
+    void selectTrackSpan(int a, int b);
+    /** Track indices the selected clips are on: {lowest, highest}. */
+    std::pair<int, int> movingTrackRange() const;
 
     engine::AudioEngine& engine;
-    SourceThumbnail& thumbnail;
+    SourceThumbnails& thumbnails;
 
-    int trackHeight = 120;
-    bool dropHighlight = false;
+    TrackLayout layout;
+    int scrollY = 0;
+    std::optional<int> dropLineY;
+    std::optional<double> dropBeat;
 
     // --- drag state -------------------------------------------------------------------------------
     Drag drag = Drag::none;
@@ -115,11 +144,14 @@ private:
     double beatAtDown = 0.0;
     juce::Uuid dragClipId; ///< clip grabbed for move/trim
     double dragClipStartAtDown = 0.0;
+    int dragTrackAtDown = 0;           ///< track of the grabbed clip
     juce::Array<juce::Uuid> movingIds; ///< clips being moved
     double moveDelta = 0.0;            ///< previewed move offset, beats
+    int moveTrackDelta = 0;            ///< previewed move offset, tracks
     bool copyDrag = false;             ///< Alt held: the drop copies instead of moving
     model::Clip trimPreview;           ///< previewed trimmed clip
     double selectionAnchor = 0.0;      ///< fixed end of the time selection being dragged
+    int selectionTrackAnchor = -1;     ///< track the time selection drag started on
 
     std::unique_ptr<juce::AlertWindow> renameWindow;
 

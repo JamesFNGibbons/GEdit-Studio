@@ -29,7 +29,8 @@
 namespace gedit::ui
 {
 
-/** Compact stereo peak meter: two thin horizontal bars (left on top, right below), coloured
+/** Compact stereo peak meter: two thin bars, horizontal (left on top, right below) or vertical
+    (left beside right, filling upwards; see setVertical), coloured
     green -> yellow -> red by level using theme::meterLow/Mid/High, with a peak-hold tick that
     holds for a moment and then falls.
 
@@ -41,6 +42,13 @@ public:
 
     /** Linear peak levels (0..1, can exceed 1 when clipping) for the left and right channels. */
     void setLevels(float left, float right);
+
+    /** Draw the bars upright, filling from the bottom (mixer strips, track headers). */
+    void setVertical(bool shouldBeVertical)
+    {
+        vertical = shouldBeVertical;
+        repaint();
+    }
 
     void paint(juce::Graphics&) override;
 
@@ -59,6 +67,7 @@ private:
     void drawBar(juce::Graphics&, juce::Rectangle<float> area, const Channel&) const;
 
     std::array<Channel, 2> channels;
+    bool vertical = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LevelMeter)
 };

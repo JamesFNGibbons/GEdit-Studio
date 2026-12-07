@@ -22,17 +22,17 @@
 
 #include "ClipDetailView.h"
 #include "Engine/AudioEngine.h"
-#include "UI/SourceThumbnail.h"
+#include "UI/SourceThumbnails.h"
 #include "UI/Theme.h"
 
 namespace gedit::ui
 {
 
-ClipDetailView::ClipDetailView(model::Edit& e, model::EditorState& s, engine::AudioEngine& en, SourceThumbnail& t)
+ClipDetailView::ClipDetailView(model::Edit& e, model::EditorState& s, engine::AudioEngine& en, SourceThumbnails& t)
     : edit(e),
       editorState(s),
       engine(en),
-      thumbnail(t),
+      thumbnails(t),
       clipBox(e),
       sampleBox(e),
       sampleEditor(e, s, en, t)
@@ -43,14 +43,14 @@ ClipDetailView::ClipDetailView(model::Edit& e, model::EditorState& s, engine::Au
 
     edit.addListener(this);
     editorState.addChangeListener(this);
-    thumbnail.addChangeListener(this);
+    thumbnails.addChangeListener(this);
 
     refresh();
 }
 
 ClipDetailView::~ClipDetailView()
 {
-    thumbnail.removeChangeListener(this);
+    thumbnails.removeChangeListener(this);
     editorState.removeChangeListener(this);
     edit.removeListener(this);
 }
@@ -59,7 +59,7 @@ void ClipDetailView::editChanged() { refresh(); }
 
 void ClipDetailView::changeListenerCallback(juce::ChangeBroadcaster* source)
 {
-    if (source == &thumbnail)
+    if (source == &thumbnails)
         sampleEditor.repaint(); // waveform loading progress
     else
     {
@@ -68,9 +68,8 @@ void ClipDetailView::changeListenerCallback(juce::ChangeBroadcaster* source)
     }
 }
 
-void ClipDetailView::updateSourceInfo()
+void ClipDetailView::updateSourceInfo(const juce::File& file)
 {
-    const auto& file = edit.getSourceFile();
     if (file == infoFile)
         return;
 
@@ -107,7 +106,8 @@ void ClipDetailView::refresh()
         return;
     }
 
-    updateSourceInfo();
+    const auto* source = edit.findSourceOfClip(*clip);
+    updateSourceInfo(source != nullptr ? source->file : juce::File());
     clipBox.update(*clip);
     sampleBox.update(*clip, sourceInfo);
     sampleEditor.setClip(clip->id);

@@ -70,6 +70,7 @@ MainComponent::MainComponent()
 
     for (auto* c : std::initializer_list<juce::Component*>{&controlBar, &browser, &arrangement, &detail, &statusBar})
         addAndMakeVisible(c);
+    addChildComponent(mixer);
 
     browserDivider = std::make_unique<Divider>(true);
     detailDivider = std::make_unique<Divider>(false);
@@ -82,19 +83,20 @@ MainComponent::MainComponent()
         browserWidth = juce::jlimit(160, juce::jmax(160, getWidth() / 2), panelSizeAtDragStart + dx);
         resized();
     };
-    detailDivider->onDragStart = [this] { panelSizeAtDragStart = detailHeight; };
+    detailDivider->onDragStart = [this] { panelSizeAtDragStart = mixerVisible ? mixerHeight : detailHeight; };
     detailDivider->onDrag = [this](int dy)
     {
-        detailHeight =
-            juce::jlimit(ui::ClipDetailView::minimumHeight,
-                         juce::jmax(ui::ClipDetailView::minimumHeight, getHeight() / 2), panelSizeAtDragStart - dy);
+        const auto minimum = mixerVisible ? ui::MixerView::minimumHeight : ui::ClipDetailView::minimumHeight;
+        (mixerVisible ? mixerHeight : detailHeight) =
+            juce::jlimit(minimum, juce::jmax(minimum, getHeight() / 2), panelSizeAtDragStart - dy);
         resized();
     };
 
     controlBar.onPlay = [this] { play(true); };
     controlBar.onStop = [this] { stop(); };
     browser.onFileChosen = [this](const juce::File& f) { loadFile(f); };
-    arrangement.onFileDropped = [this](const juce::File& f) { loadFile(f); };
+    arrangement.onFilesDropped = [this](const juce::Array<juce::File>& files, int index, double beat)
+    { filesDroppedOnArrangement(files, index, beat); };
 
     edit.addListener(this);
     jobQueue.addListener(this);
@@ -155,11 +157,18 @@ void MainComponent::resized()
         browserDivider->setBounds(area.removeFromLeft(ui::theme::panelGap * 2));
     }
 
-    detail.setVisible(detailVisible);
-    detailDivider->setVisible(detailVisible);
-    if (detailVisible)
+    // The bottom panel: the mixer or the clip detail view.
+    mixer.setVisible(mixerVisible);
+    detail.setVisible(detailVisible && !mixerVisible);
+    detailDivider->setVisible(mixerVisible || detailVisible);
+    if (mixerVisible || detailVisible)
     {
-        detail.setBounds(area.removeFromBottom(detailHeight));
+        auto& panel = mixerVisible ? static_cast<juce::Component&>(mixer) : detail;
+        const auto wanted = mixerVisible ? mixerHeight : detailHeight;
+        // Never squeeze the arrangement below its minimum.
+        const auto height = juce::jmax(
+            0, juce::jmin(wanted, area.getHeight() - ui::ArrangementView::minimumHeight - ui::theme::panelGap * 2));
+        panel.setBounds(area.removeFromBottom(height));
         detailDivider->setBounds(area.removeFromBottom(ui::theme::panelGap * 2));
     }
 
@@ -174,6 +183,13 @@ bool isProjectFile(const juce::File& f) { return f.hasFileExtension(io::ProjectS
 
 void MainComponent::loadFile(const juce::File& file)
 {
+    // Audio into an edit that already has some: add a track, nothing to discard.
+    if (!isProjectFile(file) && edit.hasSource())
+    {
+        addAudioTracks({file}, std::nullopt, std::nullopt);
+        return;
+    }
+
     confirmDiscardChanges(
         [this, file]
         {
@@ -198,7 +214,99 @@ void MainComponent::loadAudioFile(const juce::File& file)
     savedState = edit.getProjectState(); // a freshly loaded file has nothing to save yet
     resetViewAfterLoad();
     statusBar.setMessage("Loaded " + file.getFileName());
-    analyseSource(settings.getBool("analysis.detectTempoOnLoad", true));
+    if (const auto* primary = edit.getPrimarySource())
+        analyseSource(primary->id, settings.getBool("analysis.detectTempoOnLoad", true));
+}
+
+void MainComponent::addAudioTracks(const juce::Array<juce::File>& files, std::optional<int> insertIndex,
+                                   std::optional<double> downbeatAtBeats)
+{
+    engine.stopPreview();
+
+    juce::Array<juce::Uuid> added;
+    juce::StringArray failed;
+    auto index = insertIndex.value_or(static_cast<int>(edit.getTracks().size()));
+
+    edit.beginGesture(files.size() == 1 ? "Add Track" : "Add Tracks");
+    for (const auto& file : files)
+    {
+        juce::Uuid trackId;
+        if (const auto result = engine.addTrackFromFile(file, downbeatAtBeats, index, &trackId); result.failed())
+        {
+            failed.add(result.getErrorMessage());
+            continue;
+        }
+        added.add(trackId);
+        ++index;
+    }
+    edit.endGesture();
+
+    if (!failed.isEmpty())
+        statusBar.setMessage(failed.joinIntoString("; "));
+    if (added.isEmpty())
+        return;
+
+    editorState.setSelectedTracks(added);
+    editorState.setTimeSelection(std::nullopt);
+    if (const auto* track = edit.findTrack(added.getFirst()); track != nullptr && !track->clips.empty())
+        editorState.selectClip(track->clips.front().id);
+    if (failed.isEmpty())
+        statusBar.setMessage(added.size() == 1 ? "Added " + files.getFirst().getFileName()
+                                               : "Added " + juce::String(added.size()) + " tracks");
+
+    // Detect each new file's tempo and bar 1 so its grid lines up with the project's.
+    const bool detect = settings.getBool("analysis.detectTempoOnLoad", true);
+    for (const auto& id : added)
+        if (const auto* track = edit.findTrack(id); track != nullptr && !track->clips.empty())
+            analyseSource(track->clips.front().sourceId, detect);
+}
+
+void MainComponent::filesDroppedOnArrangement(const juce::Array<juce::File>& files, int insertIndex, double beat)
+{
+    if (files.isEmpty())
+        return;
+
+    // Into an empty arrangement the first file starts the edit, as when opening it.
+    if (!edit.hasSource())
+    {
+        loadFile(files.getFirst());
+        juce::Array<juce::File> rest(files);
+        rest.remove(0);
+        if (!rest.isEmpty() && edit.hasSource())
+            addAudioTracks(rest, std::nullopt, std::nullopt);
+        return;
+    }
+
+    addAudioTracks(files, insertIndex, beat);
+}
+
+void MainComponent::insertTrack()
+{
+    // Ableton puts it below the selected track; otherwise at the end.
+    std::optional<int> index;
+    if (const auto selected = editorState.getSelectedTrack())
+        if (const auto i = edit.indexOfTrack(*selected))
+            index = *i + 1;
+
+    const auto id = edit.addTrack({}, index);
+    editorState.clearClipSelection();
+    editorState.setTimeSelection(std::nullopt);
+    editorState.selectTrack(id);
+}
+
+juce::String MainComponent::getEditName() const
+{
+    const auto* primary = edit.getPrimarySource();
+    return primary != nullptr ? primary->file.getFileNameWithoutExtension() : juce::String();
+}
+
+void MainComponent::invokeCommandsNamed(const juce::StringArray& names)
+{
+    for (const auto& name : names)
+        for (int i = 0; i < commandManager.getNumCommands(); ++i)
+            if (const auto* info = commandManager.getCommandForIndex(i);
+                info != nullptr && info->shortName == name.trim())
+                commandManager.invokeDirectly(info->commandID, false);
 }
 
 void MainComponent::openProject(const juce::File& file)
@@ -274,12 +382,19 @@ void MainComponent::applyProject(const juce::File& file, model::Edit::ProjectSta
 
 void MainComponent::resetViewAfterLoad()
 {
-    thumbnail.setSource(edit.getSourceFile());
     editorState.clearClipSelection();
+    editorState.clearTrackSelection();
     editorState.setTimeSelection(std::nullopt);
     editorState.setInsertMarkerBeats(0.0);
-    if (!edit.getClips().empty())
-        editorState.selectClip(edit.getClips().front().id);
+    for (const auto& track : edit.getTracks())
+    {
+        if (!track.clips.empty())
+        {
+            editorState.selectClip(track.clips.front().id);
+            editorState.selectTrack(track.id);
+            break;
+        }
+    }
 
     arrangement.zoomToFit();
     updateTitle();
@@ -342,8 +457,7 @@ void MainComponent::saveProjectAs(std::function<void()> onSaved)
     const auto suggested =
         projectFile != juce::File()
             ? projectFile
-            : edit.getSourceFile().getSiblingFile(edit.getSourceFile().getFileNameWithoutExtension() +
-                                                  io::ProjectSerialiser::fileExtension);
+            : edit.getPrimarySource()->file.getSiblingFile(getEditName() + io::ProjectSerialiser::fileExtension);
     fileChooser = std::make_unique<juce::FileChooser>("Save project", suggested,
                                                       juce::String("*") + io::ProjectSerialiser::fileExtension);
     fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
@@ -367,7 +481,7 @@ void MainComponent::confirmDiscardChanges(std::function<void()> proceed)
         return;
     }
 
-    const auto name = projectFile != juce::File() ? projectFile.getFileName() : edit.getSourceFile().getFileName();
+    const auto name = projectFile != juce::File() ? projectFile.getFileName() : getEditName();
     enum Choice
     {
         cancel = 0,
@@ -402,7 +516,7 @@ void MainComponent::updateTitle()
     if (projectFile != juce::File())
         name = projectFile.getFileNameWithoutExtension();
     else if (edit.hasSource())
-        name = edit.getSourceFile().getFileNameWithoutExtension();
+        name = getEditName();
 
     const auto title = name == "GEdit Studio" ? name : name + (hasUnsavedChanges() ? "*" : "") + " - GEdit Studio";
     if (title != lastTitle && onTitleChanged)
@@ -487,6 +601,13 @@ void MainComponent::deleteSelection()
         edit.clearRange(*sel);
     else if (!editorState.getSelectedClips().isEmpty())
         edit.deleteClips(editorState.getSelectedClips());
+    else if (!editorState.getSelectedTracks().isEmpty())
+    {
+        // Nothing else selected: Delete removes the selected tracks, as in Ableton.
+        if (ui::deleteSelectedTracks(edit, editorState))
+            statusBar.setMessage("Deleted track");
+        return;
+    }
     else
         return;
 
@@ -578,23 +699,35 @@ void MainComponent::recoverFrom(const io::RecoveryStore::Orphan& orphan)
 }
 
 // --- tempo and key detection ----------------------------------------------------------------
-void MainComponent::analyseSource(bool applyGrid)
+model::BeatGrid MainComponent::getSourceGrid(const model::Source& source) const
 {
-    if (!edit.hasSource())
+    const auto& project = edit.getBeatGrid();
+    if (const auto* primary = edit.getPrimarySource(); primary != nullptr && primary->id == source.id)
+        return project;
+    return model::BeatGrid(source.bpm > 0.0 ? source.bpm : project.getBpm(), source.firstBeatSeconds,
+                           project.getBeatsPerBar());
+}
+
+void MainComponent::analyseSource(const juce::Uuid& sourceId, bool applyGrid)
+{
+    const auto* source = edit.findSource(sourceId);
+    if (source == nullptr)
         return;
 
-    jobQueue.cancel(analysisJob);
-    sourceAnalysis.reset();
+    const auto* primary = edit.getPrimarySource();
+    const bool isPrimary = primary != nullptr && primary->id == sourceId;
+    if (isPrimary)
+        jobQueue.cancel(analysisJob); // a new first file replaces any earlier analysis of it
 
-    const auto file = edit.getSourceFile();
-    const auto gridWhenStarted = edit.getBeatGrid();
+    const auto file = source->file;
+    const auto gridWhenStarted = getSourceGrid(*source);
     auto job = std::make_unique<engine::AnalysisJob>(audioFormats, file);
     const auto result = job->getResult();
 
     juce::Component::SafePointer<MainComponent> safe(this);
-    analysisJob =
+    const auto jobId =
         jobQueue.add(std::move(job),
-                     [safe, result, file, applyGrid, gridWhenStarted](const juce::Result& outcome)
+                     [safe, result, sourceId, file, applyGrid, gridWhenStarted](const juce::Result& outcome)
                      {
                          if (safe == nullptr || core::Job::isCancelledResult(outcome))
                              return;
@@ -603,33 +736,44 @@ void MainComponent::analyseSource(bool applyGrid)
                              safe->statusBar.setMessage("Couldn't detect the tempo: " + outcome.getErrorMessage());
                              return;
                          }
-                         safe->analysisFinished(file, *result, applyGrid, gridWhenStarted);
+                         safe->analysisFinished(sourceId, file, *result, applyGrid, gridWhenStarted);
                      });
+    if (isPrimary)
+        analysisJob = jobId;
 }
 
-void MainComponent::analysisFinished(const juce::File& file, const dsp::analysis::TrackAnalysis& analysis,
-                                     bool applyGrid, const model::BeatGrid& gridWhenStarted)
+void MainComponent::analysisFinished(const juce::Uuid& sourceId, const juce::File& file,
+                                     const dsp::analysis::TrackAnalysis& analysis, bool applyGrid,
+                                     const model::BeatGrid& gridWhenStarted)
 {
-    if (edit.getSourceFile() != file)
-        return; // a different file was loaded meanwhile
+    const auto* source = edit.findSource(sourceId);
+    if (source == nullptr || source->file != file)
+        return; // removed or replaced meanwhile
 
-    sourceAnalysis = analysis;
+    const auto* primary = edit.getPrimarySource();
+    const bool isPrimary = primary != nullptr && primary->id == sourceId;
 
     juce::String message;
+    if (!isPrimary)
+        message << file.getFileNameWithoutExtension() << ": ";
     const bool confident = analysis.hasTempo() && analysis.tempoConfidence >= minimumTempoConfidence;
     if (!analysis.hasTempo())
-        message = "No steady beat found: set the BPM and bar 1 by hand";
+        message << "No steady beat found: set the BPM and bar 1 by hand";
     else
-        message = "Detected " + juce::String(analysis.bpm, 2) + " BPM";
+        message << "Detected " << juce::String(analysis.bpm, 2) << " BPM";
 
     // Only touch the grid if the user hasn't changed it while the analysis ran.
-    if (applyGrid && confident && edit.getBeatGrid() == gridWhenStarted)
+    if (applyGrid && confident && getSourceGrid(*source) == gridWhenStarted)
     {
         const bool wasSaved = !hasUnsavedChanges();
         edit.beginGesture("Detect Tempo");
-        edit.setBeatGrid(model::BeatGrid(analysis.bpm, analysis.firstBeatSeconds, edit.getBeatGrid().getBeatsPerBar()));
+        if (isPrimary)
+            edit.setBeatGrid(
+                model::BeatGrid(analysis.bpm, analysis.firstBeatSeconds, edit.getBeatGrid().getBeatsPerBar()));
+        else
+            edit.setSourceGrid(sourceId, analysis.bpm, analysis.firstBeatSeconds);
         edit.endGesture();
-        if (wasSaved)
+        if (wasSaved && isPrimary)
             savedState = edit.getProjectState(); // detection on load isn't an unsaved change
         updateTitle();
         message << ", bar 1 at "
@@ -644,7 +788,8 @@ void MainComponent::analysisFinished(const juce::File& file, const dsp::analysis
         message << " - key " << analysis.key->getName() << " (" << analysis.key->getCamelot() << ")";
 
     statusBar.setMessage(message);
-    arrangement.zoomToFit();
+    if (isPrimary && edit.getTracks().size() == 1)
+        arrangement.zoomToFit();
 }
 
 // --- export and background jobs --------------------------------------------------------------
@@ -707,7 +852,11 @@ void MainComponent::pasteClipboard()
     // At the start of the time selection, otherwise at the insert marker.
     const auto& sel = editorState.getTimeSelection();
     const auto at = sel ? sel->start : editorState.getInsertMarkerBeats();
-    const auto pasted = edit.paste(clipboard, at);
+    // Onto the selected track (and the ones below it), otherwise where it was copied from.
+    std::optional<int> trackIndex;
+    if (const auto selected = editorState.getSelectedTrack())
+        trackIndex = edit.indexOfTrack(*selected);
+    const auto pasted = edit.paste(clipboard, at, trackIndex);
 
     // Like Ableton: the insert marker moves to the end, so pasting again appends.
     editorState.setTimeSelection(std::nullopt);
@@ -756,9 +905,14 @@ void MainComponent::loopSelection()
 void MainComponent::selectAll()
 {
     editorState.setTimeSelection(model::BeatRange{0.0, edit.getLengthBeats()});
-    juce::Array<juce::Uuid> ids;
-    for (const auto& c : edit.getClips())
-        ids.add(c.id);
+    juce::Array<juce::Uuid> ids, tracks;
+    for (const auto& t : edit.getTracks())
+    {
+        tracks.add(t.id);
+        for (const auto& c : t.clips)
+            ids.add(c.id);
+    }
+    editorState.setSelectedTracks(tracks);
     editorState.setSelectedClips(ids);
 }
 
@@ -772,6 +926,18 @@ void MainComponent::editChanged()
     if (alive.size() != editorState.getSelectedClips().size())
         editorState.setSelectedClips(alive);
 
+    juce::Array<juce::Uuid> aliveTracks;
+    for (const auto& id : editorState.getSelectedTracks())
+        if (edit.findTrack(id) != nullptr)
+            aliveTracks.add(id);
+    editorState.setSelectedTracks(aliveTracks);
+
+    // Drop waveforms of files no track uses any more.
+    juce::Array<juce::File> files;
+    for (const auto& s : edit.getSources())
+        files.add(s.file);
+    thumbnails.retainOnly(files);
+
     commandManager.commandStatusChanged();
     updateTitle();
 }
@@ -781,13 +947,14 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandMa
 // --- commands -------------------------------------------------------------------------------
 void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
 {
-    commands.addArray({cmdOpen,          cmdSave,          cmdSaveAs,          cmdExportAudio,   cmdDetectTempo,
-                       cmdCut,           cmdCopy,          cmdPaste,           cmdPlayStop,      cmdContinue,
-                       cmdSplit,         cmdDelete,        cmdDeleteTime,      cmdDuplicate,     cmdInsertSilence,
-                       cmdLoopSelection, cmdToggleLoop,    cmdSelectAll,       cmdDeselect,      cmdUndo,
-                       cmdRedo,          cmdZoomIn,        cmdZoomOut,         cmdZoomFit,       cmdToggleBrowser,
-                       cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,        cmdWaveZoomIn,
-                       cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise});
+    commands.addArray({cmdOpen,          cmdSave,          cmdSaveAs,          cmdExportAudio,    cmdDetectTempo,
+                       cmdCut,           cmdCopy,          cmdPaste,           cmdPlayStop,       cmdContinue,
+                       cmdSplit,         cmdDelete,        cmdDeleteTime,      cmdDuplicate,      cmdInsertSilence,
+                       cmdLoopSelection, cmdToggleLoop,    cmdSelectAll,       cmdDeselect,       cmdUndo,
+                       cmdRedo,          cmdZoomIn,        cmdZoomOut,         cmdZoomFit,        cmdToggleBrowser,
+                       cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,         cmdWaveZoomIn,
+                       cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise, cmdInsertTrack,
+                       cmdDeleteTrack,   cmdToggleMixer});
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -797,6 +964,7 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
     const auto cmd = MK::commandModifier;
     const bool hasSource = edit.hasSource();
     const bool hasRange = getActionRange().has_value();
+    const bool hasSelectedTracks = !editorState.getSelectedTracks().isEmpty();
 
     switch (id)
     {
@@ -810,8 +978,9 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             info.setActive(hasSource);
             break;
         case cmdDetectTempo:
-            info.setInfo("Detect Tempo and Key", "Analyse the track and set the BPM and bar 1 automatically", "Edit",
-                         0);
+            info.setInfo("Detect Tempo and Key",
+                         "Analyse the selected clip's file (or the first one) and set its BPM and bar 1 automatically",
+                         "Edit", 0);
             info.setActive(hasSource);
             break;
         case cmdCut:
@@ -853,10 +1022,11 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             info.setActive(hasSource);
             break;
         case cmdDelete:
-            info.setInfo("Delete", "Delete the selected clips or clear the selected time", "Edit", 0);
+            info.setInfo("Delete", "Delete the selected clips, clear the selected time or delete the selected tracks",
+                         "Edit", 0);
             info.addDefaultKeypress(KP::deleteKey, 0);
             info.addDefaultKeypress(KP::backspaceKey, 0);
-            info.setActive(hasRange);
+            info.setActive(hasRange || hasSelectedTracks);
             break;
         case cmdDeleteTime:
             info.setInfo("Delete Time", "Remove the selected time and close the gap", "Edit", 0);
@@ -923,7 +1093,7 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             break;
         case cmdToggleDetail:
             info.setInfo("Clip Detail", "Show or hide the clip detail view", "View", 0);
-            info.setTicked(detailVisible);
+            info.setTicked(detailVisible && !mixerVisible);
             info.addDefaultKeypress('l', cmd | MK::altModifier);
             break;
         case cmdToggleFollow:
@@ -960,11 +1130,24 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             info.addDefaultKeypress('0', cmd | MK::altModifier);
             break;
         case cmdTrackFill:
-            info.setInfo("Fit Track Height",
-                         "Make the track fill the arrangement (drag its bottom edge or "
-                         "Alt+scroll to resize)",
+            info.setInfo("Fit Track Heights",
+                         "Fit the tracks into the arrangement (drag a track's bottom edge or Alt+scroll over it to "
+                         "resize one)",
                          "View", 0);
             info.addDefaultKeypress('h', cmd | MK::altModifier);
+            break;
+        case cmdInsertTrack:
+            info.setInfo("Insert Audio Track", "Add an empty track below the selected one", "Create", 0);
+            info.addDefaultKeypress('t', cmd);
+            break;
+        case cmdDeleteTrack:
+            info.setInfo("Delete Track", "Delete the selected tracks", "Edit", 0);
+            info.setActive(hasSelectedTracks);
+            break;
+        case cmdToggleMixer:
+            info.setInfo("Mixer", "Show the mixer in place of the clip detail view", "View", 0);
+            info.setTicked(mixerVisible);
+            info.addDefaultKeypress('m', cmd | MK::altModifier);
             break;
         default: break;
     }
@@ -978,7 +1161,17 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdSave: saveProject(); break;
         case cmdCut: cutSelection(); break;
         case cmdExportAudio: showExportDialog(); break;
-        case cmdDetectTempo: analyseSource(true); break;
+        case cmdDetectTempo:
+        {
+            // The focused clip's file, otherwise the first one.
+            const auto focused = editorState.getFocusedClip();
+            const auto* clip = focused ? edit.findClip(*focused) : nullptr;
+            if (clip != nullptr)
+                analyseSource(clip->sourceId, true);
+            else if (const auto* primary = edit.getPrimarySource())
+                analyseSource(primary->id, true);
+            break;
+        }
         case cmdCopy: copySelection(); break;
         case cmdPaste: pasteClipboard(); break;
         case cmdSaveAs: saveProjectAs(); break;
@@ -1007,9 +1200,23 @@ bool MainComponent::perform(const InvocationInfo& info)
             resized();
             break;
         case cmdToggleDetail:
-            detailVisible = !detailVisible;
+            if (mixerVisible)
+            {
+                mixerVisible = false; // switch the bottom panel back to the clip
+                detailVisible = true;
+            }
+            else
+            {
+                detailVisible = !detailVisible;
+            }
             resized();
             break;
+        case cmdToggleMixer:
+            mixerVisible = !mixerVisible;
+            resized();
+            break;
+        case cmdInsertTrack: insertTrack(); break;
+        case cmdDeleteTrack: ui::deleteSelectedTracks(edit, editorState); break;
         case cmdToggleFollow: editorState.setFollowEnabled(!editorState.isFollowEnabled()); break;
         case cmdToggleMetronome: engine.setMetronomeEnabled(!engine.isMetronomeEnabled()); break;
         case cmdToggleQuantise:
@@ -1019,7 +1226,7 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdWaveZoomIn: editorState.setWaveformZoom(editorState.getWaveformZoom() * 1.5f); break;
         case cmdWaveZoomOut: editorState.setWaveformZoom(editorState.getWaveformZoom() / 1.5f); break;
         case cmdWaveZoomReset: editorState.setWaveformZoom(1.0f); break;
-        case cmdTrackFill: arrangement.setTrackHeight(0); break;
+        case cmdTrackFill: arrangement.fitTrackHeights(); break;
         case cmdSearch:
             if (!browserVisible)
             {
@@ -1036,7 +1243,7 @@ bool MainComponent::perform(const InvocationInfo& info)
 }
 
 // --- menus ----------------------------------------------------------------------------------
-juce::StringArray MainComponent::getMenuBarNames() { return {"File", "Edit", "View", "Transport"}; }
+juce::StringArray MainComponent::getMenuBarNames() { return {"File", "Edit", "Create", "View", "Transport"}; }
 
 juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
 {
@@ -1080,8 +1287,13 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             add(cmdToggleQuantise);
             break;
         case 2:
+            add(cmdInsertTrack);
+            add(cmdDeleteTrack);
+            break;
+        case 3:
             add(cmdToggleBrowser);
             add(cmdToggleDetail);
+            add(cmdToggleMixer);
             add(cmdSearch);
             m.addSeparator();
             add(cmdZoomIn);
@@ -1094,7 +1306,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             add(cmdWaveZoomReset);
             add(cmdTrackFill);
             break;
-        case 3:
+        case 4:
             add(cmdPlayStop);
             add(cmdContinue);
             add(cmdToggleLoop);

@@ -90,8 +90,9 @@ ExportDialog::ExportDialog(const model::Edit& e, const model::EditorState& es, i
       formats(f),
       jobs(j)
 {
-    if (edit.hasSource())
-        if (auto reader = formats.createReaderFor(edit.getSourceFile()))
+    // The first source sets the export's default sample rate.
+    if (const auto* primary = edit.getPrimarySource())
+        if (auto reader = formats.createReaderFor(primary->file))
             sourceSampleRate = reader->sampleRate;
 
     styleLabel(rangeLabel, "Render");
@@ -207,8 +208,8 @@ void ExportDialog::loadSettings()
     auto folder = juce::File(appSettings.getString(keyFolder));
     if (!folder.isDirectory())
         folder = juce::File::getSpecialLocation(juce::File::userMusicDirectory);
-    const auto name =
-        edit.hasSource() ? edit.getSourceFile().getFileNameWithoutExtension() + " (edit)" : juce::String("Untitled");
+    const auto name = edit.hasSource() ? edit.getPrimarySource()->file.getFileNameWithoutExtension() + " (edit)"
+                                       : juce::String("Untitled");
     targetFile = folder.getChildFile(juce::File::createLegalFileName(name))
                      .withFileExtension(getExportSettings().getFileExtension());
     refreshTargetLabel();
@@ -425,7 +426,7 @@ void ExportDialog::startExport()
 
     engine::ExportRequest request;
     request.snapshot = engine::ArrangementSnapshot::fromEdit(edit);
-    request.sourceFile = edit.getSourceFile();
+    request.sourceFile = edit.hasSource() ? edit.getPrimarySource()->file : juce::File();
     request.range = *range;
     request.settings = getExportSettings();
     request.normalise = normaliseButton.getToggleState();

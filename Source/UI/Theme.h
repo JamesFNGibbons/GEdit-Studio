@@ -58,6 +58,8 @@ inline const juce::Colour loopOff{0xff6b7079};   // loop brace when off
 inline const juce::Colour selection{0x40a9c8ff}; // time selection overlay
 inline const juce::Colour playhead{0xffffffff};
 inline const juce::Colour insertMarker{0xffffa53d};
+inline const juce::Colour trackOn{0xfff2c94c}; // track activator (not muted), like Ableton's yellow
+inline const juce::Colour solo{0xff5aa9ff};    // solo button when on
 inline const juce::Colour meterLow{0xff6fdc8c};
 inline const juce::Colour meterMid{0xfff2d35e};
 inline const juce::Colour meterHigh{0xffff5a5a};
@@ -69,6 +71,9 @@ constexpr int panelHeaderHeight = 22;
 constexpr int rulerHeight = 22;
 constexpr int clipTitleHeight = 15;
 constexpr int trackHeaderWidth = 150;
+constexpr int defaultTrackHeight = 84; // a new track's lane height when there are several
+constexpr int minTrackHeight = 40;
+constexpr int mixerStripWidth = 78;
 constexpr int panelGap = 2;
 constexpr float cornerRadius = 2.0f;
 

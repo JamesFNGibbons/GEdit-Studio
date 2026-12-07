@@ -22,57 +22,171 @@
 
 #include "TrackHeader.h"
 
-#include "Core/TimeFormat.h"
-
 #include "UI/Theme.h"
 
 namespace gedit::ui
 {
 
-TrackHeader::TrackHeader(model::Edit& e) : edit(e) { setOpaque(true); }
+namespace
+{
+constexpr int titleHeight = theme::clipTitleHeight + 3;
+constexpr int reorderThresholdPx = 4;
+} // namespace
+
+TrackHeader::TrackHeader(model::Edit& e, model::EditorState& s) : edit(e), editorState(s), mix(e)
+{
+    setOpaque(true);
+    mix.addTo(*this);
+    mix.meter.setVertical(true);
+
+    swatch.setTooltip("Track colour");
+    swatch.onColourChosen = [this](juce::Colour c) { edit.setTrackColour(mix.getTrackId(), c); };
+    addAndMakeVisible(swatch);
+
+    name.setFont(theme::font(12.0f, true));
+    name.setEditable(false, true, false);
+    name.setTooltip("Track name: double-click to rename. Click the header to select the track, drag it to "
+                    "reorder, right-click for more.");
+    name.setColour(juce::Label::textColourId, theme::textOnAccent);
+    name.setColour(juce::Label::backgroundColourId, juce::Colours::transparentBlack);
+    name.setColour(juce::Label::outlineColourId, juce::Colours::transparentBlack);
+    name.setMinimumHorizontalScale(1.0f);
+    name.onTextChange = [this]
+    {
+        const auto text = name.getText().trim();
+        if (text.isNotEmpty())
+            edit.setTrackName(mix.getTrackId(), text);
+        else if (const auto* t = edit.findTrack(mix.getTrackId()))
+            name.setText(t->name, juce::dontSendNotification);
+    };
+    name.addMouseListener(this, false); // clicks on the name select / drag the track too
+    addAndMakeVisible(name);
+}
+
+void TrackHeader::setTrack(const model::Track& track, int index)
+{
+    mix.setTrack(track, index);
+    swatch.setSwatchColour(track.colour);
+    if (!name.isBeingEdited())
+        name.setText(track.name, juce::dontSendNotification);
+
+    const bool nowSelected = editorState.isTrackSelected(track.id);
+    if (track.colour != colour || nowSelected != selected)
+    {
+        colour = track.colour;
+        selected = nowSelected;
+        repaint();
+    }
+}
 
 void TrackHeader::paint(juce::Graphics& g)
 {
     auto r = getLocalBounds();
-    g.fillAll(theme::panelRaised);
+    g.fillAll(selected ? theme::control : theme::panelRaised);
 
-    // 1 px separator against the lane on the left.
     g.setColour(theme::outline);
     g.fillRect(r.removeFromLeft(1));
     g.fillRect(r.removeFromBottom(1));
 
-    // Title bar in the track colour, like Ableton's track header.
-    const auto& clips = edit.getClips();
-    const auto trackColour = clips.empty() ? theme::control : clips.front().colour;
-    auto title = r.removeFromTop(theme::clipTitleHeight + 3);
-    g.setColour(trackColour);
-    g.fillRect(title);
+    g.setColour(selected ? colour.brighter(0.25f) : colour);
+    g.fillRect(r.removeFromTop(titleHeight));
 
-    const auto name = edit.hasSource() ? edit.getSourceFile().getFileNameWithoutExtension() : juce::String("1 Audio");
-    g.setColour(edit.hasSource() ? theme::textOnAccent : theme::text);
-    g.setFont(theme::font(12.0f, true));
-    g.drawText(name, title.reduced(6, 0), juce::Justification::centredLeft, true);
-
-    r.reduce(6, 4);
-    g.setFont(theme::font(11.5f));
-    g.setColour(theme::textDim);
-
-    if (!edit.hasSource())
+    if (selected)
     {
-        g.drawText("No audio", r.removeFromTop(16), juce::Justification::centredLeft, true);
+        g.setColour(theme::accent);
+        g.fillRect(getLocalBounds().withWidth(2).withTrimmedTop(titleHeight));
+    }
+
+    if (reordering)
+    {
+        g.setColour(theme::accent);
+        g.drawRect(getLocalBounds(), 2);
+    }
+}
+
+void TrackHeader::resized()
+{
+    auto r = getLocalBounds().withTrimmedLeft(1).withTrimmedBottom(1);
+
+    auto title = r.removeFromTop(titleHeight);
+    swatch.setBounds(title.removeFromLeft(titleHeight).reduced(4));
+    name.setBounds(title.withTrimmedRight(2));
+
+    r.reduce(4, 3);
+    mix.meter.setBounds(r.removeFromRight(6));
+    r.removeFromRight(3);
+
+    auto row = r.removeFromTop(juce::jmin(18, r.getHeight()));
+    mix.activator.setBounds(row.removeFromLeft(24));
+    row.removeFromLeft(2);
+    mix.solo.setBounds(row.removeFromLeft(18));
+    row.removeFromLeft(4);
+    mix.pan.setBounds(row.removeFromRight(30));
+    row.removeFromRight(2);
+    mix.volume.setBounds(row);
+}
+
+void TrackHeader::mouseDown(const juce::MouseEvent& event)
+{
+    const auto e = event.getEventRelativeTo(this);
+    const auto& id = mix.getTrackId();
+    reordering = false;
+
+    if (e.mods.isPopupMenu())
+    {
+        juce::Component::SafePointer<TrackHeader> safe(this);
+        showTrackMenu(edit, editorState, id, *this,
+                      [safe]
+                      {
+                          if (safe != nullptr)
+                              safe->startRename();
+                      });
         return;
     }
 
-    const auto n = static_cast<int>(clips.size());
-    g.drawText(juce::String(n) + (n == 1 ? " clip" : " clips"), r.removeFromTop(16), juce::Justification::centredLeft,
-               true);
+    if (e.mods.isShiftDown() || e.mods.isCommandDown())
+    {
+        auto ids = editorState.getSelectedTracks();
+        if (ids.contains(id))
+            ids.removeFirstMatchingValue(id);
+        else
+            ids.add(id);
+        editorState.setSelectedTracks(ids);
+    }
+    else
+    {
+        editorState.selectTrack(id);
+    }
+    // Selecting a track drops the clip and time selection, so Delete acts on the track.
+    editorState.clearClipSelection();
+    editorState.setTimeSelection(std::nullopt);
+}
 
-    const auto bpm = edit.getBeatGrid().getBpm();
-    g.drawText(juce::String(bpm, 2) + " BPM", r.removeFromTop(16), juce::Justification::centredLeft, true);
+void TrackHeader::mouseDrag(const juce::MouseEvent& event)
+{
+    if (event.mods.isPopupMenu() || name.isBeingEdited())
+        return;
+    const auto e = event.getEventRelativeTo(this);
+    if (!reordering && std::abs(e.getDistanceFromDragStartY()) < reorderThresholdPx)
+        return;
 
-    const auto secs = edit.getLengthBeats() * edit.secondsPerBeat();
-    g.drawText("Length " + core::timeformat::formatMinSec(secs), r.removeFromTop(16), juce::Justification::centredLeft,
-               true);
+    if (!reordering)
+    {
+        reordering = true;
+        repaint();
+    }
+    if (onReorderDrag && getParentComponent() != nullptr)
+        onReorderDrag(e.getEventRelativeTo(getParentComponent()).getPosition().y);
+}
+
+void TrackHeader::mouseUp(const juce::MouseEvent&)
+{
+    if (!reordering)
+        return;
+    reordering = false;
+    repaint();
+    if (onReorderEnd)
+        onReorderEnd(true);
 }
 
 } // namespace gedit::ui

@@ -23,7 +23,8 @@
 #include "ClipLane.h"
 
 #include "Engine/AudioEngine.h"
-#include "UI/SourceThumbnail.h"
+#include "UI/Mixer/TrackMixControls.h"
+#include "UI/SourceThumbnails.h"
 
 namespace gedit::ui
 {
@@ -51,32 +52,43 @@ enum MenuIds
 } // namespace
 
 ClipLane::ClipLane(model::Edit& e, model::EditorState& s, TimelineZoom& z, engine::AudioEngine& eng,
-                   SourceThumbnail& thumb)
+                   SourceThumbnails& thumbs)
     : TimelineStrip(e, s, z),
       engine(eng),
-      thumbnail(thumb)
+      thumbnails(thumbs)
 {
     setOpaque(true);
 }
 
 ClipLane::~ClipLane() = default;
 
-void ClipLane::setTrackHeight(int h)
+void ClipLane::setLayout(const TrackLayout& newLayout, int newScrollY)
 {
-    if (h != trackHeight)
+    layout = newLayout;
+    scrollY = newScrollY;
+    repaint();
+}
+
+void ClipLane::setDropIndicator(std::optional<int> contentY, std::optional<double> beat)
+{
+    if (contentY != dropLineY || beat.has_value() != dropBeat.has_value() ||
+        (beat && dropBeat && !juce::approximatelyEqual(*beat, *dropBeat)))
     {
-        trackHeight = h;
+        dropLineY = contentY;
+        dropBeat = beat;
         repaint();
     }
 }
 
-void ClipLane::setDropHighlight(bool shouldHighlight)
+juce::Rectangle<int> ClipLane::getTrackBounds(int i) const
 {
-    if (shouldHighlight != dropHighlight)
-    {
-        dropHighlight = shouldHighlight;
-        repaint();
-    }
+    return {0, layout.getTop(i) - scrollY, getWidth(), layout.getHeight(i)};
+}
+
+double ClipLane::clipSourceLength(const model::Clip& c) const
+{
+    const auto* source = edit.findSourceOfClip(c);
+    return source != nullptr ? source->lengthSeconds : c.sourceEndSeconds;
 }
 
 // =============================================================================================
@@ -86,78 +98,113 @@ void ClipLane::setDropHighlight(bool shouldHighlight)
 void ClipLane::paint(juce::Graphics& g)
 {
     const auto bounds = getLocalBounds();
-    const auto track = bounds.withHeight(trackHeight);
-    const auto dropArea = bounds.withTrimmedTop(trackHeight);
+    const auto clipBounds = g.getClipBounds();
+    const auto& tracks = edit.getTracks();
+    const auto numTracks = juce::jmin(layout.size(), static_cast<int>(tracks.size()));
 
-    paintGrid(g, track);
+    // Empty area below the tracks, where new tracks are dropped.
+    g.fillAll(theme::panel);
 
-    // Empty area below the track, where new material would go.
-    g.setColour(theme::panel);
-    g.fillRect(dropArea);
-    g.setColour(theme::outline);
-    g.fillRect(dropArea.withHeight(1));
-
-    const auto& clips = edit.getClips();
     const auto& selection = editorState.getSelectedClips();
     const bool moving = drag == Drag::move && dragStarted;
     const bool trimming = (drag == Drag::trimStart || drag == Drag::trimEnd) && dragStarted;
 
-    // Clips that aren't being dragged.
-    for (const auto& c : clips)
+    for (int i = 0; i < numTracks; ++i)
     {
-        if (moving && movingIds.contains(c.id) && !copyDrag)
+        const auto area = getTrackBounds(i);
+        if (!area.intersects(clipBounds))
+            continue;
+
+        paintGrid(g, area);
+
+        // Clips that aren't being dragged.
+        for (const auto& c : tracks[static_cast<size_t>(i)].clips)
         {
-            paintGhost(g, c);
-            continue;
+            if (moving && movingIds.contains(c.id) && !copyDrag)
+            {
+                paintGhost(g, c, area);
+                continue;
+            }
+            if (trimming && c.id == dragClipId)
+                continue;
+            paintClip(g, c, c.timelineStartBeats, selection.contains(c.id), area);
         }
-        if (trimming && c.id == dragClipId)
-            continue;
-        paintClip(g, c, c.timelineStartBeats, selection.contains(c.id));
+
+        g.setColour(theme::outline);
+        g.fillRect(area.withTop(area.getBottom() - 1));
     }
 
     // Dragged clips on top, at their previewed positions.
     if (moving)
     {
-        for (const auto& c : clips)
-            if (movingIds.contains(c.id))
-                paintClip(g, c, c.timelineStartBeats + moveDelta, true);
+        for (int i = 0; i < numTracks; ++i)
+        {
+            const auto target = juce::jlimit(0, numTracks - 1, i + moveTrackDelta);
+            for (const auto& c : tracks[static_cast<size_t>(i)].clips)
+                if (movingIds.contains(c.id))
+                    paintClip(g, c, c.timelineStartBeats + moveDelta, true, getTrackBounds(target));
+        }
     }
     else if (trimming)
     {
-        paintClip(g, trimPreview, trimPreview.timelineStartBeats, true);
+        if (const auto* t = edit.findTrackOfClip(dragClipId))
+            if (const auto index = edit.indexOfTrack(t->id); index && *index < numTracks)
+                paintClip(g, trimPreview, trimPreview.timelineStartBeats, true, getTrackBounds(*index));
     }
 
-    // Time selection overlay across the track.
-    if (const auto& sel = editorState.getTimeSelection())
-    {
-        const auto x1 = zoom.beatToXf(sel->start);
-        const auto x2 = zoom.beatToXf(sel->end);
-        if (x2 >= 0.0f && x1 <= static_cast<float>(getWidth()))
-        {
-            const auto r = juce::Rectangle<float>(x1, 0.0f, x2 - x1, static_cast<float>(trackHeight));
-            g.setColour(theme::selection);
-            g.fillRect(r);
-            g.setColour(theme::selection.withAlpha(0.6f));
-            g.fillRect(r.withWidth(1.0f));
-            g.fillRect(r.withLeft(r.getRight() - 1.0f));
-        }
-    }
+    paintTimeSelection(g);
 
-    if (!edit.hasSource())
+    if (numTracks == 0)
     {
         g.setColour(theme::textDim);
         g.setFont(theme::font(13.0f));
-        g.drawText("Drop audio files here", track, juce::Justification::centred, false);
+        g.drawText("Drop audio files here", bounds, juce::Justification::centred, false);
     }
 
-    drawPositionLine(g, 0.0f, static_cast<float>(trackHeight));
+    const auto tracksBottom = static_cast<float>(numTracks > 0 ? layout.tracksHeight - scrollY : 0);
+    drawPositionLine(g, 0.0f, juce::jmin(static_cast<float>(getHeight()), tracksBottom));
 
-    if (dropHighlight)
+    // Where a dragged file would become a new track.
+    if (dropLineY)
     {
-        g.setColour(theme::accent.withAlpha(0.08f));
+        const auto y = static_cast<float>(*dropLineY - scrollY);
+        g.setColour(theme::accent.withAlpha(0.06f));
         g.fillRect(bounds);
         g.setColour(theme::accent);
-        g.drawRect(bounds, 2);
+        g.fillRect(juce::Rectangle<float>(0.0f, y - 1.0f, static_cast<float>(getWidth()), 2.0f));
+        if (dropBeat)
+        {
+            const auto x = zoom.beatToXf(*dropBeat);
+            g.fillRect(juce::Rectangle<float>(x - 1.0f, y - 8.0f, 2.0f, 16.0f));
+        }
+    }
+}
+
+void ClipLane::paintTimeSelection(juce::Graphics& g) const
+{
+    const auto& sel = editorState.getTimeSelection();
+    if (!sel)
+        return;
+
+    const auto x1 = zoom.beatToXf(sel->start);
+    const auto x2 = zoom.beatToXf(sel->end);
+    if (x2 < 0.0f || x1 > static_cast<float>(getWidth()))
+        return;
+
+    // Time edits act on every track, so the selection shows on all of them; the tracks the drag
+    // spanned (the selected tracks) are highlighted more strongly.
+    const auto& tracks = edit.getTracks();
+    const bool anySelected = !editorState.getSelectedTracks().isEmpty();
+    for (int i = 0; i < juce::jmin(layout.size(), static_cast<int>(tracks.size())); ++i)
+    {
+        const bool strong = !anySelected || editorState.isTrackSelected(tracks[static_cast<size_t>(i)].id);
+        const auto area = getTrackBounds(i).toFloat();
+        const auto r = juce::Rectangle<float>(x1, area.getY(), x2 - x1, area.getHeight() - 1.0f);
+        g.setColour(strong ? theme::selection : theme::selection.withMultipliedAlpha(0.35f));
+        g.fillRect(r);
+        g.setColour(theme::selection.withAlpha(strong ? 0.6f : 0.25f));
+        g.fillRect(r.withWidth(1.0f));
+        g.fillRect(r.withLeft(r.getRight() - 1.0f));
     }
 }
 
@@ -208,7 +255,8 @@ void ClipLane::paintGrid(juce::Graphics& g, juce::Rectangle<int> area) const
         g.fillRect(juce::Rectangle<float>(zoom.beatToXf(b), top, 1.0f, height));
 }
 
-void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double displayStart, bool selected) const
+void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double displayStart, bool selected,
+                         juce::Rectangle<int> trackArea) const
 {
     const auto spb = edit.secondsPerBeat();
     const auto displayEnd = displayStart + c.getSourceLengthSeconds() / spb;
@@ -224,9 +272,10 @@ void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double display
     const auto left = static_cast<float>(juce::jmax(x1, -8.0));
     const auto right = static_cast<float>(juce::jmin(x2, w + 8.0));
 
-    // 1 px gap on the right keeps adjacent clips visibly separate.
-    auto r = juce::Rectangle<float>(left, 1.0f, juce::jmax(1.0f, right - left - 1.0f),
-                                    static_cast<float>(trackHeight) - 2.0f);
+    // 1 px gap on the right keeps adjacent clips visibly separate; 1 px gap above the track line.
+    auto r =
+        juce::Rectangle<float>(left, static_cast<float>(trackArea.getY()) + 1.0f, juce::jmax(1.0f, right - left - 1.0f),
+                               static_cast<float>(trackArea.getHeight()) - 3.0f);
     const auto radius = theme::cornerRadius;
 
     const auto titleColour = selected ? c.colour.brighter(0.35f) : c.colour;
@@ -247,17 +296,21 @@ void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double display
     const auto wx2 = juce::jmin(static_cast<double>(body.getRight()), static_cast<double>(clipBounds.getRight() + 2));
     if (wx2 > wx1 && body.getHeight() > 4.0f)
     {
-        const auto ix1 = static_cast<int>(std::floor(wx1));
-        const auto ix2 = static_cast<int>(std::ceil(wx2));
-        const auto s1 = c.sourceStartSeconds + (zoom.xToBeat(ix1) - displayStart) * spb;
-        const auto s2 = c.sourceStartSeconds + (zoom.xToBeat(ix2) - displayStart) * spb;
-        const auto gain =
-            juce::jlimit(0.05f, 64.0f, juce::Decibels::decibelsToGain(c.gainDb) * editorState.getWaveformZoom());
+        if (const auto* source = edit.findSourceOfClip(c))
+        {
+            const auto ix1 = static_cast<int>(std::floor(wx1));
+            const auto ix2 = static_cast<int>(std::ceil(wx2));
+            const auto s1 = c.sourceStartSeconds + (zoom.xToBeat(ix1) - displayStart) * spb;
+            const auto s2 = c.sourceStartSeconds + (zoom.xToBeat(ix2) - displayStart) * spb;
+            const auto gain =
+                juce::jlimit(0.05f, 64.0f, juce::Decibels::decibelsToGain(c.gainDb) * editorState.getWaveformZoom());
 
-        g.setColour(waveColour);
-        thumbnail.drawRange(
-            g, juce::Rectangle<int>(ix1, static_cast<int>(body.getY()), ix2 - ix1, static_cast<int>(body.getHeight())),
-            s1, s2, gain);
+            g.setColour(waveColour);
+            thumbnails.drawRange(
+                g, source->file,
+                juce::Rectangle<int>(ix1, static_cast<int>(body.getY()), ix2 - ix1, static_cast<int>(body.getHeight())),
+                s1, s2, gain);
+        }
     }
 
     // Title text sticks to the left edge of the view when the clip starts off-screen.
@@ -288,14 +341,16 @@ void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double display
     }
 }
 
-void ClipLane::paintGhost(juce::Graphics& g, const model::Clip& c) const
+void ClipLane::paintGhost(juce::Graphics& g, const model::Clip& c, juce::Rectangle<int> trackArea) const
 {
-    const auto r = juce::Rectangle<float>(zoom.beatToXf(c.timelineStartBeats), 1.0f,
-                                          zoom.beatToXf(edit.getClipEndBeats(c)) - zoom.beatToXf(c.timelineStartBeats),
-                                          static_cast<float>(trackHeight) - 2.0f);
+    const auto r =
+        juce::Rectangle<float>(zoom.beatToXf(c.timelineStartBeats), static_cast<float>(trackArea.getY()) + 1.0f,
+                               zoom.beatToXf(edit.getClipEndBeats(c)) - zoom.beatToXf(c.timelineStartBeats),
+                               static_cast<float>(trackArea.getHeight()) - 3.0f);
     if (r.getRight() < -8.0f || r.getX() > static_cast<float>(getWidth()) + 8.0f)
         return;
-    const auto clamped = r.getIntersection(getLocalBounds().toFloat().expanded(8.0f, 0.0f));
+    const auto clamped =
+        r.getIntersection(getLocalBounds().toFloat().expanded(8.0f, 0.0f).withY(r.getY()).withHeight(r.getHeight()));
     g.setColour(c.colour.withAlpha(0.12f));
     g.fillRoundedRectangle(clamped, theme::cornerRadius);
     g.setColour(c.colour.withAlpha(0.45f));
@@ -308,16 +363,22 @@ void ClipLane::paintGhost(juce::Graphics& g, const model::Clip& c) const
 
 ClipLane::Hit ClipLane::hitTestClips(juce::Point<float> p) const
 {
-    if (p.y < 0.0f || p.y >= static_cast<float>(trackHeight))
+    const auto& tracks = edit.getTracks();
+    const auto trackIndex = layout.trackAt(toContentY(p.y));
+    if (!trackIndex || *trackIndex >= static_cast<int>(tracks.size()))
         return {};
 
-    const bool inTitle = p.y < static_cast<float>(theme::clipTitleHeight) + 1.0f;
+    Hit result;
+    result.track = *trackIndex;
+
+    const auto localY = static_cast<float>(toContentY(p.y) - layout.getTop(*trackIndex));
+    const bool inTitle = localY < static_cast<float>(theme::clipTitleHeight) + 1.0f;
     const model::Clip* inside = nullptr;
     const model::Clip* edgeClip = nullptr;
     auto edgeZone = Zone::empty;
     auto bestDist = edgeGrabPx + 1.0f;
 
-    for (const auto& c : edit.getClips())
+    for (const auto& c : tracks[static_cast<size_t>(*trackIndex)].clips)
     {
         const auto x1 = zoom.beatToXf(c.timelineStartBeats);
         const auto x2 = zoom.beatToXf(edit.getClipEndBeats(c));
@@ -353,10 +414,16 @@ ClipLane::Hit ClipLane::hitTestClips(juce::Point<float> p) const
     }
 
     if (edgeClip != nullptr)
-        return {edgeZone, edgeClip};
-    if (inside != nullptr)
-        return {inTitle ? Zone::title : Zone::body, inside};
-    return {};
+    {
+        result.zone = edgeZone;
+        result.clip = edgeClip;
+    }
+    else if (inside != nullptr)
+    {
+        result.zone = inTitle ? Zone::title : Zone::body;
+        result.clip = inside;
+    }
+    return result;
 }
 
 // =============================================================================================
@@ -382,12 +449,41 @@ void ClipLane::setPositionFromClick(double beat)
         engine.setPositionBeats(beat);
 }
 
+void ClipLane::selectTrackSpan(int a, int b)
+{
+    const auto& tracks = edit.getTracks();
+    juce::Array<juce::Uuid> ids;
+    if (a >= 0 && b >= 0)
+        for (int i = juce::jmin(a, b); i <= juce::jmax(a, b) && i < static_cast<int>(tracks.size()); ++i)
+            ids.add(tracks[static_cast<size_t>(i)].id);
+    editorState.setSelectedTracks(ids);
+}
+
+std::pair<int, int> ClipLane::movingTrackRange() const
+{
+    int lo = std::numeric_limits<int>::max(), hi = -1;
+    for (const auto& id : movingIds)
+        if (const auto* t = edit.findTrackOfClip(id))
+            if (const auto index = edit.indexOfTrack(t->id))
+            {
+                lo = juce::jmin(lo, *index);
+                hi = juce::jmax(hi, *index);
+            }
+    return hi < 0 ? std::pair<int, int>{0, 0} : std::pair<int, int>{lo, hi};
+}
+
 void ClipLane::mouseDown(const juce::MouseEvent& e)
 {
     drag = Drag::none;
     dragStarted = false;
     beatAtDown = zoom.xToBeat(e.position.x);
     const auto hit = hitTestClips(e.position);
+    const auto& tracks = edit.getTracks();
+    const auto trackIdAt = [&](int index)
+    {
+        return index >= 0 && index < static_cast<int>(tracks.size()) ? tracks[static_cast<size_t>(index)].id
+                                                                     : juce::Uuid::null();
+    };
 
     if (e.mods.isPopupMenu())
     {
@@ -396,6 +492,17 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
             if (!editorState.isSelected(hit.clip->id))
                 editorState.selectClip(hit.clip->id);
             showClipMenu(*hit.clip, snapUnlessCmd(beatAtDown, e.mods));
+        }
+        else if (hit.track >= 0)
+        {
+            const auto trackId = trackIdAt(hit.track);
+            juce::Component::SafePointer<ClipLane> safe(this);
+            showTrackMenu(edit, editorState, trackId, *this,
+                          [safe, trackId]
+                          {
+                              if (safe != nullptr && safe->onRenameTrack)
+                                  safe->onRenameTrack(trackId);
+                          });
         }
         return;
     }
@@ -409,6 +516,7 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
         {
             if (!editorState.isSelected(hit.clip->id))
                 editorState.selectClip(hit.clip->id);
+            editorState.selectTrack(trackIdAt(hit.track));
             drag = hit.zone == Zone::trimStart ? Drag::trimStart : Drag::trimEnd;
             dragClipId = hit.clip->id;
             trimPreview = *hit.clip;
@@ -430,11 +538,14 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
                 editorState.selectClip(id);
 
             editorState.setTimeSelection(std::nullopt);
+            editorState.selectTrack(trackIdAt(hit.track));
 
             drag = Drag::move;
             dragClipId = id;
             dragClipStartAtDown = hit.clip->timelineStartBeats;
+            dragTrackAtDown = hit.track;
             moveDelta = 0.0;
+            moveTrackDelta = 0;
             copyDrag = false;
             movingIds.clearQuick();
             for (const auto& sel : editorState.getSelectedClips())
@@ -448,6 +559,7 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
         {
             drag = Drag::timeSelect;
             const auto beat = juce::jmax(0.0, snapUnlessCmd(beatAtDown, e.mods));
+            const auto track = layout.nearestTrack(toContentY(e.position.y));
 
             if (e.mods.isShiftDown())
             {
@@ -458,6 +570,12 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
                 else
                     selectionAnchor = editorState.getInsertMarkerBeats();
 
+                // ...and the first selected track.
+                selectionTrackAnchor = track;
+                if (const auto first = editorState.getSelectedTrack())
+                    selectionTrackAnchor = edit.indexOfTrack(*first).value_or(track);
+                selectTrackSpan(selectionTrackAnchor, track);
+
                 editorState.setTimeSelection(
                     model::BeatRange{juce::jmin(selectionAnchor, beat), juce::jmax(selectionAnchor, beat)});
                 dragStarted = true;
@@ -465,8 +583,10 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
             }
 
             selectionAnchor = beat;
+            selectionTrackAnchor = hit.track;
             editorState.setTimeSelection(std::nullopt);
             setPositionFromClick(beat);
+            selectTrackSpan(hit.track, hit.track);
 
             if (hit.clip != nullptr)
                 editorState.selectClip(hit.clip->id); // focus the clicked clip (detail view)
@@ -492,6 +612,12 @@ void ClipLane::autoScroll(const juce::MouseEvent& e)
         const auto px = juce::jlimit(-40.0f, 40.0f, overshoot);
         zoom.setScrollBeats(zoom.getScrollBeats() + px / zoom.getPixelsPerBeat());
     }
+
+    // Vertically, when tracks overflow the view.
+    const auto y = e.position.y;
+    const auto h = static_cast<float>(getHeight());
+    if (onAutoScrollY && (y < 0.0f || y > h))
+        onAutoScrollY(juce::roundToInt(juce::jlimit(-30.0f, 30.0f, y < 0.0f ? y : y - h)));
 }
 
 void ClipLane::mouseDrag(const juce::MouseEvent& e)
@@ -532,9 +658,16 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
                     earliest = juce::jmin(earliest, c->timelineStartBeats);
             delta = juce::jmax(delta, -earliest);
 
-            if (!juce::approximatelyEqual(delta, moveDelta))
+            // Vertically: follow the pointer's track, keeping every clip on an existing track.
+            const auto [lo, hi] = movingTrackRange();
+            const auto target = layout.nearestTrack(toContentY(e.position.y));
+            const auto trackDelta =
+                target < 0 ? 0 : juce::jlimit(-lo, layout.size() - 1 - hi, target - dragTrackAtDown);
+
+            if (!juce::approximatelyEqual(delta, moveDelta) || trackDelta != moveTrackDelta)
             {
                 moveDelta = delta;
+                moveTrackDelta = trackDelta;
                 repaint();
             }
             break;
@@ -564,7 +697,7 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
             if (c == nullptr)
                 break;
             const auto earliest = c->timelineStartBeats + minClipBeats;
-            const auto latest = c->timelineStartBeats + (edit.getSourceLengthSeconds() - c->sourceStartSeconds) / spb;
+            const auto latest = c->timelineStartBeats + (clipSourceLength(*c) - c->sourceStartSeconds) / spb;
             const auto end = juce::jlimit(earliest, juce::jmax(earliest, latest),
                                           snapUnlessCmd(edit.getClipEndBeats(*c) + rawDelta, e.mods));
 
@@ -580,16 +713,25 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
             const model::BeatRange range{juce::jmin(selectionAnchor, beat), juce::jmax(selectionAnchor, beat)};
             editorState.setTimeSelection(range);
 
-            // Select the clips the time selection touches, as Ableton does.
+            // The drag may span tracks: those become the selected tracks.
+            const auto track = layout.nearestTrack(toContentY(e.position.y));
+            if (selectionTrackAnchor < 0)
+                selectionTrackAnchor = track;
+            selectTrackSpan(selectionTrackAnchor, track);
+
+            // Select the clips the time selection touches on those tracks, as Ableton does.
             if (!range.isEmpty())
             {
                 juce::Array<juce::Uuid> ids;
-                for (const auto& c : edit.getClips())
-                    if (c.timelineStartBeats < range.end && edit.getClipEndBeats(c) > range.start)
-                        ids.add(c.id);
+                for (const auto& t : edit.getTracks())
+                    if (editorState.isTrackSelected(t.id))
+                        for (const auto& c : t.clips)
+                            if (c.timelineStartBeats < range.end && edit.getClipEndBeats(c) > range.start)
+                                ids.add(c.id);
                 if (ids != editorState.getSelectedClips())
                     editorState.setSelectedClips(ids);
             }
+            repaint();
             break;
         }
 
@@ -614,21 +756,28 @@ void ClipLane::mouseUp(const juce::MouseEvent&)
     switch (finished)
     {
         case Drag::move:
+        {
+            const auto& tracks = edit.getTracks();
+            const auto targetTrack = dragTrackAtDown + moveTrackDelta;
             if (copyDrag)
             {
                 edit.beginGesture("Copy Clips");
-                const auto copies = edit.copyClips(movingIds, moveDelta);
+                const auto copies = edit.copyClips(movingIds, moveDelta, moveTrackDelta);
                 edit.endGesture();
                 editorState.setSelectedClips(copies); // like Ableton, the copies end up selected
             }
-            else if (!juce::approximatelyEqual(moveDelta, 0.0))
+            else if (!juce::approximatelyEqual(moveDelta, 0.0) || moveTrackDelta != 0)
             {
                 edit.beginGesture("Move Clips");
-                edit.moveClips(movingIds, moveDelta);
+                edit.moveClips(movingIds, moveDelta, moveTrackDelta);
                 edit.endGesture();
             }
+            if (targetTrack >= 0 && targetTrack < static_cast<int>(tracks.size()))
+                editorState.selectTrack(tracks[static_cast<size_t>(targetTrack)].id);
             copyDrag = false;
+            moveTrackDelta = 0;
             break;
+        }
 
         case Drag::trimStart:
             edit.beginGesture("Trim Clip");
@@ -716,9 +865,16 @@ void ClipLane::showClipMenu(const model::Clip& clip, double beat)
                         switch (result)
                         {
                             case menuSplit:
-                                if (const auto right = self.edit.splitAt(beat); !right.isEmpty())
-                                    self.editorState.selectClip(right.getFirst());
+                            {
+                                // Splits every track at this position; focus the right half on this one.
+                                const auto* track = self.edit.findTrackOfClip(id);
+                                const auto trackId = track != nullptr ? track->id : juce::Uuid::null();
+                                for (const auto& right : self.edit.splitAt(beat))
+                                    if (const auto* t = self.edit.findTrackOfClip(right);
+                                        t != nullptr && t->id == trackId)
+                                        self.editorState.selectClip(right);
                                 break;
+                            }
 
                             case menuDelete:
                             {

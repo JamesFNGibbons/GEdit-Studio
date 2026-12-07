@@ -56,6 +56,13 @@ public:
             const juce::File f(arg.unquoted());
             if (f.existsAsFile())
             {
+                // macOS reports a file given at launch twice (argv and an open-document event).
+                // Opening an audio file into a non-empty edit adds a track, so ignore the repeat.
+                const auto now = juce::Time::getMillisecondCounter();
+                if (f == lastOpened && now - lastOpenedAt < 3000)
+                    return;
+                lastOpened = f;
+                lastOpenedAt = now;
                 content->loadFile(f);
                 return;
             }
@@ -64,6 +71,8 @@ public:
 
 private:
     MainComponent* content = nullptr; // owned by the window
+    juce::File lastOpened;
+    juce::uint32 lastOpenedAt = 0;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainWindow)
 };
 
@@ -83,6 +92,16 @@ public:
         // Dev aid: GEDIT_SNAPSHOT=/path/out.png renders the window to a PNG after a moment, then quits.
         if (const auto path = juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT", {}); path.isNotEmpty())
         {
+            // GEDIT_SNAPSHOT_COMMANDS="Mixer,Insert Audio Track" runs menu commands first.
+            const auto commands = juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT_COMMANDS", {});
+            if (commands.isNotEmpty())
+                juce::Timer::callAfterDelay(
+                    1500,
+                    [this, commands]
+                    {
+                        if (auto* content = dynamic_cast<MainComponent*>(mainWindow->getContentComponent()))
+                            content->invokeCommandsNamed(juce::StringArray::fromTokens(commands, ",", {}));
+                    });
             juce::Timer::callAfterDelay(2500,
                                         [this, path]
                                         {
