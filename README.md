@@ -95,6 +95,10 @@ tools/                     check_sources.py (standards check, runs in ctest), ne
 See [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) for the rules on where code goes, effects, file I/O,
 threading and style.
 
+## Roadmap
+
+See [ROADMAP.md](ROADMAP.md) and the [project board](https://github.com/users/JamesFNGibbons/projects/3).
+
 ## Contributing
 
 Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started, and
