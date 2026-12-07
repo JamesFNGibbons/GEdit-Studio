@@ -343,9 +343,9 @@ void BrowserPanel::showPlaceMenu(int row)
 void BrowserPanel::addFolder()
 {
     chooser = std::make_unique<juce::FileChooser>("Add Folder to Places", currentFolder());
-    const auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories;
+    const auto chooserFlags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories;
 
-    chooser->launchAsync(flags,
+    chooser->launchAsync(chooserFlags,
                          [safe = juce::Component::SafePointer<BrowserPanel>(this)](const juce::FileChooser& fc)
                          {
                              if (safe == nullptr)

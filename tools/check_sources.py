@@ -55,7 +55,7 @@ LAYERS = {
 }
 
 CPP_SUFFIXES = {".h", ".cpp"}
-HASH_FILES = {"CMakeLists.txt", ".gitignore", ".clang-format", ".editorconfig"}
+HASH_FILES = {"CMakeLists.txt", ".gitignore", ".gitattributes", ".clang-format", ".editorconfig"}
 HASH_SUFFIXES = {".cmake", ".py"}
 SKIP_DIRS = {".git", ".cache", ".claude", ".github", "docs"}
 
@@ -114,7 +114,7 @@ def base_revision_text(path):
     base = os.environ.get("GEDIT_STANDARDS_BASE", "HEAD")
     rel = path.relative_to(ROOT).as_posix()
     try:
-        result = subprocess.run(["git", "-C", str(ROOT), "show", f"{base}:{rel}"], capture_output=True, text=True)
+        result = subprocess.run(["git", "-C", str(ROOT), "show", f"{base}:{rel}"], capture_output=True, text=True, encoding="utf-8")
     except OSError:
         return None
     return result.stdout if result.returncode == 0 else None
