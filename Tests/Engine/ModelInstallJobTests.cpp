@@ -189,7 +189,9 @@ public:
             expect(finished);
             expect(outcome.wasOk(), outcome.getErrorMessage());
             expect(areModelsInstalled(models, store));
-            expect(names.contains("Model a") || names.contains("Model b"));
+            // A fast local install can finish before any progress callback is delivered; any that did arrive name a model.
+            for (const auto& name : names)
+                expect(name == "Model a" || name == "Model b", name);
         }
     }
 };
