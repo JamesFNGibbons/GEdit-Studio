@@ -117,6 +117,8 @@ constexpr float overviewPhrase16LineWidth = 2.0f;
 constexpr int overviewHeight = 58;
 constexpr int overviewHeaderPadding = 4; // the overview's header box above the track headers
 constexpr int overviewHeaderRow = 20;
+constexpr float overviewTimeFontHeight = 11.0f; // played / left times in the overview header
+constexpr int overviewTimeRefreshHz = 15;
 constexpr float cornerRadius = 2.0f;
 
 // --- Mixer strip metering ------------------------------------------------------------------------
