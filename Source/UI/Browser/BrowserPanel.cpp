@@ -76,10 +76,10 @@ private:
 };
 
 //==============================================================================================
-BrowserPanel::BrowserPanel(engine::AudioEngine& e, io::AppSettings& s)
+BrowserPanel::BrowserPanel(engine::AudioEngine& e, io::AppSettings& s, SourceThumbnails& thumbnails)
     : engine(e),
       settings(s),
-      previewStrip(e.getAudioFormats().getManager())
+      previewStrip(thumbnails)
 {
     // --- search field -------------------------------------------------------------------------
     searchBox.setFont(theme::font(12.0f));

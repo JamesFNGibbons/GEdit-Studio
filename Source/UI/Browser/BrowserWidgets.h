@@ -22,7 +22,12 @@
 
 #pragma once
 
-#include <juce_audio_utils/juce_audio_utils.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace gedit::ui
+{
+class SourceThumbnails;
+}
 
 namespace gedit::ui::browser
 {
@@ -35,11 +40,12 @@ public:
     void paintButton(juce::Graphics&, bool isHighlighted, bool isDown) override;
 };
 
-/** Thin waveform strip at the bottom of the browser showing the selected file. */
+/** Thin waveform strip at the bottom of the browser showing the selected file, drawn from the app's
+    shared SourceThumbnails (so previewed files land in the peak cache too). Message thread. */
 class PreviewStrip : public juce::Component, private juce::ChangeListener
 {
 public:
-    explicit PreviewStrip(juce::AudioFormatManager&);
+    explicit PreviewStrip(SourceThumbnails&);
     ~PreviewStrip() override;
 
     /** Show a file's waveform; pass a default File (or a non-audio one) to clear. */
@@ -50,8 +56,7 @@ public:
 private:
     void changeListenerCallback(juce::ChangeBroadcaster*) override { repaint(); }
 
-    juce::AudioThumbnailCache cache{8};
-    juce::AudioThumbnail thumbnail;
+    SourceThumbnails& thumbnails;
     juce::File file;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(PreviewStrip)
