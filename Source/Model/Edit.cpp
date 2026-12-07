@@ -428,6 +428,60 @@ juce::Uuid Edit::addTrack(const juce::String& name, std::optional<int> insertInd
     return trackId;
 }
 
+std::vector<juce::Uuid> Edit::addTracksMirroring(const juce::Uuid& trackId, const std::vector<StemFile>& stems)
+{
+    std::vector<juce::Uuid> added;
+    const auto index = indexOfTrack(trackId);
+    if (!index)
+        return added;
+
+    modify(stems.size() == 1 ? "Add Stem" : "Add Stems",
+           [&](State& s)
+           {
+               added.clear();
+               const auto original = s.tracks[static_cast<size_t>(*index)];
+               // The source the stems were separated from: the one the track's first clip plays.
+               std::optional<Source> from;
+               if (!original.clips.empty())
+                   for (const auto& source : s.sources)
+                       if (source.id == original.clips.front().sourceId)
+                           from = source;
+
+               auto insertAt = *index + 1;
+               for (const auto& stem : stems)
+               {
+                   if (stem.lengthSeconds <= 0.0)
+                       continue;
+                   Source source{juce::Uuid(), stem.file, stem.lengthSeconds};
+                   if (from)
+                   {
+                       source.bpm = from->bpm;
+                       source.firstBeatSeconds = from->firstBeatSeconds;
+                       source.soundStartSeconds = from->soundStartSeconds;
+                   }
+
+                   auto track = makeTrack(s, stem.name);
+                   for (auto clip : original.clips)
+                   {
+                       clip.id = juce::Uuid();
+                       clip.sourceId = source.id;
+                       clip.colour = track.colour;
+                       clip.name = stem.name;
+                       // A stem a little shorter than the original (codec padding) plays what it has.
+                       clip.sourceEndSeconds = std::min(clip.sourceEndSeconds, stem.lengthSeconds);
+                       if (clip.getSourceLengthSeconds() > 0.0)
+                           track.clips.push_back(clip);
+                   }
+                   // A stem no clip plays (the original track had none) leaves no source behind.
+                   if (!track.clips.empty())
+                       s.sources.push_back(source);
+                   added.push_back(track.id);
+                   insertTrack(s.tracks, std::move(track), insertAt++);
+               }
+           });
+    return added;
+}
+
 void Edit::removeTrack(const juce::Uuid& id)
 {
     modify("Delete Track",

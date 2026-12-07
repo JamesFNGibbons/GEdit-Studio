@@ -161,6 +161,22 @@ constexpr int comingSoonButtonHeight = 26;
 
 // --- Settings window -----------------------------------------------------------------------------
 // UI/Settings/SettingsWindow: a sidebar of pages on the left, the selected page on the right.
+inline const juce::Colour stemsBackground{0xff1a1c20};
+inline const juce::Colour stemsCard{0xff23262b};        // the source card and option groups
+inline const juce::Colour stemsCardOutline{0xff30343a}; // their 1px border
+inline const juce::Colour stemsError{0xffff6b5e};       // the status line when something failed
+constexpr int stemsPanelWidth = 520;                    // the column of controls, centred
+constexpr int stemsPadding = 16;
+constexpr int stemsSourceCardHeight = 64;
+constexpr int stemsRowHeight = 28;      // a quality segment or a stem checkbox
+constexpr int stemsSeparateHeight = 40; // the Separate button
+constexpr int stemsProgressHeight = 14;
+constexpr int stemsCancelWidth = 84;
+constexpr float stemsTitleHeight = 24.0f;
+constexpr float stemsLabelHeight = 10.5f; // the small capitals over each group
+constexpr float stemsTextHeight = 13.0f;
+constexpr float stemsHintHeight = 11.5f;
+
 inline const juce::Colour settingsSidebar{0xff1b1d21};
 inline const juce::Colour settingsSidebarHover{0x0fffffff};
 inline const juce::Colour settingsSidebarSelected{0x26ffa53d}; // accent, faint

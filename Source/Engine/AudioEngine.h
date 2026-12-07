@@ -89,6 +89,10 @@ public:
                                std::optional<double> downbeatAtBeats = std::nullopt,
                                std::optional<int> insertIndex = std::nullopt);
 
+    /** Keep audio a DecodeJob made for `file`, so a source the caller is about to add to the edit plays
+        without decoding again (e.g. stems: StemImporter). Changes nothing in the edit. Message thread. */
+    void keepDecodedAudio(const juce::File& file, const DecodedSource& decoded);
+
     /** Decode every source a project uses, before Edit::loadProjectState. Each source's lengthSeconds
         and soundStartSeconds are replaced with the decoded ones. On failure nothing changes and the message names the
         file. Stops playback. Message thread. */
