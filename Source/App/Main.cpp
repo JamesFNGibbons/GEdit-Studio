@@ -45,7 +45,10 @@ public:
 
     void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
 
-    /** Load the first existing audio file named on a command line (or passed by the OS). */
+    /** Ask to save unsaved changes, then call `proceed` unless the user cancels. */
+    void confirmClose(std::function<void()> proceed) { content->confirmDiscardChanges(std::move(proceed)); }
+
+    /** Open the first existing project or audio file named on a command line (or passed by the OS). */
     void openFromCommandLine(const juce::String& commandLine)
     {
         for (const auto& arg : juce::StringArray::fromTokens(commandLine, true))
@@ -104,7 +107,15 @@ public:
             mainWindow->openFromCommandLine(commandLine);
     }
     void shutdown() override { mainWindow = nullptr; }
-    void systemRequestedQuit() override { quit(); }
+    void systemRequestedQuit() override
+    {
+        if (mainWindow == nullptr)
+        {
+            quit();
+            return;
+        }
+        mainWindow->confirmClose([] { juce::JUCEApplication::getInstance()->quit(); });
+    }
 
 private:
     std::unique_ptr<MainWindow> mainWindow;

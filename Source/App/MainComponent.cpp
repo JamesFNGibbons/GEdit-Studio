@@ -152,8 +152,25 @@ void MainComponent::resized()
     arrangement.setBounds(area);
 }
 
-// --- loading --------------------------------------------------------------------------------
+// --- loading and saving --------------------------------------------------------------------
+namespace
+{
+bool isProjectFile(const juce::File& f) { return f.hasFileExtension(io::ProjectSerialiser::fileExtension); }
+} // namespace
+
 void MainComponent::loadFile(const juce::File& file)
+{
+    confirmDiscardChanges(
+        [this, file]
+        {
+            if (isProjectFile(file))
+                openProject(file);
+            else
+                loadAudioFile(file);
+        });
+}
+
+void MainComponent::loadAudioFile(const juce::File& file)
 {
     engine.stopPreview();
 
@@ -163,7 +180,73 @@ void MainComponent::loadFile(const juce::File& file)
         return;
     }
 
-    thumbnail.setSource(file);
+    projectFile = juce::File();
+    savedState = edit.getProjectState(); // a freshly loaded file has nothing to save yet
+    resetViewAfterLoad();
+    statusBar.setMessage("Loaded " + file.getFileName());
+}
+
+void MainComponent::openProject(const juce::File& file)
+{
+    engine.stopPreview();
+
+    model::Edit::ProjectState project;
+    io::ProjectLoadReport report;
+    if (const auto result = io::ProjectSerialiser::load(file, project, report); result.failed())
+    {
+        statusBar.setMessage(result.getErrorMessage());
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Couldn't open project",
+                                               result.getErrorMessage(), {}, this);
+        return;
+    }
+
+    if (report.missingSources.isEmpty())
+    {
+        applyProject(file, std::move(project), false);
+        return;
+    }
+
+    // The audio has moved: ask where it is now.
+    const auto missing = report.missingSources.getFirst();
+    fileChooser =
+        std::make_unique<juce::FileChooser>("Locate \"" + missing.getFileName() + "\"", file.getParentDirectory(),
+                                            engine.getAudioFormats().getReadWildcard());
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [this, file, project](const juce::FileChooser& fc) mutable
+                             {
+                                 if (!fc.getResult().existsAsFile())
+                                 {
+                                     statusBar.setMessage("Didn't open " + file.getFileName() + ": " +
+                                                          project.sourceFile.getFileName() + " is missing");
+                                     return;
+                                 }
+                                 project.sourceFile = fc.getResult();
+                                 applyProject(file, std::move(project), true);
+                             });
+}
+
+void MainComponent::applyProject(const juce::File& file, model::Edit::ProjectState project, bool relinked)
+{
+    if (const auto result = engine.loadSource(project.sourceFile); result.failed())
+    {
+        statusBar.setMessage(result.getErrorMessage());
+        return;
+    }
+
+    // Trust the decoded length over the saved one (the file may have been relinked or re-exported).
+    project.sourceLengthSeconds = edit.getSourceLengthSeconds();
+    edit.loadProjectState(project);
+
+    projectFile = file;
+    // A relinked project differs from the file on disk until it's saved again.
+    savedState = relinked ? model::Edit::ProjectState{} : edit.getProjectState();
+    resetViewAfterLoad();
+    statusBar.setMessage("Opened " + file.getFileName());
+}
+
+void MainComponent::resetViewAfterLoad()
+{
+    thumbnail.setSource(edit.getSourceFile());
     editorState.clearClipSelection();
     editorState.setTimeSelection(std::nullopt);
     editorState.setInsertMarkerBeats(0.0);
@@ -172,14 +255,15 @@ void MainComponent::loadFile(const juce::File& file)
 
     arrangement.zoomToFit();
     updateTitle();
-    statusBar.setMessage("Loaded " + file.getFileName());
 }
 
 void MainComponent::openFileChooser()
 {
-    fileChooser = std::make_unique<juce::FileChooser>("Open audio file",
-                                                      juce::File::getSpecialLocation(juce::File::userMusicDirectory),
-                                                      engine.getAudioFormats().getReadWildcard());
+    const auto start = projectFile != juce::File() ? projectFile.getParentDirectory()
+                                                   : juce::File::getSpecialLocation(juce::File::userMusicDirectory);
+    fileChooser = std::make_unique<juce::FileChooser>("Open a project or audio file", start,
+                                                      juce::String("*") + io::ProjectSerialiser::fileExtension + ";" +
+                                                          engine.getAudioFormats().getReadWildcard());
 
     fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                              [this](const juce::FileChooser& fc)
@@ -189,12 +273,112 @@ void MainComponent::openFileChooser()
                              });
 }
 
+bool MainComponent::hasUnsavedChanges() const { return edit.hasSource() && !(edit.getProjectState() == savedState); }
+
+bool MainComponent::writeProject(const juce::File& file)
+{
+    if (const auto result = io::ProjectSerialiser::save(edit.getProjectState(), file); result.failed())
+    {
+        statusBar.setMessage(result.getErrorMessage());
+        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon, "Couldn't save project",
+                                               result.getErrorMessage(), {}, this);
+        return false;
+    }
+
+    projectFile = file;
+    savedState = edit.getProjectState();
+    updateTitle();
+    statusBar.setMessage("Saved " + file.getFileName());
+    return true;
+}
+
+void MainComponent::saveProject(std::function<void()> onSaved)
+{
+    if (!edit.hasSource())
+        return;
+    if (projectFile == juce::File())
+    {
+        saveProjectAs(std::move(onSaved));
+        return;
+    }
+    if (writeProject(projectFile) && onSaved)
+        onSaved();
+}
+
+void MainComponent::saveProjectAs(std::function<void()> onSaved)
+{
+    if (!edit.hasSource())
+        return;
+
+    const auto suggested =
+        projectFile != juce::File()
+            ? projectFile
+            : edit.getSourceFile().getSiblingFile(edit.getSourceFile().getFileNameWithoutExtension() +
+                                                  io::ProjectSerialiser::fileExtension);
+    fileChooser = std::make_unique<juce::FileChooser>("Save project", suggested,
+                                                      juce::String("*") + io::ProjectSerialiser::fileExtension);
+    fileChooser->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                                 juce::FileBrowserComponent::warnAboutOverwriting,
+                             [this, afterSave = std::move(onSaved)](const juce::FileChooser& fc)
+                             {
+                                 auto file = fc.getResult();
+                                 if (file == juce::File())
+                                     return; // cancelled
+                                 file = file.withFileExtension(io::ProjectSerialiser::fileExtension);
+                                 if (writeProject(file) && afterSave)
+                                     afterSave();
+                             });
+}
+
+void MainComponent::confirmDiscardChanges(std::function<void()> proceed)
+{
+    if (!hasUnsavedChanges())
+    {
+        proceed();
+        return;
+    }
+
+    const auto name = projectFile != juce::File() ? projectFile.getFileName() : edit.getSourceFile().getFileName();
+    enum Choice
+    {
+        cancel = 0,
+        save = 1,
+        discard = 2
+    };
+
+    auto* window = new juce::AlertWindow("Save changes?", "Do you want to save the changes to \"" + name + "\" first?",
+                                         juce::MessageBoxIconType::QuestionIcon, this);
+    window->addButton("Save", save, juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton("Don't Save", discard);
+    window->addButton("Cancel", cancel, juce::KeyPress(juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<MainComponent> safe(this);
+    window->enterModalState(true,
+                            juce::ModalCallbackFunction::create(
+                                [safe, next = std::move(proceed)](int choice)
+                                {
+                                    if (safe == nullptr)
+                                        return;
+                                    if (choice == save)
+                                        safe->saveProject(next);
+                                    else if (choice == discard)
+                                        next();
+                                }),
+                            true);
+}
+
 void MainComponent::updateTitle()
 {
-    const auto name = edit.hasSource() ? edit.getSourceFile().getFileNameWithoutExtension() + " - GEdit Studio"
-                                       : juce::String("GEdit Studio");
-    if (onTitleChanged)
-        onTitleChanged(name);
+    juce::String name = "GEdit Studio";
+    if (projectFile != juce::File())
+        name = projectFile.getFileNameWithoutExtension();
+    else if (edit.hasSource())
+        name = edit.getSourceFile().getFileNameWithoutExtension();
+
+    const auto title = name == "GEdit Studio" ? name : name + (hasUnsavedChanges() ? "*" : "") + " - GEdit Studio";
+    if (title != lastTitle && onTitleChanged)
+        onTitleChanged(title);
+    lastTitle = title;
 }
 
 // --- transport ------------------------------------------------------------------------------
@@ -337,6 +521,7 @@ void MainComponent::editChanged()
         editorState.setSelectedClips(alive);
 
     commandManager.commandStatusChanged();
+    updateTitle();
 }
 
 void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandManager.commandStatusChanged(); }
@@ -344,12 +529,12 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandMa
 // --- commands -------------------------------------------------------------------------------
 void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
 {
-    commands.addArray(
-        {cmdOpen,          cmdPlayStop,      cmdContinue,        cmdSplit,      cmdDelete,     cmdDeleteTime,
-         cmdDuplicate,     cmdInsertSilence, cmdLoopSelection,   cmdToggleLoop, cmdSelectAll,  cmdDeselect,
-         cmdUndo,          cmdRedo,          cmdZoomIn,          cmdZoomOut,    cmdZoomFit,    cmdToggleBrowser,
-         cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,     cmdWaveZoomIn, cmdWaveZoomOut,
-         cmdWaveZoomReset, cmdTrackFill,     cmdToggleQuantise});
+    commands.addArray({cmdOpen,          cmdSave,          cmdSaveAs,          cmdPlayStop,      cmdContinue,
+                       cmdSplit,         cmdDelete,        cmdDeleteTime,      cmdDuplicate,     cmdInsertSilence,
+                       cmdLoopSelection, cmdToggleLoop,    cmdSelectAll,       cmdDeselect,      cmdUndo,
+                       cmdRedo,          cmdZoomIn,        cmdZoomOut,         cmdZoomFit,       cmdToggleBrowser,
+                       cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,        cmdWaveZoomIn,
+                       cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise});
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -363,8 +548,18 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
     switch (id)
     {
         case cmdOpen:
-            info.setInfo("Open Audio File...", "Open an audio file to edit", "File", 0);
+            info.setInfo("Open...", "Open a project or an audio file to edit", "File", 0);
             info.addDefaultKeypress('o', cmd);
+            break;
+        case cmdSave:
+            info.setInfo("Save Project", "Save the edit as a .gedit project", "File", 0);
+            info.addDefaultKeypress('s', cmd);
+            info.setActive(hasSource);
+            break;
+        case cmdSaveAs:
+            info.setInfo("Save Project As...", "Save the edit as a new .gedit project", "File", 0);
+            info.addDefaultKeypress('s', cmd | MK::shiftModifier);
+            info.setActive(hasSource);
             break;
         case cmdPlayStop:
             info.setInfo(engine.isPlaying() ? "Stop" : "Play", "Play from the insert marker / stop", "Transport", 0);
@@ -502,6 +697,8 @@ bool MainComponent::perform(const InvocationInfo& info)
     switch (info.commandID)
     {
         case cmdOpen: openFileChooser(); break;
+        case cmdSave: saveProject(); break;
+        case cmdSaveAs: saveProjectAs(); break;
         case cmdPlayStop: togglePlayback(true); break;
         case cmdContinue: togglePlayback(false); break;
         case cmdSplit: split(); break;
@@ -565,7 +762,11 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
 
     switch (index)
     {
-        case 0: add(cmdOpen);
+        case 0:
+            add(cmdOpen);
+            m.addSeparator();
+            add(cmdSave);
+            add(cmdSaveAs);
 #if !JUCE_MAC
             m.addSeparator();
             m.addCommandItem(&commandManager, juce::StandardApplicationCommandIDs::quit);

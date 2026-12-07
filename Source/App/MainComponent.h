@@ -25,6 +25,7 @@
 #include "Engine/AudioEngine.h"
 #include "IO/AppSettings.h"
 #include "IO/AudioFormats.h"
+#include "IO/Project/ProjectSerialiser.h"
 #include "Model/Edit.h"
 #include "Model/EditorState.h"
 #include "UI/Arrangement/ArrangementView.h"
@@ -55,8 +56,11 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
 
-    /** Load an audio file as the edit's source. */
+    /** Open a file: a .gedit project, or an audio file as a new edit. Asks to save unsaved changes first. */
     void loadFile(const juce::File& file);
+
+    /** Ask to save unsaved changes, then call `proceed` unless the user cancels. Message thread. */
+    void confirmDiscardChanges(std::function<void()> proceed);
 
     // ApplicationCommandTarget
     juce::ApplicationCommandTarget* getNextCommandTarget() override { return nullptr; }
@@ -75,6 +79,8 @@ private:
     enum CommandIDs
     {
         cmdOpen = 0x2000,
+        cmdSave,
+        cmdSaveAs,
         cmdPlayStop,
         cmdContinue,
         cmdSplit,
@@ -107,6 +113,16 @@ private:
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
 
     void openFileChooser();
+    void loadAudioFile(const juce::File& file);
+    void openProject(const juce::File& file);
+    void applyProject(const juce::File& file, model::Edit::ProjectState project, bool relinked);
+    void resetViewAfterLoad();
+
+    /** Save to the current project file, or ask for one. `onSaved` runs only if the save succeeded. */
+    void saveProject(std::function<void()> onSaved = {});
+    void saveProjectAs(std::function<void()> onSaved = {});
+    bool writeProject(const juce::File& file);
+    bool hasUnsavedChanges() const;
     void play(bool fromInsertMarker);
     void stop();
     void togglePlayback(bool fromInsertMarker);
@@ -149,6 +165,10 @@ private:
     int browserWidth = 260, detailHeight = 165, panelSizeAtDragStart = 0;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
+
+    juce::String lastTitle;
+    juce::File projectFile;               // empty until saved or opened
+    model::Edit::ProjectState savedState; // what's on disk (or what was loaded), to detect changes
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };
