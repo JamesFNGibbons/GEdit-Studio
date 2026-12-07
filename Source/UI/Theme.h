@@ -108,6 +108,28 @@ constexpr int overviewHeaderPadding = 4; // the overview's header box above the 
 constexpr int overviewHeaderRow = 20;
 constexpr float cornerRadius = 2.0f;
 
+// --- Mixer strip metering ------------------------------------------------------------------------
+// The channel strips' dB scale, stereo meter, clip lights and peak readout (UI/Mixer/ChannelMeter).
+// The meter fill is a gradient through meterLow (green), meterMid (yellow, from about -12 dB) and
+// meterHigh (red, from about -3 dB), at the dB values in UI/Mixer/MeterScale.h.
+inline const juce::Colour mixerMeterBed{0xff0b0c0e};      // unlit part of a meter bar
+inline const juce::Colour mixerMeterPeakHold{0xffeef1f5}; // the falling peak-hold line
+inline const juce::Colour mixerClipOn{0xffff3b3b};        // clip light, lit
+inline const juce::Colour mixerClipOff{0xff3a1d1f};       // clip light, dark
+inline const juce::Colour mixerScaleTick{0xff6b7079};     // dB scale tick marks
+inline const juce::Colour mixerScaleText{0xff8b929c};     // dB scale labels
+inline const juce::Colour mixerScaleZero{0xffd9dde3};     // the 0 dB mark and label, emphasised
+inline const juce::Colour mixerReadoutBackground{0xff111214};
+inline const juce::Colour mixerReadoutText{0xffd9dde3};
+inline const juce::Colour mixerReadoutSilent{0xff6b7079}; // "-inf"
+inline const juce::Colour mixerReadoutOver{0xffff3b3b};   // a peak over 0 dBFS
+constexpr float mixerScaleFontHeight = 9.5f;
+constexpr float mixerReadoutFontHeight = 10.5f;
+constexpr int mixerScaleWidth = 24;   // label column between the fader and the meter
+constexpr int mixerMeterBarWidth = 5; // each of the L and R bars
+constexpr int mixerClipHeight = 4;
+constexpr int mixerReadoutHeight = 14;
+
 inline juce::Font font(float height = 13.0f, bool bold = false)
 {
     return juce::Font(juce::FontOptions(height, bold ? juce::Font::bold : juce::Font::plain));

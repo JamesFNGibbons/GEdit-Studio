@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "ChannelMeter.h"
 #include "TrackMixControls.h"
 
 #include "Model/Edit.h"
@@ -39,7 +40,8 @@ namespace gedit::ui
 
 /** One track's channel strip in the mixer: a title bar in the track colour with the name
     (double-click to rename), a pan knob, the track activator and Solo, a vertical volume fader in
-    dB with its value box, and a stereo meter.
+    dB with its value box, and beside the fader a dB scale and a stereo meter with clip lights and a
+    peak readout (ChannelMeter).
 
     Reads and writes the track through model::Edit only, so it stays in sync with the track header.
     A fader or knob drag is one undo step. Click the title to select the track; right-click for the
@@ -52,13 +54,15 @@ public:
     /** Show a track's values. Call on every edit or selection change. */
     void setTrack(const model::Track&, int index);
     const juce::Uuid& getTrackId() const noexcept { return mix.getTrackId(); }
-    void updateMeter(const engine::AudioEngine& engine) { mix.updateMeter(engine); }
+    /** Pull the track's level from the engine. Call at the mixer's meter refresh rate. */
+    void updateMeter(const engine::AudioEngine& engine);
 
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
 
-    /** Fader range shared with the master strip: 0 dB sits about three quarters of the way up. */
+    /** Fader range and law shared with the master strip and the meters (MeterScale::faderRange):
+        -15 dB half-way up, 0 dB about five sixths of the way up. */
     static void styleFader(juce::Slider&);
 
 private:
@@ -69,6 +73,7 @@ private:
     juce::Label name;
     juce::Slider fader{juce::Slider::LinearVertical, juce::Slider::NoTextBox};
     juce::Slider panKnob{juce::Slider::RotaryHorizontalVerticalDrag, juce::Slider::NoTextBox};
+    ChannelMeter meter{"Track output (post-fader, pre-master)"};
     juce::Colour colour;
     bool selected = false;
 

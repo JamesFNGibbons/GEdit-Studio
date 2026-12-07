@@ -22,6 +22,7 @@
 
 #include "ChannelStrip.h"
 
+#include "Engine/AudioEngine.h"
 #include "UI/Theme.h"
 
 namespace gedit::ui
@@ -36,9 +37,7 @@ constexpr int rowHeight = 18;
 
 void ChannelStrip::styleFader(juce::Slider& s)
 {
-    s.setRange(static_cast<double>(model::TrackMix::minVolumeDb), static_cast<double>(model::TrackMix::maxVolumeDb),
-               0.1);
-    s.setSkewFactorFromMidPoint(-15.0);
+    s.setNormalisableRange(MeterScale::faderRange());
     s.setDoubleClickReturnValue(true, 0.0);
     s.setColour(juce::Slider::trackColourId, theme::accent);
     s.setColour(juce::Slider::backgroundColourId, theme::background);
@@ -48,8 +47,8 @@ void ChannelStrip::styleFader(juce::Slider& s)
 ChannelStrip::ChannelStrip(model::Edit& e, model::EditorState& s) : edit(e), editorState(s), mix(e)
 {
     setOpaque(true);
-    mix.addTo(*this, false, true);
-    mix.meter.setVertical(true);
+    mix.addTo(*this, false, false); // the strip has its own meter, with a scale
+    addAndMakeVisible(meter);
     mix.activator.setTooltip("Track activator: click to mute or unmute the track");
 
     name.setFont(theme::font(12.0f, true));
@@ -139,10 +138,14 @@ void ChannelStrip::resized()
     mix.volume.setBounds(r.removeFromBottom(rowHeight));
     r.removeFromBottom(4);
 
-    auto faderArea = r;
-    mix.meter.setBounds(faderArea.removeFromRight(10));
-    faderArea.removeFromRight(4);
-    fader.setBounds(faderArea);
+    ChannelMeter::layoutBesideFader(r, fader, meter);
+}
+
+void ChannelStrip::updateMeter(const engine::AudioEngine& engine)
+{
+    // Linear sample peaks of the track after its volume and pan, before the master volume.
+    const auto& id = mix.getTrackId();
+    meter.setLevels(engine.getTrackLevel(id, 0), engine.getTrackLevel(id, 1));
 }
 
 void ChannelStrip::mouseDown(const juce::MouseEvent& event)
