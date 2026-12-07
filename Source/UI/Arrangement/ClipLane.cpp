@@ -504,6 +504,10 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
                                   safe->onRenameTrack(trackId);
                           });
         }
+        else if (onDropAreaMenu)
+        {
+            onDropAreaMenu();
+        }
         return;
     }
 

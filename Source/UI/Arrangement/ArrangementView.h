@@ -57,7 +57,8 @@ class SourceThumbnails;
     Accepts browser drags (description "file:<absolute path>") and OS file drops of audio files and
     reports them through onFilesDropped with where they should go: dropped onto a track, the new
     track goes below it; dropped under the last track, it goes at the end. A line shows the spot
-    while dragging. Wheel / trackpad scrolls (vertically through the tracks when they overflow,
+    while dragging. Right-clicking the empty area below the last track offers Insert Audio Track.
+    Wheel / trackpad scrolls (vertically through the tracks when they overflow,
     Shift or a sideways swipe for time); Cmd+wheel or pinch zooms around the mouse. Keyboard
     shortcuts are left to the main window. Message thread. */
 class ArrangementView : public juce::Component,
@@ -148,6 +149,9 @@ private:
 
     void reorderDrag(const juce::Uuid& trackId, int headerColumnY);
     void reorderEnd(const juce::Uuid& trackId, bool commit);
+
+    /** The menu for the empty area below the last track: Insert Audio Track (at the end). */
+    void showDropAreaMenu();
 
     bool isAudioFile(const juce::File&) const;
     static std::optional<juce::File> fileFromDescription(const juce::var& description);

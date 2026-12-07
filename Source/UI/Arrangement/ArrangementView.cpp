@@ -37,16 +37,31 @@ constexpr int resizerHeight = 6;
 } // namespace
 
 // =============================================================================================
-class ArrangementView::HeaderColumn : public juce::Component
+class ArrangementView::HeaderColumn : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    HeaderColumn() { setOpaque(true); }
+    explicit HeaderColumn(ArrangementView& o) : owner(o)
+    {
+        setOpaque(true);
+        setTooltip("Drop audio files here to add tracks. Right-click to insert an audio track.");
+    }
+
     void paint(juce::Graphics& g) override
     {
         g.fillAll(theme::panel); // the drop area beside the lanes
         g.setColour(theme::outline);
         g.fillRect(0, 0, 1, getHeight());
     }
+
+    // Only reached below the last header: the headers cover the rest.
+    void mouseDown(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu())
+            owner.showDropAreaMenu();
+    }
+
+private:
+    ArrangementView& owner;
 };
 
 // =============================================================================================
@@ -102,7 +117,7 @@ ArrangementView::ArrangementView(model::Edit& e, model::EditorState& s, engine::
 {
     setOpaque(true);
 
-    headerColumn = std::make_unique<HeaderColumn>();
+    headerColumn = std::make_unique<HeaderColumn>(*this);
     addAndMakeVisible(barRuler);
     addAndMakeVisible(lane);
     addAndMakeVisible(timeRuler);
@@ -122,6 +137,7 @@ ArrangementView::ArrangementView(model::Edit& e, model::EditorState& s, engine::
     timeRuler.onPositionClicked = [this](double beat) { engine.setPositionBeats(beat); };
     zoom.onChange = [this] { zoomChanged(); };
     lane.onAutoScrollY = [this](int dy) { setScrollY(scrollY + dy); };
+    lane.onDropAreaMenu = [this] { showDropAreaMenu(); };
     lane.onRenameTrack = [this](const juce::Uuid& id)
     {
         for (auto& h : headers)
@@ -575,6 +591,29 @@ void ArrangementView::reorderEnd(const juce::Uuid& trackId, bool commit)
     reorderIndex.reset();
     if (commit && target && edit.indexOfTrack(trackId) != target)
         edit.moveTrack(trackId, *target);
+}
+
+void ArrangementView::showDropAreaMenu()
+{
+    enum
+    {
+        menuInsertTrack = 1
+    };
+    juce::PopupMenu m;
+    m.addItem(menuInsertTrack, "Insert Audio Track");
+
+    juce::Component::SafePointer<ArrangementView> safe(this);
+    m.showMenuAsync(juce::PopupMenu::Options().withMousePosition(),
+                    [safe](int result)
+                    {
+                        if (safe == nullptr || result != menuInsertTrack)
+                            return;
+                        // Below the last track, so it goes at the end (Cmd+T puts it below the selection).
+                        const auto id = safe->edit.addTrack();
+                        safe->editorState.clearClipSelection();
+                        safe->editorState.setTimeSelection(std::nullopt);
+                        safe->editorState.selectTrack(id);
+                    });
 }
 
 // =============================================================================================

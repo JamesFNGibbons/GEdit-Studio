@@ -53,7 +53,7 @@ class SourceThumbnails;
         clears the clip selection;
       - double-click a clip: select it;
       - right-click a clip: Split / Delete / Rename / Colour / Reset Gain menu; right-click empty
-        lane: the track menu.
+        lane: the track menu; right-click below the last track: onDropAreaMenu.
 
     Moves and trims are previewed while dragging and committed on mouse-up as one undo step,
     because Edit overwrites whatever a clip lands on: committing every mouse move would chew
@@ -78,6 +78,8 @@ public:
 
     /** Asked to scroll vertically by this many pixels while a drag runs off the top or bottom. */
     std::function<void(int)> onAutoScrollY;
+    /** Right-click in the empty area below the last track. */
+    std::function<void()> onDropAreaMenu;
     /** "Rename" was picked in the track menu. */
     std::function<void(const juce::Uuid&)> onRenameTrack;
 
