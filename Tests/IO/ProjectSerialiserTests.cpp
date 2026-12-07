@@ -76,6 +76,7 @@ public:
             edit.setTrackMuted(vox, true);
             edit.setTrackSoloed(edit.getTracks()[0].id, true);
             edit.setTrackName(vox, "Acapella");
+            edit.setMasterVolume(-7.5f);
             const auto project = edit.getProjectState();
 
             const auto file = dir.getChild("multi.gedit");
@@ -84,7 +85,33 @@ public:
             ProjectLoadReport report;
             expect(ProjectSerialiser::load(file, loaded, report).wasOk());
             expect(loaded == project);
+            expectEquals(loaded.master.volumeDb, -7.5f);
             expectEquals(report.missingSources.size(), 2);
+        }
+
+        beginTest("A project saved before the master volume existed loads at 0 dB");
+        {
+            TestDirectory dir;
+            model::Edit edit;
+            edit.setSource(dir.getChild("a.wav"), 40.0);
+            edit.setMasterVolume(-3.0f);
+            const auto file = dir.getChild("old.gedit");
+
+            auto json = ProjectSerialiser::toJson(edit.getProjectState(), file);
+            expect(json.getDynamicObject()->hasProperty("master"));
+            json.getDynamicObject()->removeProperty("master");
+
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            const auto result = ProjectSerialiser::fromJson(json, file, loaded, report);
+            expect(result.wasOk(), result.getErrorMessage());
+            expectEquals(loaded.master.volumeDb, 0.0f);
+            expectEquals(static_cast<int>(loaded.tracks.size()), 1);
+
+            // Out-of-range values are limited rather than refused.
+            json.getDynamicObject()->setProperty("master", juce::JSON::parse(R"({"volumeDb": 50.0})"));
+            expect(ProjectSerialiser::fromJson(json, file, loaded, report).wasOk());
+            expectEquals(loaded.master.volumeDb, model::TrackMix::maxVolumeDb);
         }
 
         beginTest("A version 1 project opens as one track");

@@ -47,6 +47,16 @@ struct TrackMix
     JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 };
 
+/** The master channel's mixer settings: applied to the sum of every track. */
+struct MasterMix
+{
+    float volumeDb = 0.0f; ///< TrackMix::minVolumeDb .. TrackMix::maxVolumeDb; at the minimum the output is silent
+
+    JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // exact compare is intended (change detection)
+    bool operator==(const MasterMix&) const = default;
+    JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+};
+
 /** An audio track: clips on the timeline (sorted by start, never overlapping) and mixer settings. */
 struct Track
 {

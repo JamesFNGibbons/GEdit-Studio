@@ -418,6 +418,12 @@ void Edit::setTrackPan(const juce::Uuid& id, float pan)
     modify("Track Pan", [&](State& s) { forTrack(s.tracks, id, [&](Track& t) { t.mix.pan = p; }); });
 }
 
+void Edit::setMasterVolume(float volumeDb)
+{
+    const auto v = juce::jlimit(TrackMix::minVolumeDb, TrackMix::maxVolumeDb, volumeDb);
+    modify("Master Volume", [&](State& s) { s.master.volumeDb = v; });
+}
+
 void Edit::setTrackMuted(const juce::Uuid& id, bool muted)
 {
     modify(muted ? "Mute Track" : "Unmute Track",

@@ -417,6 +417,38 @@ public:
             expect(!e.getLoop().enabled);
             expectNear(e.getLoop().range.end, 12.0);
         }
+
+        beginTest("Master volume is undoable, limited and reset by a new source");
+        {
+            Edit e;
+            load(e);
+            expectEquals(e.getMaster().volumeDb, 0.0f);
+            e.setMasterVolume(-6.0f);
+            expectEquals(e.getMaster().volumeDb, -6.0f);
+            expect(e.getProjectState().master.volumeDb < 0.0f);
+            e.undo();
+            expectEquals(e.getMaster().volumeDb, 0.0f);
+            e.redo();
+            expectEquals(e.getMaster().volumeDb, -6.0f);
+
+            e.setMasterVolume(100.0f);
+            expectEquals(e.getMaster().volumeDb, TrackMix::maxVolumeDb);
+            e.setMasterVolume(-1000.0f);
+            expectEquals(e.getMaster().volumeDb, TrackMix::minVolumeDb);
+
+            // A drag is one undo step.
+            e.setMasterVolume(0.0f);
+            e.beginGesture("Master Volume");
+            e.setMasterVolume(-1.0f);
+            e.setMasterVolume(-2.0f);
+            e.endGesture();
+            e.undo();
+            expectEquals(e.getMaster().volumeDb, 0.0f);
+
+            e.setMasterVolume(-3.0f);
+            load(e);
+            expectEquals(e.getMaster().volumeDb, 0.0f);
+        }
     }
 };
 
