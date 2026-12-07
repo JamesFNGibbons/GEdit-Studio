@@ -44,6 +44,10 @@ public:
     /** Scroll so `beat` sits near the left edge of the view (zoom unchanged). */
     void scrollToBeat(double beat);
 
+    /** Track height in px; 0 = fill the available height (the default). Clamped to what fits. */
+    void setTrackHeight(int heightOrZeroToFill);
+    int getTrackHeight() const noexcept { return lane.getTrackHeight(); }
+
     /** External file drop or browser drag of an audio file. */
     std::function<void(const juce::File&)> onFileDropped;
 
@@ -66,6 +70,7 @@ public:
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
     static constexpr int minLaneHeight = 120;
+    static constexpr int minTrackHeight = 40;
     static constexpr int scrollBarHeight = 10;
     /** Smallest size the view lays out sensibly at. */
     static constexpr int minimumHeight = 2 * theme::rulerHeight + minLaneHeight + scrollBarHeight;
@@ -98,6 +103,11 @@ private:
     TimeRuler timeRuler;
     TrackHeader trackHeader;
     juce::ScrollBar scrollBar{false};
+
+    /** Drag handle on the track's bottom edge (Ableton: drag to resize, double-click to reset). */
+    class TrackResizer;
+    std::unique_ptr<TrackResizer> trackResizer;
+    int userTrackHeight = 0; ///< 0 = fill
 
     juce::File lastSource;
     bool needsFit = true;     ///< zoom to fit once the view has a size / a new source arrives

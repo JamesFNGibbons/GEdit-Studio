@@ -81,6 +81,11 @@ public:
     double getInsertMarkerBeats() const noexcept { return insertMarkerBeats; }
     void setInsertMarkerBeats(double beats) { set(insertMarkerBeats, juce::jmax(0.0, beats)); }
 
+    // --- waveform vertical zoom (amplitude), shared by the arrangement and the sample editor ----
+    static constexpr float minWaveformZoom = 1.0f, maxWaveformZoom = 16.0f;
+    float getWaveformZoom() const noexcept { return waveformZoom; }
+    void setWaveformZoom(float z) { set(waveformZoom, juce::jlimit(minWaveformZoom, maxWaveformZoom, z)); }
+
     // --- follow playhead ------------------------------------------------------------------------
     bool isFollowEnabled() const noexcept { return followPlayhead; }
     void setFollowEnabled(bool b) { set(followPlayhead, b); }
@@ -104,6 +109,7 @@ private:
     juce::Array<juce::Uuid> selectedClips;
     double insertMarkerBeats = 0.0;
     bool followPlayhead = true;
+    float waveformZoom = 1.0f;
 };
 
 } // namespace gedit

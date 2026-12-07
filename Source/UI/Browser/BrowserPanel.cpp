@@ -17,7 +17,7 @@ constexpr int statusLineHeight = 16;
 
 const char* const keyUserPlaces = "browserUserPlaces";
 const char* const keySelectedPlace = "browserSelectedPlace";
-const char* const keyPreview = "browserPreviewEnabled";
+const char* const keyPreview = "browserPreviewOnSelect";
 
 juce::String ellipsis() { return juce::String::fromUTF8("\xe2\x80\xa6"); }
 } // namespace
@@ -406,7 +406,7 @@ void BrowserPanel::loadSettings()
         if (places[i].folder == selected)
             currentPlace = static_cast<int>(i);
 
-    previewButton.setToggleState(settings->getBoolValue(keyPreview, true), juce::dontSendNotification);
+    previewButton.setToggleState(settings->getBoolValue(keyPreview, false), juce::dontSendNotification);
 }
 
 void BrowserPanel::saveSettings()

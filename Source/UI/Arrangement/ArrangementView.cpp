@@ -13,6 +13,40 @@ constexpr double wheelScrollPixels = 300.0; // px scrolled per unit of wheel del
 constexpr double minFitBars = 8.0;          // never zoom out to less than this when fitting an empty edit
 } // namespace
 
+// =============================================================================================
+class ArrangementView::TrackResizer : public juce::Component, public juce::SettableTooltipClient
+{
+public:
+    explicit TrackResizer(ArrangementView& o) : owner(o)
+    {
+        setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+        setTooltip("Drag to resize the track. Alt+scroll also resizes; double-click to fill the view.");
+    }
+
+    void paint(juce::Graphics& g) override
+    {
+        if (isMouseOverOrDragging())
+        {
+            g.setColour(theme::accent);
+            g.fillRect(getLocalBounds().withSizeKeepingCentre(getWidth(), 2));
+        }
+    }
+
+    void mouseEnter(const juce::MouseEvent&) override { repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { repaint(); }
+    void mouseDown(const juce::MouseEvent&) override { heightAtDragStart = owner.getTrackHeight(); }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        owner.setTrackHeight(juce::jmax(minTrackHeight, heightAtDragStart + e.getDistanceFromDragStartY()));
+    }
+    void mouseDoubleClick(const juce::MouseEvent&) override { owner.setTrackHeight(0); }
+
+private:
+    ArrangementView& owner;
+    int heightAtDragStart = 0;
+};
+
+// =============================================================================================
 ArrangementView::ArrangementView(Edit& e, EditorState& s, AudioEngine& eng, SourceThumbnail& thumb)
     : edit(e),
       editorState(s),
@@ -30,6 +64,9 @@ ArrangementView::ArrangementView(Edit& e, EditorState& s, AudioEngine& eng, Sour
     addAndMakeVisible(timeRuler);
     addAndMakeVisible(trackHeader);
     addAndMakeVisible(scrollBar);
+
+    trackResizer = std::make_unique<TrackResizer>(*this);
+    addAndMakeVisible(*trackResizer); // added last so it sits above the lane and header
 
     scrollBar.setAutoHide(false);
     scrollBar.setColour(juce::ScrollBar::backgroundColourId, theme::panel);
@@ -90,13 +127,18 @@ void ArrangementView::resized()
     scrollBar.setBounds(r.removeFromBottom(scrollBarHeight).withWidth(laneWidth));
     timeRuler.setBounds(r.removeFromBottom(theme::rulerHeight).withWidth(laneWidth));
 
-    // The track fills the height, leaving a short empty drop area beneath when there's room.
+    // By default the track fills the height, leaving a short empty drop area beneath when there's
+    // room. Once the user sizes it, it keeps that height (clamped to what fits).
     const auto dropArea = juce::jlimit(0, maxDropAreaHeight, r.getHeight() - minLaneHeight);
-    const auto trackHeight = juce::jmax(0, r.getHeight() - dropArea);
+    const auto fillHeight = juce::jmax(0, r.getHeight() - dropArea);
+    const auto trackHeight = userTrackHeight > 0
+                                 ? juce::jlimit(juce::jmin(minTrackHeight, r.getHeight()), r.getHeight(), userTrackHeight)
+                                 : fillHeight;
 
     lane.setBounds(r.withWidth(laneWidth));
     lane.setTrackHeight(trackHeight);
     trackHeader.setBounds(laneWidth, r.getY(), theme::trackHeaderWidth, trackHeight);
+    trackResizer->setBounds(0, r.getY() + trackHeight - 3, getWidth(), 6);
 
     zoom.setViewWidth(laneWidth);
     updateZoomLimits();
@@ -194,6 +236,21 @@ void ArrangementView::scrollToBeat(double beat)
 void ArrangementView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
     const auto x = static_cast<double>(e.getEventRelativeTo(&lane).position.x);
+    const auto verticalDelta = std::abs(wheel.deltaY) >= std::abs(wheel.deltaX) ? wheel.deltaY : wheel.deltaX;
+
+    // Cmd+Alt+wheel: waveform vertical zoom (amplitude), like Ableton.
+    if (e.mods.isCommandDown() && e.mods.isAltDown())
+    {
+        editorState.setWaveformZoom(editorState.getWaveformZoom() * std::pow(2.0f, verticalDelta * 2.0f));
+        return;
+    }
+
+    // Alt+wheel: track height.
+    if (e.mods.isAltDown())
+    {
+        setTrackHeight(juce::jmax(minTrackHeight, getTrackHeight() + juce::roundToInt(verticalDelta * 200.0f)));
+        return;
+    }
 
     if (e.mods.isCommandDown())
     {
@@ -208,6 +265,13 @@ void ArrangementView::mouseWheelMove(const juce::MouseEvent& e, const juce::Mous
     // may already sit past the limit after following the playhead).
     const auto current = zoom.getScrollBeats();
     zoom.setScrollBeats(target > current ? juce::jmax(current, clampScroll(target)) : target);
+}
+
+void ArrangementView::setTrackHeight(int heightOrZeroToFill)
+{
+    userTrackHeight = juce::jmax(0, heightOrZeroToFill);
+    resized();
+    repaint();
 }
 
 void ArrangementView::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)

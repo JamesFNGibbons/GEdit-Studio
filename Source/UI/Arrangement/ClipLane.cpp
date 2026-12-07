@@ -226,7 +226,8 @@ void ClipLane::paintClip(juce::Graphics& g, const Clip& c, double displayStart, 
         const auto ix2 = static_cast<int>(std::ceil(wx2));
         const auto s1 = c.sourceStartSeconds + (zoom.xToBeat(ix1) - displayStart) * spb;
         const auto s2 = c.sourceStartSeconds + (zoom.xToBeat(ix2) - displayStart) * spb;
-        const auto gain = juce::jlimit(0.05f, 4.0f, juce::Decibels::decibelsToGain(c.gainDb));
+        const auto gain = juce::jlimit(0.05f, 64.0f,
+                                       juce::Decibels::decibelsToGain(c.gainDb) * editorState.getWaveformZoom());
 
         g.setColour(waveColour);
         thumbnail.drawRange(g,

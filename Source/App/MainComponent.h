@@ -72,6 +72,10 @@ private:
         cmdToggleFollow,
         cmdToggleMetronome,
         cmdSearch,
+        cmdWaveZoomIn,
+        cmdWaveZoomOut,
+        cmdWaveZoomReset,
+        cmdTrackFill,
     };
 
     void editChanged() override;

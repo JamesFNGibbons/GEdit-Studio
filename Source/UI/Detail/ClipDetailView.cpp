@@ -34,7 +34,10 @@ void ClipDetailView::changeListenerCallback(juce::ChangeBroadcaster* source)
     if (source == &thumbnail)
         sampleEditor.repaint(); // waveform loading progress
     else
+    {
         refresh();               // selection changed
+        sampleEditor.repaint();  // waveform zoom / grid division
+    }
 }
 
 void ClipDetailView::updateSourceInfo()

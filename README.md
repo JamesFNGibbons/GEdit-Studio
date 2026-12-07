@@ -11,8 +11,8 @@ Early but usable. The layout follows Ableton Live's arrangement workflow:
 
 - **Control bar**: tap tempo, tempo field (drag or type), ÷2/×2, metronome, grid size, bars.beats.16ths
   position, play/stop/loop, loop start/length, follow, CPU and output meter
-- **Browser** (left): places, folder tree, search (⌘F), preview with the headphones toggle, drag files onto
-  the arrangement or double-click to load
+- **Browser** (left): places, folder tree, search (⌘F), drag files onto the arrangement or double-click
+  to load. Turn on the headphones toggle to preview files when you select them (Space or Esc stops a preview)
 - **Arrangement**: bar ruler with loop brace, coloured clips with waveforms, track header, min:sec ruler
 - **Clip detail** (bottom): clip name, colour and gain; sample BPM, region, "Set 1.1.1" and nudge;
   a zoomable sample editor with draggable region handles and a 1.1.1 grid marker
@@ -39,6 +39,8 @@ Early but usable. The layout follows Ableton Live's arrangement workflow:
 | Zoom in / out / fit | = / - / ⇧Z |
 | Toggle browser / clip detail | ⌘⌥B / ⌘⌥L |
 | Follow playhead / metronome | ⌘⇧F / ⌘⇧M |
+| Taller / shorter waveforms, reset | ⌘⌥= / ⌘⌥- / ⌘⌥0 (or ⌘⌥+scroll) |
+| Track height | Drag the track's bottom edge or ⌥+scroll; ⌘⌥H (or double-click the edge) fills the view |
 
 Clicking in a clip's body or the empty lane places the insert marker; dragging there selects time.
 Drag a clip by its title bar to move it, or drag its edges to trim. Cuts get 3 ms fades so they don't click.

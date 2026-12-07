@@ -136,7 +136,7 @@ void SampleEditor::paint(juce::Graphics& g)
     // Waveform: whole source dim, then the clip region again in the clip's colour.
     const auto waveArea = wave.reduced(0, 3).withTrimmedBottom(scrollIndicatorHeight);
     g.setColour(theme::textDim.withAlpha(0.75f));
-    thumbnail.drawRange(g, waveArea, viewStart, viewEnd);
+    thumbnail.drawRange(g, waveArea, viewStart, viewEnd, editorState.getWaveformZoom());
 
     if (clip != nullptr)
         paintRegion(g, *clip);
@@ -230,7 +230,7 @@ void SampleEditor::paintRegion(juce::Graphics& g, const Clip& clip) const
         juce::Graphics::ScopedSaveState save(g);
         g.reduceClipRegion(juce::Rectangle<float>(x0, top, x1 - x0, height).getSmallestIntegerContainer());
         g.setColour(clip.colour);
-        thumbnail.drawRange(g, waveArea, viewStart, viewEnd);
+        thumbnail.drawRange(g, waveArea, viewStart, viewEnd, editorState.getWaveformZoom());
     }
 
     // Dim everything outside the region.

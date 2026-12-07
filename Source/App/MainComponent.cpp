@@ -124,6 +124,8 @@ void MainComponent::resized()
 // --- loading --------------------------------------------------------------------------------
 void MainComponent::loadFile(const juce::File& file)
 {
+    engine.stopPreview();
+
     if (!engine.loadSource(file))
     {
         statusBar.setMessage("Couldn't open " + file.getFileName());
@@ -169,6 +171,7 @@ void MainComponent::updateTitle()
 // Shift+Space continues from wherever playback stopped.
 void MainComponent::play(bool fromInsertMarker)
 {
+    engine.stopPreview();
     if (fromInsertMarker)
         engine.setPositionBeats(editorState.getInsertMarkerBeats());
     engine.play();
@@ -176,12 +179,21 @@ void MainComponent::play(bool fromInsertMarker)
 
 void MainComponent::stop()
 {
+    engine.stopPreview();
     engine.stop();
     engine.setPositionBeats(editorState.getInsertMarkerBeats());
 }
 
 void MainComponent::togglePlayback(bool fromInsertMarker)
 {
+    // Space always silences a browser preview first, so there's always a way to stop it.
+    if (engine.isPreviewing())
+    {
+        engine.stopPreview();
+        if (!engine.isPlaying())
+            return;
+    }
+
     if (engine.isPlaying())
     {
         engine.stop();
@@ -304,7 +316,8 @@ void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
     commands.addArray({cmdOpen, cmdPlayStop, cmdContinue, cmdSplit, cmdDelete, cmdDeleteTime, cmdDuplicate,
                        cmdInsertSilence, cmdLoopSelection, cmdToggleLoop, cmdSelectAll, cmdDeselect, cmdUndo,
                        cmdRedo, cmdZoomIn, cmdZoomOut, cmdZoomFit, cmdToggleBrowser, cmdToggleDetail,
-                       cmdToggleFollow, cmdToggleMetronome, cmdSearch});
+                       cmdToggleFollow, cmdToggleMetronome, cmdSearch, cmdWaveZoomIn, cmdWaveZoomOut,
+                       cmdWaveZoomReset, cmdTrackFill});
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -422,6 +435,25 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             info.setInfo("Search Browser", "Search for audio files", "View", 0);
             info.addDefaultKeypress('f', cmd);
             break;
+        case cmdWaveZoomIn:
+            info.setInfo("Taller Waveforms", "Zoom waveforms vertically (also Cmd+Alt+scroll)", "View", 0);
+            info.addDefaultKeypress('=', cmd | MK::altModifier);
+            info.setActive(editorState.getWaveformZoom() < EditorState::maxWaveformZoom);
+            break;
+        case cmdWaveZoomOut:
+            info.setInfo("Shorter Waveforms", "Zoom waveforms back out vertically", "View", 0);
+            info.addDefaultKeypress('-', cmd | MK::altModifier);
+            info.setActive(editorState.getWaveformZoom() > EditorState::minWaveformZoom);
+            break;
+        case cmdWaveZoomReset:
+            info.setInfo("Reset Waveform Zoom", "Show waveforms at their true level", "View", 0);
+            info.addDefaultKeypress('0', cmd | MK::altModifier);
+            break;
+        case cmdTrackFill:
+            info.setInfo("Fit Track Height", "Make the track fill the arrangement (drag its bottom edge or "
+                         "Alt+scroll to resize)", "View", 0);
+            info.addDefaultKeypress('h', cmd | MK::altModifier);
+            break;
         default:
             break;
     }
@@ -443,6 +475,7 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdToggleLoop: edit.setLoopEnabled(!edit.getLoop().enabled); break;
         case cmdSelectAll: selectAll(); break;
         case cmdDeselect:
+            engine.stopPreview();
             editorState.clearClipSelection();
             editorState.setTimeSelection(std::nullopt);
             break;
@@ -455,6 +488,10 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdToggleDetail: detailVisible = !detailVisible; resized(); break;
         case cmdToggleFollow: editorState.setFollowEnabled(!editorState.isFollowEnabled()); break;
         case cmdToggleMetronome: engine.setMetronomeEnabled(!engine.isMetronomeEnabled()); break;
+        case cmdWaveZoomIn: editorState.setWaveformZoom(editorState.getWaveformZoom() * 1.5f); break;
+        case cmdWaveZoomOut: editorState.setWaveformZoom(editorState.getWaveformZoom() / 1.5f); break;
+        case cmdWaveZoomReset: editorState.setWaveformZoom(1.0f); break;
+        case cmdTrackFill: arrangement.setTrackHeight(0); break;
         case cmdSearch:
             if (!browserVisible)
             {
@@ -498,6 +535,8 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             add(cmdToggleBrowser); add(cmdToggleDetail); add(cmdSearch);
             m.addSeparator();
             add(cmdZoomIn); add(cmdZoomOut); add(cmdZoomFit); add(cmdToggleFollow);
+            m.addSeparator();
+            add(cmdWaveZoomIn); add(cmdWaveZoomOut); add(cmdWaveZoomReset); add(cmdTrackFill);
             break;
         case 3:
             add(cmdPlayStop); add(cmdContinue); add(cmdToggleLoop); add(cmdToggleMetronome);
