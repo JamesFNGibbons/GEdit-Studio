@@ -32,7 +32,7 @@
 namespace gedit::model
 {
 
-/** UI-only state shared by the views: grid quantise, selection, insert marker, follow.
+/** UI-only state shared by the views: grid quantise, clip/time/track selection, insert marker, follow.
     Not part of the undo history. Changes are broadcast asynchronously (ChangeBroadcaster). */
 class EditorState : public juce::ChangeBroadcaster
 {
@@ -109,6 +109,28 @@ public:
         return selectedClips.isEmpty() ? std::nullopt : std::optional<juce::Uuid>(selectedClips.getLast());
     }
 
+    // --- track selection ------------------------------------------------------------------------
+    /** Selected tracks, top to bottom as selected: the track whose header was clicked, the track a
+        clip or time was clicked on, or every track a time selection was dragged across. Paste goes
+        to the first one; Delete Track removes them all. */
+    const juce::Array<juce::Uuid>& getSelectedTracks() const noexcept { return selectedTracks; }
+    bool isTrackSelected(const juce::Uuid& id) const { return selectedTracks.contains(id); }
+    void setSelectedTracks(const juce::Array<juce::Uuid>& ids)
+    {
+        if (ids != selectedTracks)
+        {
+            selectedTracks = ids;
+            sendChangeMessage();
+        }
+    }
+    void selectTrack(const juce::Uuid& id) { setSelectedTracks({id}); }
+    void clearTrackSelection() { setSelectedTracks({}); }
+    /** The first selected track, if any. */
+    std::optional<juce::Uuid> getSelectedTrack() const
+    {
+        return selectedTracks.isEmpty() ? std::nullopt : std::optional<juce::Uuid>(selectedTracks.getFirst());
+    }
+
     // --- insert marker: where playback starts and where split acts with no selection ------------
     double getInsertMarkerBeats() const noexcept { return insertMarkerBeats; }
     void setInsertMarkerBeats(double beats) { set(insertMarkerBeats, juce::jmax(0.0, beats)); }
@@ -140,6 +162,7 @@ private:
     bool quantiseEnabled = true;
     std::optional<BeatRange> timeSelection;
     juce::Array<juce::Uuid> selectedClips;
+    juce::Array<juce::Uuid> selectedTracks;
     double insertMarkerBeats = 0.0;
     bool followPlayhead = true;
     float waveformZoom = 1.0f;

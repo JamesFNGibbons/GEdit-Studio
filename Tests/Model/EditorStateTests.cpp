@@ -55,6 +55,20 @@ public:
             s.setQuantiseEnabled(true);
             expectWithinAbsoluteError(s.snap(1.13), 1.25, 1e-9);
         }
+
+        beginTest("Track selection");
+        {
+            EditorState s;
+            expect(!s.getSelectedTrack().has_value());
+            const juce::Uuid a, b;
+            s.setSelectedTracks({a, b});
+            expect(s.getSelectedTrack() == a);
+            expect(s.isTrackSelected(b));
+            s.selectTrack(b);
+            expect(s.getSelectedTracks().size() == 1 && s.isTrackSelected(b) && !s.isTrackSelected(a));
+            s.clearTrackSelection();
+            expect(s.getSelectedTracks().isEmpty());
+        }
     }
 };
 
