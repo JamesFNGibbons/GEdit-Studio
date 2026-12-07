@@ -1,0 +1,336 @@
+#include "ArrangementView.h"
+
+#include "Audio/AudioEngine.h"
+#include "UI/SourceThumbnail.h"
+
+namespace gedit
+{
+
+namespace
+{
+constexpr int maxDropAreaHeight = 48;
+constexpr double wheelScrollPixels = 300.0; // px scrolled per unit of wheel delta
+constexpr double minFitBars = 8.0;          // never zoom out to less than this when fitting an empty edit
+} // namespace
+
+ArrangementView::ArrangementView(Edit& e, EditorState& s, AudioEngine& eng, SourceThumbnail& thumb)
+    : edit(e),
+      editorState(s),
+      engine(eng),
+      thumbnail(thumb),
+      barRuler(e, s, zoom, eng),
+      lane(e, s, zoom, eng, thumb),
+      timeRuler(e, s, zoom),
+      trackHeader(e)
+{
+    setOpaque(true);
+
+    addAndMakeVisible(barRuler);
+    addAndMakeVisible(lane);
+    addAndMakeVisible(timeRuler);
+    addAndMakeVisible(trackHeader);
+    addAndMakeVisible(scrollBar);
+
+    scrollBar.setAutoHide(false);
+    scrollBar.setColour(juce::ScrollBar::backgroundColourId, theme::panel);
+    scrollBar.setColour(juce::ScrollBar::thumbColourId, theme::control);
+    scrollBar.setColour(juce::ScrollBar::trackColourId, theme::panel);
+    scrollBar.addListener(this);
+
+    timeRuler.onPositionClicked = [this](double beat) { engine.setPositionBeats(beat); };
+    zoom.onChange = [this] { zoomChanged(); };
+
+    edit.addListener(this);
+    editorState.addChangeListener(this);
+    thumbnail.addChangeListener(this);
+
+    lastSource = edit.getSourceFile();
+    startTimerHz(60);
+}
+
+ArrangementView::~ArrangementView()
+{
+    stopTimer();
+    zoom.onChange = nullptr;
+    scrollBar.removeListener(this);
+    thumbnail.removeChangeListener(this);
+    editorState.removeChangeListener(this);
+    edit.removeListener(this);
+}
+
+// =============================================================================================
+// Layout
+// =============================================================================================
+
+void ArrangementView::paint(juce::Graphics& g)
+{
+    g.fillAll(theme::background);
+
+    // Corners beside the rulers/scrollbar above and below the track header.
+    const auto headerX = getWidth() - theme::trackHeaderWidth;
+    g.setColour(theme::panelRaised);
+    g.fillRect(headerX, 0, theme::trackHeaderWidth, theme::rulerHeight);
+    g.fillRect(headerX, timeRuler.getY(), theme::trackHeaderWidth, getHeight() - timeRuler.getY());
+
+    // Panel body under the header, level with the drop area.
+    g.setColour(theme::panel);
+    g.fillRect(headerX, trackHeader.getBottom(), theme::trackHeaderWidth, timeRuler.getY() - trackHeader.getBottom());
+
+    g.setColour(theme::outline);
+    g.fillRect(headerX, 0, 1, getHeight());
+    g.fillRect(headerX, theme::rulerHeight - 1, theme::trackHeaderWidth, 1);
+}
+
+void ArrangementView::resized()
+{
+    auto r = getLocalBounds();
+    const auto laneWidth = juce::jmax(1, r.getWidth() - theme::trackHeaderWidth);
+
+    barRuler.setBounds(r.removeFromTop(theme::rulerHeight).withWidth(laneWidth));
+    scrollBar.setBounds(r.removeFromBottom(scrollBarHeight).withWidth(laneWidth));
+    timeRuler.setBounds(r.removeFromBottom(theme::rulerHeight).withWidth(laneWidth));
+
+    // The track fills the height, leaving a short empty drop area beneath when there's room.
+    const auto dropArea = juce::jlimit(0, maxDropAreaHeight, r.getHeight() - minLaneHeight);
+    const auto trackHeight = juce::jmax(0, r.getHeight() - dropArea);
+
+    lane.setBounds(r.withWidth(laneWidth));
+    lane.setTrackHeight(trackHeight);
+    trackHeader.setBounds(laneWidth, r.getY(), theme::trackHeaderWidth, trackHeight);
+
+    zoom.setViewWidth(laneWidth);
+    updateZoomLimits();
+
+    if (needsFit && getWidth() > theme::trackHeaderWidth)
+    {
+        needsFit = false;
+        zoomToFit();
+    }
+    updateScrollBar();
+}
+
+// =============================================================================================
+// Zoom & scroll
+// =============================================================================================
+
+void ArrangementView::updateZoomLimits()
+{
+    // Zoomed all the way out, the whole song (plus some room) fits in the view.
+    const auto bpb = static_cast<double>(edit.getBeatGrid().getBeatsPerBar());
+    const auto contentBeats = juce::jmax(edit.getLengthBeats(), minFitBars * bpb) * 1.25;
+    zoom.setMinPixelsPerBeat(zoom.getViewWidth() / contentBeats);
+}
+
+void ArrangementView::updateScrollBar()
+{
+    const juce::ScopedValueSetter<bool> svs(updatingScrollBar, true);
+    const auto bpb = static_cast<double>(edit.getBeatGrid().getBeatsPerBar());
+    const auto total = juce::jmax(edit.getLengthBeats() + minFitBars * bpb, zoom.getEndBeats());
+    scrollBar.setRangeLimits(0.0, total, juce::dontSendNotification);
+    scrollBar.setCurrentRange(zoom.getScrollBeats(), zoom.getVisibleBeats(), juce::dontSendNotification);
+    scrollBar.setSingleStepSize(bpb);
+}
+
+void ArrangementView::scrollBarMoved(juce::ScrollBar*, double newRangeStart)
+{
+    if (!updatingScrollBar)
+        zoom.setScrollBeats(newRangeStart);
+}
+
+void ArrangementView::zoomChanged()
+{
+    updateScrollBar();
+    repaintTimeline();
+}
+
+void ArrangementView::repaintTimeline()
+{
+    barRuler.repaint();
+    lane.repaint();
+    timeRuler.repaint();
+}
+
+double ArrangementView::zoomAnchorBeat() const
+{
+    if (const auto& sel = editorState.getTimeSelection())
+        return (sel->start + sel->end) * 0.5;
+    if (engine.isPlaying())
+        return engine.getPositionBeats();
+    return editorState.getInsertMarkerBeats();
+}
+
+void ArrangementView::zoomAround(double factor)
+{
+    auto anchorX = zoom.beatToX(zoomAnchorBeat());
+    if (anchorX < 0.0 || anchorX > zoom.getViewWidth())
+        anchorX = zoom.getViewWidth() * 0.5;
+    zoom.setPixelsPerBeat(zoom.getPixelsPerBeat() * factor, anchorX);
+}
+
+void ArrangementView::zoomIn() { zoomAround(2.0); }
+void ArrangementView::zoomOut() { zoomAround(0.5); }
+
+void ArrangementView::zoomToFit()
+{
+    updateZoomLimits();
+    const auto bpb = static_cast<double>(edit.getBeatGrid().getBeatsPerBar());
+    const auto length = edit.hasSource() ? edit.getLengthBeats() : 0.0;
+    zoom.showRange(0.0, juce::jmax(length, minFitBars * bpb) * 1.03);
+}
+
+double ArrangementView::clampScroll(double beats) const
+{
+    // Allow scrolling a few bars past the end of the arrangement, no further.
+    const auto bpb = static_cast<double>(edit.getBeatGrid().getBeatsPerBar());
+    const auto maxScroll = edit.getLengthBeats() + minFitBars * bpb - zoom.getVisibleBeats();
+    return juce::jlimit(0.0, juce::jmax(0.0, maxScroll), beats);
+}
+
+void ArrangementView::scrollToBeat(double beat)
+{
+    zoom.setScrollBeats(clampScroll(beat - zoom.getVisibleBeats() * 0.05));
+}
+
+void ArrangementView::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    const auto x = static_cast<double>(e.getEventRelativeTo(&lane).position.x);
+
+    if (e.mods.isCommandDown())
+    {
+        zoom.setPixelsPerBeat(zoom.getPixelsPerBeat() * std::pow(2.0, static_cast<double>(wheel.deltaY) * 2.0), x);
+        return;
+    }
+
+    // One track only, so both wheel axes scroll the timeline horizontally.
+    const auto delta = std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
+    const auto target = zoom.getScrollBeats() - static_cast<double>(delta) * wheelScrollPixels / zoom.getPixelsPerBeat();
+    // Scrolling right stops a few bars past the end; scrolling left is always allowed (the view
+    // may already sit past the limit after following the playhead).
+    const auto current = zoom.getScrollBeats();
+    zoom.setScrollBeats(target > current ? juce::jmax(current, clampScroll(target)) : target);
+}
+
+void ArrangementView::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)
+{
+    const auto x = static_cast<double>(e.getEventRelativeTo(&lane).position.x);
+    zoom.setPixelsPerBeat(zoom.getPixelsPerBeat() * static_cast<double>(scaleFactor), x);
+}
+
+// =============================================================================================
+// Model / transport updates
+// =============================================================================================
+
+void ArrangementView::editChanged()
+{
+    if (edit.getSourceFile() != lastSource)
+    {
+        lastSource = edit.getSourceFile();
+        needsFit = true;
+    }
+
+    updateZoomLimits();
+    if (needsFit && getWidth() > theme::trackHeaderWidth)
+    {
+        needsFit = false;
+        zoomToFit();
+    }
+
+    updateScrollBar();
+    repaintTimeline();
+    trackHeader.repaint();
+}
+
+void ArrangementView::changeListenerCallback(juce::ChangeBroadcaster* source)
+{
+    if (source == &thumbnail)
+        lane.repaint();
+    else
+        repaintTimeline(); // grid, selection, insert marker
+}
+
+void ArrangementView::timerCallback()
+{
+    const auto playing = engine.isPlaying();
+    const auto pos = engine.getPositionBeats();
+
+    // Follow: page the view when the playhead runs off either side.
+    if (playing && editorState.isFollowEnabled())
+    {
+        const auto x = zoom.beatToX(pos);
+        if (x < 0.0 || x > zoom.getViewWidth() - 2.0)
+            zoom.setScrollBeats(pos - zoom.getVisibleBeats() * 0.02);
+    }
+
+    barRuler.setTransport(pos, playing);
+    lane.setTransport(pos, playing);
+    timeRuler.setTransport(pos, playing);
+}
+
+// =============================================================================================
+// Drag and drop
+// =============================================================================================
+
+bool ArrangementView::isAudioFile(const juce::File& f) const
+{
+    auto wildcard = engine.getFormatManager().getWildcardForAllFormats();
+    if (wildcard.isEmpty())
+        wildcard = "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg;*.m4a";
+    return f.existsAsFile() && f.hasFileExtension(wildcard.removeCharacters("*"));
+}
+
+std::optional<juce::File> ArrangementView::fileFromDescription(const juce::var& description)
+{
+    if (!description.isString())
+        return std::nullopt;
+    const auto s = description.toString();
+    if (!s.startsWith("file:"))
+        return std::nullopt;
+    const auto path = s.substring(5);
+    if (!juce::File::isAbsolutePath(path))
+        return std::nullopt;
+    return juce::File(path);
+}
+
+bool ArrangementView::isInterestedInDragSource(const SourceDetails& details)
+{
+    const auto f = fileFromDescription(details.description);
+    return f.has_value() && isAudioFile(*f);
+}
+
+void ArrangementView::itemDragEnter(const SourceDetails&) { lane.setDropHighlight(true); }
+void ArrangementView::itemDragExit(const SourceDetails&) { lane.setDropHighlight(false); }
+
+void ArrangementView::itemDropped(const SourceDetails& details)
+{
+    lane.setDropHighlight(false);
+    if (const auto f = fileFromDescription(details.description); f && isAudioFile(*f) && onFileDropped)
+        onFileDropped(*f);
+}
+
+bool ArrangementView::isInterestedInFileDrag(const juce::StringArray& files)
+{
+    for (const auto& path : files)
+        if (isAudioFile(juce::File(path)))
+            return true;
+    return false;
+}
+
+void ArrangementView::fileDragEnter(const juce::StringArray&, int, int) { lane.setDropHighlight(true); }
+void ArrangementView::fileDragExit(const juce::StringArray&) { lane.setDropHighlight(false); }
+
+void ArrangementView::filesDropped(const juce::StringArray& files, int, int)
+{
+    lane.setDropHighlight(false);
+    for (const auto& path : files)
+    {
+        const juce::File f(path);
+        if (isAudioFile(f))
+        {
+            if (onFileDropped)
+                onFileDropped(f);
+            return; // single-source edit: first audio file wins
+        }
+    }
+}
+
+} // namespace gedit
