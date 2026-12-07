@@ -45,7 +45,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/_deps
-          key: juce-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+          key: juce-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
 
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
@@ -68,7 +68,7 @@ jobs:
           cd "build/GEditStudio_artefacts/Debug" || exit 0
           case "$RUNNER_OS" in
             macOS)   ditto -c -k --keepParent "GEdit Studio.app" "$GITHUB_WORKSPACE/dist/GEditStudio-macOS.zip" ;;
-            Linux)   tar -czf "$GITHUB_WORKSPACE/dist/GEditStudio-Linux.tar.gz" "GEdit Studio" ;;
+            Linux)   tar -czf "$GITHUB_WORKSPACE/dist/GEditStudio-Linux.tar.gz" "GEdit Studio" libonnxruntime.so.1 ;;
           esac
 
       - name: Upload app
@@ -117,7 +117,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build-release/_deps
-          key: juce-release-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+          key: juce-release-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'cmake/*.cmake') }}
 
       - name: Build (Release)
         run: |

@@ -47,6 +47,9 @@ FetchContent_MakeAvailable(JUCE)
 # libmp3lame, for MP3 export (see cmake/Lame.cmake and THIRD_PARTY_NOTICES.md).
 include(cmake/Lame.cmake)
 
+# ONNX Runtime, for the ai layer's neural models (see cmake/OnnxRuntime.cmake and THIRD_PARTY_NOTICES.md).
+include(cmake/OnnxRuntime.cmake)
+
 # ---------------------------------------------------------------------------
 # Layers, lowest first. Each may only use the layers listed in its DEPENDS.
 # See docs/CODING_STANDARDS.md for what belongs in each.
@@ -61,9 +64,11 @@ gedit_add_layer(dsp    DIR DSP    DEPENDS core
 gedit_add_layer(io     DIR IO     DEPENDS core model dsp
     JUCE_MODULES juce::juce_audio_formats juce::juce_cryptography)
 target_link_libraries(gedit_io INTERFACE gedit_lame)
-gedit_add_layer(engine DIR Engine DEPENDS core model dsp io
+gedit_add_layer(ai     DIR AI     DEPENDS core model dsp io)
+target_link_libraries(gedit_ai INTERFACE gedit_onnxruntime)
+gedit_add_layer(engine DIR Engine DEPENDS core model dsp io ai
     JUCE_MODULES juce::juce_audio_devices juce::juce_audio_utils)
-gedit_add_layer(ui     DIR UI     DEPENDS core model dsp io engine
+gedit_add_layer(ui     DIR UI     DEPENDS core model dsp io ai engine
     JUCE_MODULES juce::juce_gui_basics juce::juce_gui_extra)
 
 target_compile_definitions(gedit_core INTERFACE
@@ -99,6 +104,9 @@ target_link_libraries(GEditStudio
         juce::juce_recommended_warning_flags
 )
 
+# ONNX Runtime is loaded at run time from Contents/Frameworks (see cmake/OnnxRuntime.cmake).
+gedit_bundle_onnxruntime(GEditStudio)
+
 # ---------------------------------------------------------------------------
 # Tests (JUCE UnitTest runner)
 # ---------------------------------------------------------------------------
@@ -122,6 +130,9 @@ if(GEDIT_BUILD_TESTS)
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags
     )
+
+    # ...and from the folder the test runner is in.
+    gedit_bundle_onnxruntime(GEditTests)
 
     add_test(NAME GEditTests COMMAND GEditTests)
 

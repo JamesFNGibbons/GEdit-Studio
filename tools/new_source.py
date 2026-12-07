@@ -29,7 +29,7 @@ Usage:
   tools/new_source.py Core/Units --header-only                  # .h only
   tools/new_source.py IO/ProjectSerialiser --test               # also Tests/IO/ProjectSerialiserTests.cpp
 
-The first path component is the layer (Core, Model, DSP, IO, Engine, UI, App). Re-run CMake's
+The first path component is the layer (Core, Model, DSP, IO, AI, Engine, UI, App). Re-run CMake's
 configure step (or just build) afterwards: sources are globbed.
 """
 
@@ -40,7 +40,7 @@ import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-NAMESPACES = {"Core": "core", "Model": "model", "DSP": "dsp", "IO": "io", "Engine": "engine", "UI": "ui", "App": "app"}
+NAMESPACES = {"Core": "core", "Model": "model", "DSP": "dsp", "IO": "io", "AI": "ai", "Engine": "engine", "UI": "ui", "App": "app"}
 
 HEADER = """/*
  * GEdit Studio - an open-source editor for making DJ edits.
