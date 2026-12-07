@@ -43,7 +43,7 @@ namespace gedit::ui
 
 /** The mixer (Ableton's Mixer view, docked at the bottom in place of the clip detail view): one
     ChannelStrip per track, scrolling sideways when they don't fit, and a master strip with the
-    output meter on the right.
+    master volume and output meter on the right.
 
     Follows the edit (strips are added, removed, reordered and refreshed on every change, including
     undo) and the track selection. Meters refresh at ~30 Hz only while the mixer is showing.
@@ -83,7 +83,7 @@ private:
     juce::Component stripHolder;
     std::vector<std::unique_ptr<ChannelStrip>> strips; ///< one per track, in track order
 
-    /** Output meter and (for now display-only) master volume. */
+    /** Master volume (fader and value box) and the output meter. */
     class MasterStrip;
     std::unique_ptr<MasterStrip> master;
 

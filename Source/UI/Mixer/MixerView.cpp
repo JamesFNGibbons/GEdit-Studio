@@ -38,20 +38,42 @@ constexpr int masterGap = 6;
 class MixerView::MasterStrip : public juce::Component
 {
 public:
-    MasterStrip()
+    explicit MasterStrip(model::Edit& e) : edit(e)
     {
         setOpaque(true);
-        // TODO(#97): the master volume is display-only until the edit stores a master gain (and the
-        // engine applies it); the fader shows unity gain and can't be moved yet.
         ChannelStrip::styleFader(fader);
-        fader.setValue(0.0, juce::dontSendNotification);
-        fader.setEnabled(false);
-        fader.setTooltip("Master volume (not adjustable yet)");
+        fader.setTooltip("Master volume: drag to change, double-click for 0 dB");
+        fader.onValueChange = [this] { edit.setMasterVolume(static_cast<float>(fader.getValue())); };
+        fader.onDragStart = [this] { edit.beginGesture("Master Volume"); };
+        fader.onDragEnd = [this] { edit.endGesture(); };
         addAndMakeVisible(fader);
+
+        volume.setRange(static_cast<double>(model::TrackMix::minVolumeDb),
+                        static_cast<double>(model::TrackMix::maxVolumeDb), 0.1);
+        volume.setDefaultValue(0.0);
+        volume.setDragSensitivity(0.25);
+        volume.setNumDecimalPlaces(1);
+        volume.setDoubleClickResets(true);
+        volume.formatValue = TrackMixControls::formatVolume;
+        volume.setTooltip("Master volume: drag to change (Shift for fine), double-click for 0 dB");
+        volume.onValueChange = [this](double v) { edit.setMasterVolume(static_cast<float>(v)); };
+        volume.onDragStart = [this] { edit.beginGesture("Master Volume"); };
+        volume.onDragEnd = [this] { edit.endGesture(); };
+        addAndMakeVisible(volume);
 
         meter.setVertical(true);
         meter.setTooltip("Master output level");
         addAndMakeVisible(meter);
+
+        update();
+    }
+
+    /** Show the edit's master volume. Call on every edit change. */
+    void update()
+    {
+        const auto db = static_cast<double>(edit.getMaster().volumeDb);
+        fader.setValue(db, juce::dontSendNotification);
+        volume.setValue(db, juce::dontSendNotification);
     }
 
     void updateMeter(const engine::AudioEngine& eng) { meter.setLevels(eng.getOutputLevel(0), eng.getOutputLevel(1)); }
@@ -69,16 +91,12 @@ public:
         g.setColour(theme::text);
         g.setFont(theme::font(12.0f, true));
         g.drawText("Master", title, juce::Justification::centred, false);
-
-        g.setColour(theme::textDim);
-        g.setFont(theme::font(11.0f));
-        g.drawText("0.0 dB", valueArea, juce::Justification::centred, false);
     }
 
     void resized() override
     {
         auto r = getLocalBounds().withTrimmedLeft(1).withTrimmedTop(titleHeight).reduced(5, 4);
-        valueArea = r.removeFromBottom(18);
+        volume.setBounds(r.removeFromBottom(18));
         r.removeFromBottom(4);
         r.removeFromTop(34 + 10 + 18 + 6); // level with the track strips' faders
         meter.setBounds(r.removeFromRight(10));
@@ -87,9 +105,10 @@ public:
     }
 
 private:
+    model::Edit& edit;
     juce::Slider fader{juce::Slider::LinearVertical, juce::Slider::NoTextBox};
+    NumberBox volume;
     LevelMeter meter;
-    juce::Rectangle<int> valueArea;
 };
 
 // =============================================================================================
@@ -99,7 +118,7 @@ MixerView::MixerView(model::Edit& e, model::EditorState& s, engine::AudioEngine&
       engine(eng)
 {
     setOpaque(true);
-    master = std::make_unique<MasterStrip>();
+    master = std::make_unique<MasterStrip>(edit);
     addAndMakeVisible(*master);
 
     viewport.setViewedComponent(&stripHolder, false);
@@ -178,7 +197,11 @@ void MixerView::updateStrips()
         strips[i]->setTrack(tracks[i], static_cast<int>(i));
 }
 
-void MixerView::editChanged() { updateStrips(); }
+void MixerView::editChanged()
+{
+    updateStrips();
+    master->update();
+}
 void MixerView::changeListenerCallback(juce::ChangeBroadcaster*) { updateStrips(); }
 
 void MixerView::visibilityChanged() { updateTimer(); }
