@@ -55,6 +55,17 @@ std::optional<size_t> elementCount(const std::vector<std::int64_t>& shape)
     return count;
 }
 
+/** The shape `typeInfo` declares, with dynamic dimensions as -1; empty if it isn't a tensor. */
+InferenceSession::Shape getDeclaredShape(const Ort::TypeInfo& typeInfo)
+{
+    if (typeInfo.GetONNXType() != ONNX_TYPE_TENSOR)
+        return {};
+    auto shape = typeInfo.GetTensorTypeAndShapeInfo().GetShape();
+    for (auto& dim : shape)
+        dim = std::max<std::int64_t>(dim, -1);
+    return shape;
+}
+
 juce::String describeShape(const std::vector<std::int64_t>& shape)
 {
     juce::StringArray dims;
@@ -147,6 +158,8 @@ struct InferenceSession::Impl
     bool partlyOnCpu = false;
     juce::String fallbackReason;
     std::vector<std::string> inputNames, outputNames;
+    std::vector<Shape> inputShapes, outputShapes;
+    Metadata metadata;
 };
 
 InferenceSession::InferenceSession(std::unique_ptr<Impl> i) : impl(std::move(i)) {}
@@ -230,6 +243,20 @@ juce::Result InferenceSession::create(std::span<const std::byte> model, const In
             impl->inputNames.emplace_back(impl->session.GetInputNameAllocated(i, allocator).get());
         for (size_t i = 0; i < impl->session.GetOutputCount(); ++i)
             impl->outputNames.emplace_back(impl->session.GetOutputNameAllocated(i, allocator).get());
+
+        for (size_t i = 0; i < impl->session.GetInputCount(); ++i)
+            impl->inputShapes.push_back(getDeclaredShape(impl->session.GetInputTypeInfo(i)));
+        for (size_t i = 0; i < impl->session.GetOutputCount(); ++i)
+            impl->outputShapes.push_back(getDeclaredShape(impl->session.GetOutputTypeInfo(i)));
+
+        const auto modelMetadata = impl->session.GetModelMetadata();
+        for (const auto& key : modelMetadata.GetCustomMetadataMapKeysAllocated(allocator))
+        {
+            if (key == nullptr)
+                continue;
+            const auto value = modelMetadata.LookupCustomMetadataMapAllocated(key.get(), allocator);
+            impl->metadata[key.get()] = value != nullptr ? std::string(value.get()) : std::string();
+        }
     }
     catch (const std::exception& e)
     {
@@ -256,6 +283,18 @@ juce::String InferenceSession::getFallbackReason() const { return impl->fallback
 const std::vector<std::string>& InferenceSession::getInputNames() const noexcept { return impl->inputNames; }
 
 const std::vector<std::string>& InferenceSession::getOutputNames() const noexcept { return impl->outputNames; }
+
+const std::vector<InferenceSession::Shape>& InferenceSession::getInputShapes() const noexcept
+{
+    return impl->inputShapes;
+}
+
+const std::vector<InferenceSession::Shape>& InferenceSession::getOutputShapes() const noexcept
+{
+    return impl->outputShapes;
+}
+
+const InferenceSession::Metadata& InferenceSession::getMetadata() const noexcept { return impl->metadata; }
 
 juce::Result InferenceSession::run(const Inputs& inputs, Outputs& outputs, const std::atomic<bool>* cancelFlag)
 {
