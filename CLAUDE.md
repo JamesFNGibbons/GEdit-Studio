@@ -4,9 +4,12 @@ Open-source, Ableton-inspired C++20/JUCE 9 app for chopping tracks into DJ edits
 `docs/CODING_STANDARDS.md`; this is the short version.
 
 ## Must do
-- **Licence header** on every source, CMake, script and config file (GPL-3.0-or-later, Author James Gibbons,
-  Created and Modified dates). Create files with `tools/new_source.py Layer/Path/Name [--test]`.
-- **When you edit a file, set its `Modified:` date to today.** Never change `Created:`.
+- **Licence header** on every source, CMake, script and config file (GPL-3.0-or-later, one `Author:` line per
+  contributor, Created and Modified dates). Create files with `tools/new_source.py Layer/Path/Name [--test]`.
+- **When you edit a file:**
+  - set its `Modified:` date to today
+  - if the person you're working for (git `user.name`) isn't listed, add their `Author:` line below the others
+  - never remove, replace or reorder existing `Author:` lines, and never change `Created:`
 - **Respect the layers:** core → model → dsp → io → engine → ui → app. Each is one folder, one CMake target
   (`gedit_<layer>`) and one namespace (`gedit::<layer>`). Never include upward. Qualify lower-layer names
   (`model::Edit`) and forward-declare in their own namespace.

@@ -23,8 +23,10 @@
 """Check that the source tree follows docs/CODING_STANDARDS.md.
 
 Checks:
-  * every source, CMake, script and config file starts with the GPL licence header, with a valid
-    Created / Modified date (Modified >= Created, neither in the future);
+  * every source, CMake, script and config file starts with the GPL licence header, with at least
+    one Author line and a valid Created / Modified date (Modified >= Created, neither in the future);
+  * authors are only ever added: compared with the base revision (HEAD, or $GEDIT_STANDARDS_BASE,
+    e.g. origin/main in CI), no Author line may disappear and Created may not change;
   * C++ headers use #pragma once;
   * #include "<Layer>/..." never reaches a higher layer;
   * every `namespace gedit::...` in a layer's files is inside that layer's namespace.
@@ -33,8 +35,10 @@ Usage: tools/check_sources.py [repo root]      (exit code 1 on any violation)
 """
 
 import datetime
+import os
 import pathlib
 import re
+import subprocess
 import sys
 
 ROOT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent.parent)
@@ -57,8 +61,8 @@ SKIP_DIRS = {".git", ".cache", ".claude", ".github", "docs"}
 
 REQUIRED = [
     re.compile(r"GEdit Studio - an open-source editor for making DJ edits\.$"),
-    re.compile(r"Copyright \(C\) \d{4}(-\d{4})? James Gibbons$"),
-    re.compile(r"Author: +James Gibbons$"),
+    re.compile(r"Copyright \(C\) \d{4}(-\d{4})? \S.*$"),
+    re.compile(r"Author: +\S.*$"),
     re.compile(r"Created: +(\d{4}-\d{2}-\d{2})$"),
     re.compile(r"Modified: +(\d{4}-\d{2}-\d{2})$"),
     re.compile(r"GNU General Public License"),
@@ -94,11 +98,50 @@ def header_lines(path, text):
     return block or None
 
 
+AUTHOR = re.compile(r"Author: +(\S.*?)\s*$")
+CREATED = re.compile(r"Created: +(\S+)\s*$")
+
+
+def header_authors_and_created(path, text):
+    block = header_lines(path, text) or []
+    authors = [m.group(1) for m in (AUTHOR.search(l.strip()) for l in block) if m]
+    created = next((m.group(1) for m in (CREATED.search(l.strip()) for l in block) if m), None)
+    return authors, created
+
+
+def base_revision_text(path):
+    """The file's content at the base revision, or None if it didn't exist there / git is unavailable."""
+    base = os.environ.get("GEDIT_STANDARDS_BASE", "HEAD")
+    rel = path.relative_to(ROOT).as_posix()
+    try:
+        result = subprocess.run(["git", "-C", str(ROOT), "show", f"{base}:{rel}"], capture_output=True, text=True)
+    except OSError:
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
+def check_authors_preserved(path, text):
+    """Authors are append-only and Created never changes (docs/CODING_STANDARDS.md section 1)."""
+    old_text = base_revision_text(path)
+    if old_text is None:
+        return
+    old_authors, old_created = header_authors_and_created(path, old_text)
+    new_authors, new_created = header_authors_and_created(path, text)
+
+    for name in old_authors:
+        if name not in new_authors:
+            error(path, 1, f"Author '{name}' was removed; authors may only be added, never removed or replaced")
+    if old_created and new_created and old_created != new_created:
+        error(path, 1, f"Created date changed from {old_created} to {new_created}; it must never change")
+
+
 def check_header(path, text):
     block = header_lines(path, text)
     if block is None:
         error(path, 1, "missing licence header (see docs/CODING_STANDARDS.md)")
         return
+
+    check_authors_preserved(path, text)
 
     dates = {}
     for pattern in REQUIRED:

@@ -32,14 +32,30 @@ Python and config files use the same text with `# ` line prefixes; scripts put i
  */
 ```
 
+- **Author** lines list everyone who has worked on the file, one `Author:   Name` line each, in the order they
+  first touched it.
+  - The person who creates the file is the first author.
+  - **When you change a file you're not yet listed in, add your own `Author:` line below the existing ones.**
+  - Authors are **append-only**: never remove, replace or reorder an existing name, even if you rewrite their code.
+  - Use your real or preferred name, the same one as your git `user.name`.
 - **Created** is the date the file was first added. It never changes.
-- **Modified** is the date of the last change. **Update it by hand whenever you edit a file.** The checker only makes
-  sure it's a valid date, not earlier than Created and not in the future.
-- **Copyright and Author lines** name the project owner. Contributors keep the copyright in their own changes and
-  license them under GPL-3.0-or-later by signing off their commits; git history records who wrote what (see
-  [CONTRIBUTING.md](../CONTRIBUTING.md)).
+- **Modified** is the date of the last change. **Update it by hand whenever you edit a file.** It must be a valid
+  date, not earlier than Created and not in the future.
+- **Copyright** names the project owner. Contributors keep the copyright in their own changes and license them
+  under GPL-3.0-or-later by signing off their commits (see [CONTRIBUTING.md](../CONTRIBUTING.md)).
+- `tools/check_sources.py` enforces this. It compares each file with the base revision (`HEAD` locally, the PR
+  base in CI) and fails if an author disappears or Created changes.
 - Don't create files by hand. `tools/new_source.py Layer/Path/ClassName [--header-only] [--test]` writes the header
-  with today's date, the right namespace and a test stub.
+  with you as author (from `git config user.name`, or `--author`), today's date, the right namespace and a test stub.
+
+A file two people have worked on:
+
+```cpp
+ * Author:   James Gibbons
+ * Author:   Jane Doe
+ * Created:  2026-12-07
+ * Modified: 2027-02-14
+```
 - Exempt: Markdown, JSON, `LICENSE`, and binary or generated files.
 
 The project is licensed **GPL-3.0-or-later** (see `LICENSE`). JUCE is used under its AGPLv3 open-source licence;

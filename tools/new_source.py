@@ -22,6 +22,8 @@
 #
 """Create a new source file pair with the licence header, layer namespace and a doc stub.
 
+The Author line is your git user.name (or --author). The Copyright line names the project owner.
+
 Usage:
   tools/new_source.py DSP/Effects/Filter/FilterEffect           # .h + .cpp
   tools/new_source.py Core/Units --header-only                  # .h only
@@ -34,6 +36,7 @@ configure step (or just build) afterwards: sources are globbed.
 import argparse
 import datetime
 import pathlib
+import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -43,7 +46,7 @@ HEADER = """/*
  * GEdit Studio - an open-source editor for making DJ edits.
  * Copyright (C) {year} James Gibbons
  *
- * Author:   James Gibbons
+ * Author:   {author}
  * Created:  {date}
  * Modified: {date}
  *
@@ -63,6 +66,14 @@ HEADER = """/*
 """
 
 
+def git_user_name():
+    try:
+        result = subprocess.run(["git", "-C", str(ROOT), "config", "user.name"], capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else ""
+    except OSError:
+        return ""
+
+
 def write(path, text):
     if path.exists():
         sys.exit(f"{path.relative_to(ROOT)} already exists")
@@ -76,7 +87,12 @@ def main():
     parser.add_argument("path", help="Layer/Sub/ClassName, without extension")
     parser.add_argument("--header-only", action="store_true", help="only create the .h")
     parser.add_argument("--test", action="store_true", help="also create a unit test file")
+    parser.add_argument("--author", help="author name (default: git config user.name)")
     args = parser.parse_args()
+
+    author = args.author or git_user_name()
+    if not author:
+        sys.exit("no author: pass --author \"Your Name\" or set git config user.name")
 
     rel = pathlib.PurePosixPath(args.path)
     layer, name = rel.parts[0], rel.name
@@ -84,7 +100,7 @@ def main():
         sys.exit(f"path must start with a layer: {', '.join(NAMESPACES)}")
 
     today = datetime.date.today()
-    header = HEADER.format(year=today.year, date=today.isoformat())
+    header = HEADER.format(year=today.year, date=today.isoformat(), author=author)
     ns = f"gedit::{NAMESPACES[layer]}"
     base = ROOT / "Source" / rel
 

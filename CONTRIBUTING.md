@@ -40,7 +40,11 @@ JUCE is downloaded automatically on the first configure.
    ```sh
    tools/new_source.py DSP/Effects/Filter/FilterEffect --test
    ```
-4. **When you edit an existing file, update its `Modified:` date** in the licence header.
+4. **When you edit an existing file, update its licence header:**
+   - set `Modified:` to today
+   - if you're not already listed, add an `Author:   Your Name` line below the existing authors
+
+   Never remove or change anyone else's `Author:` line.
 5. **Add or update tests.** New behaviour and bug fixes need tests in `Tests/<Layer>/`.
 6. **Format and check:**
    ```sh
@@ -73,8 +77,8 @@ git commit -s -m "Add filter effect"
 
 This adds a `Signed-off-by: Your Name <you@example.com>` line. Pull requests with unsigned commits can't be merged.
 
-Keep the licence header in the form shown in the coding standards. Git history and the release notes record each
-contributor.
+Keep the licence header in the form shown in the coding standards. Every file lists its authors (see step 4 above),
+and the release notes credit each contributor.
 
 ## Reporting security issues
 

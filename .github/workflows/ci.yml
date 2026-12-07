@@ -20,6 +20,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the standards check compares licence-header authors with the base revision
 
       - name: Install Linux dependencies
         if: runner.os == 'Linux'
@@ -46,4 +48,7 @@ jobs:
         run: cmake --build build
 
       - name: Test
+        env:
+          # Authors may only be added: compare headers with the PR base, or the previous commit on main.
+          GEDIT_STANDARDS_BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: ctest --test-dir build --output-on-failure
