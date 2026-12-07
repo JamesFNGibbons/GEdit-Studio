@@ -64,6 +64,60 @@ juce::Result AtomicFileWriter::write(const juce::File& target, const Writer& wri
     return juce::Result::ok();
 }
 
+//==============================================================================
+AtomicOutputFile::~AtomicOutputFile()
+{
+    stream.reset(); // close before the temporary file deletes itself
+    temp.reset();
+}
+
+juce::Result AtomicOutputFile::open(const juce::File& targetFile)
+{
+    stream.reset();
+    temp.reset();
+    target = targetFile;
+
+    if (target == juce::File() || target.isDirectory())
+        return juce::Result::fail("Can't save to " + quoted(target) + ": it isn't a valid file name.");
+
+    const auto folder = target.getParentDirectory();
+    if (const auto created = folder.createDirectory(); created.failed())
+        return juce::Result::fail("Can't create the folder " + quoted(folder) + ": " + created.getErrorMessage());
+
+    temp = std::make_unique<juce::TemporaryFile>(target);
+    stream = std::make_unique<juce::FileOutputStream>(temp->getFile());
+    if (!stream->openedOk())
+    {
+        const auto message = stream->getStatus().getErrorMessage();
+        stream.reset();
+        temp.reset();
+        return juce::Result::fail("Can't save to " + quoted(target) + ": " + message);
+    }
+    return juce::Result::ok();
+}
+
+juce::Result AtomicOutputFile::commit()
+{
+    if (stream == nullptr || temp == nullptr)
+        return juce::Result::fail("Can't save to " + quoted(target) + ": the file isn't open.");
+
+    stream->flush();
+    const auto status = stream->getStatus();
+    stream.reset(); // closes the file before the rename
+    if (status.failed())
+    {
+        temp.reset();
+        return juce::Result::fail("Couldn't save " + quoted(target) + ": " + status.getErrorMessage());
+    }
+
+    const auto replaced = temp->overwriteTargetFileWithTemporary();
+    temp.reset();
+    if (!replaced)
+        return juce::Result::fail("Couldn't replace " + quoted(target) +
+                                  ". Check that the folder is writable and the file isn't locked.");
+    return juce::Result::ok();
+}
+
 juce::Result AtomicFileWriter::writeText(const juce::File& target, const juce::String& text)
 {
     return write(target,
