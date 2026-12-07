@@ -252,6 +252,63 @@ public:
             expect(ProjectSerialiser::save(makeProject(dir.getChild("a.wav")), file).wasOk());
             expect(file.existsAsFile());
         }
+
+        beginTest("The project tempo and each file's own tempo round-trip separately");
+        {
+            TestDirectory dir;
+            model::Edit edit;
+            edit.addTrackWithFile(dir.getChild("a.wav"), 60.0, model::BeatGrid(124.0, 0.4, 4));
+            edit.addTrackWithFile(dir.getChild("b.wav"), 30.0); // tempo unknown
+            edit.setBpm(128.0);
+            const auto project = edit.getProjectState();
+            const auto file = dir.getChild("tempo.gedit");
+
+            expect(ProjectSerialiser::save(project, file).wasOk());
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            expect(ProjectSerialiser::load(file, loaded, report).wasOk());
+            expect(loaded == project);
+            expectWithinAbsoluteError(loaded.grid.getBpm(), 128.0, 1e-9);
+            expectWithinAbsoluteError(loaded.sources[0].bpm, 124.0, 1e-9);
+            expectWithinAbsoluteError(loaded.sources[0].firstBeatSeconds, 0.4, 1e-9);
+            expectEquals(loaded.sources[1].bpm, 0.0);
+
+            // Loaded, they stay apart.
+            model::Edit reopened;
+            reopened.loadProjectState(loaded);
+            reopened.setBpm(100.0);
+            expectWithinAbsoluteError(reopened.getSources()[0].bpm, 124.0, 1e-9);
+            expectEquals(reopened.getSources()[1].bpm, 0.0);
+        }
+
+        beginTest("A project saved while its grid was its first file's loads the same and still follows it");
+        {
+            // Files saved before the project grid was stored apart always hold the same tempo and bar 1 in
+            // the grid and in the first source.
+            TestDirectory dir;
+            const auto file = dir.getChild("coupled.gedit");
+            {
+                model::Edit edit;
+                edit.setSource(dir.getChild("a.wav"), 60.0);
+                edit.setSourceGrid(edit.getSources()[0].id, 124.0, 0.4);
+                expect(edit.getBeatGrid() == model::BeatGrid(124.0, 0.4, 4));
+                expect(ProjectSerialiser::save(edit.getProjectState(), file).wasOk());
+            }
+
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            expect(ProjectSerialiser::load(file, loaded, report).wasOk());
+            expect(loaded.grid == model::BeatGrid(124.0, 0.4, 4));
+            expectWithinAbsoluteError(loaded.sources[0].bpm, 124.0, 1e-9);
+            expectWithinAbsoluteError(loaded.sources[0].firstBeatSeconds, 0.4, 1e-9);
+
+            model::Edit edit;
+            edit.loadProjectState(loaded);
+            const auto clipBefore = edit.getClips().front();
+            edit.setSourceGrid(edit.getSources()[0].id, 125.0, 0.4); // the project still follows its first file
+            expectWithinAbsoluteError(edit.getBeatGrid().getBpm(), 125.0, 1e-9);
+            expectWithinAbsoluteError(edit.getClips().front().sourceStartSeconds, clipBefore.sourceStartSeconds, 1e-9);
+        }
     }
 };
 
