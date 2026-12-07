@@ -55,6 +55,23 @@ JUCE is downloaded automatically on the first configure.
 7. **Commit.** Commits should be small, with an imperative subject line and a short bulleted body. Sign off each
    commit (see below). Don't add AI or tool attribution lines.
 
+## Performance budgets
+
+CI checks that the app stays fast. Benchmarks for the audio callback's render cost, loading a 10-minute file,
+tempo and key analysis, and export speed are `juce::UnitTest`s in the `GEditBench` category (`Tests/Bench/`). Plain
+`ctest` doesn't run them. Measure them in a Release build:
+
+```sh
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --target GEditTests
+build-release/GEditTests_artefacts/Release/GEditTests --bench --budgets Tests/Bench/budgets.json --json bench.json
+```
+
+The run prints a table and exits non-zero if any metric breaks its limit in `Tests/Bench/budgets.json`. The CI
+`bench` job does the same on macOS and Linux and uploads the JSON. The limits leave plenty of headroom for slow
+shared runners, so a broken budget means a real regression. Separately, the `RealtimeSafety` unit test (in plain
+`ctest`) fails if the arrangement render or any effect's `process` allocates or frees memory.
+
 ## Pull requests
 
 - Keep each PR to one topic. Smaller PRs get reviewed faster.

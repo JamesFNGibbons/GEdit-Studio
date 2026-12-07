@@ -1,0 +1,17 @@
+{
+  "about": "Performance budgets checked by `GEditTests --bench --budgets Tests/Bench/budgets.json` (Release builds; see CONTRIBUTING.md). Each metric must stay at or below `max` (or at or above `min`). The limits are set well away from the numbers measured on an Apple M4 in December 2026 (`measured`) so that shared CI runners don't flake: a broken budget means a real regression. Tighten them as the code gets faster; raise one only with a reason in the commit message.",
+  "budgets": {
+    "render.tracks1.p99_pct_of_block":   { "max": 5,    "measured": 0.08 },
+    "render.tracks8.p99_pct_of_block":   { "max": 10,   "measured": 0.4 },
+    "render.tracks32.p99_pct_of_block":  { "max": 25,   "measured": 1.5 },
+    "render.tracks32.median_us":         { "max": 1000, "measured": 96 },
+    "render.tracks1.heap_ops":           { "max": 0,    "measured": 0 },
+    "render.tracks8.heap_ops":           { "max": 0,    "measured": 0 },
+    "render.tracks32.heap_ops":          { "max": 0,    "measured": 0 },
+    "load.decode_10min_s":               { "max": 1.5,  "measured": 0.06 },
+    "load.decode_resample_10min_s":      { "max": 3,    "measured": 0.34 },
+    "load.decodejob_10min_s":            { "max": 3,    "measured": 0.33 },
+    "analysis.track_5min_s":             { "max": 3,    "measured": 0.43 },
+    "export.tracks8_5min_x_realtime":    { "min": 40,   "measured": 380 }
+  }
+}
