@@ -27,7 +27,9 @@
 
 #include "Detail/TestHelpers.h"
 
+#include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace gedit::io
 {
@@ -185,6 +187,24 @@ public:
             cancel = false;
             expect(decoder.decode(file, 48000.0, out, &cancel).wasOk());
             expect(out.buffer.getNumSamples() > 0);
+        }
+
+        beginTest("Progress rises after each chunk and ends at 1");
+        {
+            TestDirectory dir;
+            const auto file = dir.getChild("progress.wav");
+            writeFile(file, makeSines({200.0, 200.0}, 200000, 44100.0), 44100.0); // several chunks
+
+            for (const auto rate : {0.0, 48000.0})
+            {
+                std::vector<double> progress;
+                DecodedAudio out;
+                expect(decoder.decode(file, rate, out, nullptr, [&](double p) { progress.push_back(p); }).wasOk());
+                expectGreaterThan(static_cast<int>(progress.size()), 2);
+                expect(std::is_sorted(progress.begin(), progress.end()));
+                expectGreaterThan(progress.front(), 0.0);
+                expectWithinAbsoluteError(progress.back(), 1.0, 1.0e-12);
+            }
         }
     }
 };

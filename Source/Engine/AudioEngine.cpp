@@ -39,12 +39,7 @@ namespace gedit::engine
 namespace
 {
 /** Decoded audio for one file, as the message thread caches it. */
-struct CachedSource
-{
-    std::shared_ptr<const SourceAudio> audio;
-    double lengthSeconds = 0.0;
-    double soundStartSeconds = 0.0; // io::DecodedAudio::soundStartSeconds
-};
+using CachedSource = DecodedSource;
 
 /** Decode a whole file to a stereo buffer at `targetRate` (the file's own rate if targetRate <= 0). */
 juce::Result decodeSource(const io::AudioDecoder& decoder, const juce::File& file, double targetRate, CachedSource& out)
@@ -137,11 +132,16 @@ public:
         CachedSource decoded;
         if (auto result = getOrDecode(file, decoded); result.failed())
             return result;
+        loadDecodedSource(file, decoded);
+        return juce::Result::ok();
+    }
 
+    void loadDecodedSource(const juce::File& file, const DecodedSource& decoded)
+    {
+        storeDecoded(file, decoded);
         owner.stop();
         owner.setPositionBeats(0.0);
         owner.edit.setSource(file, decoded.lengthSeconds, decoded.soundStartSeconds); // -> editChanged -> new state
-        return juce::Result::ok();
     }
 
     juce::Result addTrackFromFile(const juce::File& file, std::optional<double> downbeatAtBeats,
@@ -150,6 +150,40 @@ public:
         CachedSource decoded;
         if (auto result = getOrDecode(file, decoded); result.failed())
             return result;
+        const auto id = addDecodedTrack(file, decoded, downbeatAtBeats, insertIndex);
+        if (newTrackId != nullptr)
+            *newTrackId = id;
+        return juce::Result::ok();
+    }
+
+    std::unique_ptr<DecodeJob> createDecodeJob(const juce::File& file) const
+    {
+        const auto rate = deviceRate.load();
+        DecodedSource cached;
+        if (const auto it = cache.find(file.getFullPathName()); it != cache.end() && isAtRate(it->second, rate))
+            cached = it->second;
+        return std::make_unique<DecodeJob>(owner.formats, file, rate, cached);
+    }
+
+    /** Keep a decode made elsewhere (a DecodeJob). An entry already at the device rate wins over
+        one that isn't (the device may have changed while the job ran). */
+    void storeDecoded(const juce::File& file, const DecodedSource& decoded)
+    {
+        if (decoded.audio == nullptr)
+            return;
+        const auto key = file.getFullPathName();
+        const auto rate = deviceRate.load();
+        if (const auto it = cache.find(key);
+            it != cache.end() && isAtRate(it->second, rate) && !isAtRate(decoded, rate))
+            return;
+        cache[key] = decoded;
+        failedFiles.erase(key);
+    }
+
+    juce::Uuid addDecodedTrack(const juce::File& file, const DecodedSource& decoded,
+                               std::optional<double> downbeatAtBeats, std::optional<int> insertIndex)
+    {
+        storeDecoded(file, decoded);
 
         if (!owner.edit.hasSource())
         {
@@ -159,11 +193,8 @@ public:
         }
 
         // -> editChanged -> new state (playback carries on: the audio thread picks it up seamlessly)
-        const auto id = owner.edit.addTrackWithFile(file, decoded.lengthSeconds, std::nullopt, downbeatAtBeats,
-                                                    insertIndex, decoded.soundStartSeconds);
-        if (newTrackId != nullptr)
-            *newTrackId = id;
-        return juce::Result::ok();
+        return owner.edit.addTrackWithFile(file, decoded.lengthSeconds, std::nullopt, downbeatAtBeats, insertIndex,
+                                           decoded.soundStartSeconds);
     }
 
     juce::Result prepareProject(model::Edit::ProjectState& project)
@@ -557,6 +588,22 @@ juce::Result AudioEngine::addTrackFromFile(const juce::File& file, std::optional
                                            std::optional<int> insertIndex, juce::Uuid* newTrackId)
 {
     return impl->addTrackFromFile(file, downbeatAtBeats, insertIndex, newTrackId);
+}
+
+std::unique_ptr<DecodeJob> AudioEngine::createDecodeJob(const juce::File& file) const
+{
+    return impl->createDecodeJob(file);
+}
+
+void AudioEngine::loadDecodedSource(const juce::File& file, const DecodedSource& decoded)
+{
+    impl->loadDecodedSource(file, decoded);
+}
+
+juce::Uuid AudioEngine::addDecodedTrack(const juce::File& file, const DecodedSource& decoded,
+                                        std::optional<double> downbeatAtBeats, std::optional<int> insertIndex)
+{
+    return impl->addDecodedTrack(file, decoded, downbeatAtBeats, insertIndex);
 }
 
 juce::Result AudioEngine::prepareProject(model::Edit::ProjectState& project) { return impl->prepareProject(project); }

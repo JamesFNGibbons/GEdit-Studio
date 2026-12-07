@@ -23,6 +23,7 @@
 #pragma once
 
 #include "Engine/ArrangementRenderer.h"
+#include "Engine/DecodeJob.h"
 #include "IO/AudioDecoder.h"
 #include "IO/AudioFormats.h"
 #include "Model/Edit.h"
@@ -59,16 +60,34 @@ public:
 
     /** Decode the whole file into memory and make it the edit's source (calls edit.setSource).
         On failure returns a Result with a message to show the user and leaves the current source
-        playing. On success stops playback and moves to beat 0. Message thread. */
+        playing. On success stops playback and moves to beat 0. Decodes on the calling thread, so it
+        blocks for a long file: the app loads files with TrackLoader instead. Message thread. */
     juce::Result loadSource(const juce::File& file);
 
     /** Decode `file` and add it to the edit on a new track (Edit::addTrackWithFile, undoable). Bar 1 of
         the file lands on `downbeatAtBeats` if given, otherwise on the first bar line it fits. Into an
         empty edit this behaves like loadSource (stops and moves to beat 0) but keeps undo history;
         otherwise playback carries on. On success `newTrackId` (if given) receives the track's id. On
-        failure nothing changes and the message names the file. Message thread. */
+        failure nothing changes and the message names the file. Decodes on the calling thread (see
+        loadSource); the app uses TrackLoader. Message thread. */
     juce::Result addTrackFromFile(const juce::File& file, std::optional<double> downbeatAtBeats = std::nullopt,
                                   std::optional<int> insertIndex = std::nullopt, juce::Uuid* newTrackId = nullptr);
+
+    /** A job that decodes `file` at the device rate, to run on a core::JobQueue. If the engine
+        already has the file decoded at that rate the job is handed the audio and finishes at once.
+        Message thread. */
+    std::unique_ptr<DecodeJob> createDecodeJob(const juce::File& file) const;
+
+    /** loadSource() with audio a DecodeJob made: keeps the audio, stops, moves to beat 0 and makes
+        `file` the edit's only source (edit.setSource, which clears undo history). Message thread. */
+    void loadDecodedSource(const juce::File& file, const DecodedSource& decoded);
+
+    /** addTrackFromFile() with audio a DecodeJob made: keeps the audio and adds the track
+        (Edit::addTrackWithFile, undoable). `insertIndex` must be in range. Returns the track's id.
+        Into an empty edit it stops and moves to beat 0, like addTrackFromFile. Message thread. */
+    juce::Uuid addDecodedTrack(const juce::File& file, const DecodedSource& decoded,
+                               std::optional<double> downbeatAtBeats = std::nullopt,
+                               std::optional<int> insertIndex = std::nullopt);
 
     /** Decode every source a project uses, before Edit::loadProjectState. Each source's lengthSeconds
         and soundStartSeconds are replaced with the decoded ones. On failure nothing changes and the message names the

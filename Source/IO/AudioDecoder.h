@@ -25,6 +25,7 @@
 #include <juce_audio_formats/juce_audio_formats.h>
 
 #include <atomic>
+#include <functional>
 
 namespace gedit::io
 {
@@ -81,12 +82,15 @@ public:
                                  file's rate
         @param cancel            optional flag; when it becomes true, decoding stops at the next
                                  chunk and a failed Result is returned
+        @param onProgress        optional; called on the calling thread with the proportion done
+                                 (0..1) after each chunk read, and with 1 at the end
 
         On failure `out` is left unchanged and the Result's message says why, in words a user can
         understand (missing, unreadable or unsupported file, no audio, too long, cancelled).
         Message thread or background thread. */
     juce::Result decode(const juce::File& file, double targetSampleRate, DecodedAudio& out,
-                        const std::atomic<bool>* cancel = nullptr) const;
+                        const std::atomic<bool>* cancel = nullptr,
+                        const std::function<void(double)>& onProgress = {}) const;
 
 private:
     AudioFormats& formats;
