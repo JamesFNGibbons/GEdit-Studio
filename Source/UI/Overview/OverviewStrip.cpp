@@ -79,9 +79,10 @@ OverviewStrip::OverviewStrip(model::Edit& e, model::EditorState& state, engine::
 {
     setOpaque(true);
     setTooltip("Overview of the whole mix, coloured by frequency: red lows, green mids, blue highs. "
-               "Click or drag to move the playhead (Cmd: off the grid), drag the box to scroll the "
-               "arrangement, scroll or pinch to zoom, double-click to see it all. Drag the bar below it to change "
-               "its height. Show or hide it from the View menu.");
+               "It is the rendered audio, lined up with the arrangement's timeline and zoom, so it shows whether "
+               "the edit is in time. Click or drag to move the playhead (Cmd: off the grid); scroll or pinch to "
+               "zoom and scroll the arrangement. Drag the bar below it to change its height. Show or hide it "
+               "from the View menu.");
     edit.addListener(this);
     scheduleRender();
     startTimerHz(30);
@@ -174,8 +175,11 @@ OverviewLayout OverviewStrip::getLayout() const
         layout.beatsPerBar = edit.getBeatGrid().getBeatsPerBar();
         layout.totalBeats = OverviewLayout::totalBeatsFor(edit.getLengthBeats(), layout.beatsPerBar);
     }
-    layout.viewStart = zoomStart;
-    layout.viewLength = zoomLength;
+    if (visibleRange.has_value() && visibleRange->length() > 0.0)
+    {
+        layout.viewStart = visibleRange->start;
+        layout.viewLength = visibleRange->length();
+    }
     return layout;
 }
 
@@ -278,19 +282,6 @@ void OverviewStrip::drawGrid(juce::Graphics& g, const OverviewLayout& layout, fl
 }
 
 // --- painting --------------------------------------------------------------------------------
-juce::Rectangle<float> OverviewStrip::getViewBox() const
-{
-    if (!visibleRange.has_value())
-        return {};
-    const auto layout = getLayout();
-    if (layout.isEmpty())
-        return {};
-    const auto x0 = static_cast<float>(layout.beatToX(visibleRange->start));
-    const auto x1 = static_cast<float>(layout.beatToX(visibleRange->end));
-    return juce::Rectangle<float>(x0, 0.0f, juce::jmax(2.0f, x1 - x0), static_cast<float>(getHeight()))
-        .getIntersection(getLocalBounds().toFloat());
-}
-
 void OverviewStrip::paint(juce::Graphics& g)
 {
     if (image.isValid())
@@ -303,17 +294,8 @@ void OverviewStrip::paint(juce::Graphics& g)
     {
         g.setColour(theme::overviewEmptyText);
         g.setFont(theme::font(12.0f));
-        g.drawText("The overview shows the whole mix once there is audio in the arrangement", getLocalBounds(),
+        g.drawText("The overview shows the rendered mix once there is audio in the arrangement", getLocalBounds(),
                    juce::Justification::centred, true);
-    }
-
-    // What the arrangement has in view.
-    if (const auto box = getViewBox(); !box.isEmpty() && box.getWidth() < getWidth() - 1.0f)
-    {
-        g.setColour(theme::overviewViewBoxFill);
-        g.fillRect(box);
-        g.setColour(theme::overviewViewBox);
-        g.drawRect(box, 1.0f);
     }
 
     if (!layout.isEmpty())
@@ -329,17 +311,11 @@ void OverviewStrip::resized() { rebuildImage(); }
 // --- state polling ---------------------------------------------------------------------------
 void OverviewStrip::timerCallback()
 {
-    const auto layout = getLayout();
+    // The arrangement normally tells us through viewChanged(); this catches anything else.
+    viewChanged();
 
+    const auto layout = getLayout();
     const auto position = engine.getPositionBeats();
-    if (layout.isZoomed() && engine.isPlaying() &&
-        (position < layout.getShownStart() || position > layout.getShownStart() + layout.getShownBeats()))
-    {
-        // Page along so the playhead stays in sight, with a little lead-in.
-        playheadBeats = position;
-        setZoom(position - layout.getShownBeats() * 0.05, layout.getShownBeats());
-        return;
-    }
     const auto oldX = static_cast<float>(layout.beatToX(playheadBeats));
     const auto newX = static_cast<float>(layout.beatToX(position));
     playheadBeats = position;
@@ -348,108 +324,44 @@ void OverviewStrip::timerCallback()
         repaint(juce::Rectangle<float>(oldX - 2.0f, 0.0f, 4.0f, static_cast<float>(getHeight())).toNearestIntEdges());
         repaint(juce::Rectangle<float>(newX - 2.0f, 0.0f, 4.0f, static_cast<float>(getHeight())).toNearestIntEdges());
     }
+}
 
+void OverviewStrip::viewChanged()
+{
     const auto range = getVisibleRange ? getVisibleRange() : std::nullopt;
-    if (range != visibleRange)
-    {
-        const auto oldBox = getViewBox();
-        visibleRange = range;
-        repaint(oldBox.getUnion(getViewBox()).toNearestIntEdges().expanded(2));
-    }
+    if (range == visibleRange)
+        return;
+    visibleRange = range;
+    rebuildImage();
+    repaint();
 }
 
 // --- mouse -----------------------------------------------------------------------------------
-void OverviewStrip::mouseMove(const juce::MouseEvent& e)
-{
-    const auto box = getViewBox();
-    setMouseCursor(!box.isEmpty() && box.getWidth() < getWidth() - 1.0f && box.contains(e.position)
-                       ? juce::MouseCursor::DraggingHandCursor
-                       : juce::MouseCursor::NormalCursor);
-}
-
 void OverviewStrip::mouseDown(const juce::MouseEvent& e)
 {
-    const auto box = getViewBox();
-    if (!box.isEmpty() && box.getWidth() < getWidth() - 1.0f && box.contains(e.position) && visibleRange.has_value())
-    {
-        drag = Drag::viewBox;
-        grabOffsetBeats = getLayout().xToBeat(e.position.x) - visibleRange->start;
-    }
-    else
-    {
-        drag = Drag::seek;
-        seekTo(e.position.x, e.mods);
-    }
+    dragging = true;
+    seekTo(e.position.x, e.mods);
 }
 
 void OverviewStrip::mouseDrag(const juce::MouseEvent& e)
 {
-    if (drag == Drag::viewBox)
-    {
-        if (onScrollRequested)
-            onScrollRequested(juce::jmax(0.0, getLayout().xToBeat(e.position.x) - grabOffsetBeats));
-    }
-    else if (drag == Drag::seek)
-    {
+    if (dragging)
         seekTo(e.position.x, e.mods);
-    }
 }
 
-void OverviewStrip::mouseUp(const juce::MouseEvent&) { drag = Drag::none; }
+void OverviewStrip::mouseUp(const juce::MouseEvent&) { dragging = false; }
 
-void OverviewStrip::mouseDoubleClick(const juce::MouseEvent&) { setZoom(0.0, 0.0); }
-
+// Zooming and scrolling belong to the arrangement; the strip follows it.
 void OverviewStrip::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
-    const auto layout = getLayout();
-    if (layout.isEmpty())
-        return;
-
-    // A sideways swipe or Shift-scroll pans a zoomed view; anything else zooms.
-    const auto sideways = std::abs(wheel.deltaX) > std::abs(wheel.deltaY);
-    if (sideways || e.mods.isShiftDown())
-    {
-        if (!layout.isZoomed())
-            return;
-        const auto delta = sideways ? wheel.deltaX : wheel.deltaY;
-        setZoom(layout.getShownStart() - delta * layout.getShownBeats() * 0.5, layout.getShownBeats());
-        return;
-    }
-    zoomAround(e.position.x, std::exp(static_cast<double>(wheel.deltaY) * 2.0));
+    if (onWheel)
+        onWheel(e, wheel);
 }
 
 void OverviewStrip::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)
 {
-    zoomAround(e.position.x, static_cast<double>(scaleFactor));
-}
-
-void OverviewStrip::zoomAround(float x, double factor)
-{
-    const auto layout = getLayout();
-    if (layout.isEmpty() || factor <= 0.0)
-        return;
-    // Never closer than one bar across the width.
-    const auto minimum = static_cast<double>(juce::jmax(1, layout.beatsPerBar));
-    const auto length =
-        juce::jlimit(juce::jmin(minimum, layout.totalBeats), layout.totalBeats, layout.getShownBeats() / factor);
-    const auto anchor = layout.xToBeat(x);
-    const auto fraction = juce::jlimit(0.0, 1.0, static_cast<double>(x) / layout.width);
-    setZoom(anchor - fraction * length, length >= layout.totalBeats ? 0.0 : length);
-}
-
-void OverviewStrip::setZoom(double start, double length)
-{
-    OverviewLayout layout = getLayout();
-    layout.viewStart = juce::jmax(0.0, start);
-    layout.viewLength = length;
-    const auto newStart = layout.isZoomed() ? layout.getShownStart() : 0.0;
-    const auto newLength = layout.isZoomed() ? layout.getShownBeats() : 0.0;
-    if (juce::approximatelyEqual(newStart, zoomStart) && juce::approximatelyEqual(newLength, zoomLength))
-        return;
-    zoomStart = newStart;
-    zoomLength = newLength;
-    rebuildImage();
-    repaint();
+    if (onMagnify)
+        onMagnify(e, scaleFactor);
 }
 
 void OverviewStrip::seekTo(float x, const juce::ModifierKeys& mods)
@@ -465,10 +377,6 @@ void OverviewStrip::seekTo(float x, const juce::ModifierKeys& mods)
 
     editorState.setInsertMarkerBeats(beat);
     engine.setPositionBeats(beat);
-
-    // Bring the arrangement to the new position if it is out of view.
-    if (visibleRange.has_value() && onScrollRequested && !visibleRange->contains(beat))
-        onScrollRequested(juce::jmax(0.0, beat - visibleRange->length() * 0.5));
 }
 
 } // namespace gedit::ui

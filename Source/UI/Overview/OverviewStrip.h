@@ -42,21 +42,21 @@ class AudioEngine;
 namespace gedit::ui
 {
 
-/** A Serato-style overview of the whole composition: one waveform of the full mix (every track,
-    with clip placement, volume, pan, mute, solo and the master volume) from bar 1 to the end of the
-    last clip, coloured by frequency (red lows, green mids, blue highs, blended additively), with a
-    bar / phrase grid, the playhead and a box showing what the arrangement has in view.
+/** A Serato-style lane of the rendered mix (every track, with clip placement, volume, pan, mute,
+    solo and the master volume), coloured by frequency (red lows, green mids, blue highs, blended
+    additively), with a bar / phrase grid and the playhead. It sits directly over the arrangement's
+    timeline and always shows the same beats at the same zoom, so its grid lines up with the
+    arrangement's and you can check that the edit is in time all the way through.
 
-    The mix comes from engine::OverviewRenderJob, i.e. the same renderer as playback and export, so
-    transients sit against the grid exactly as they will in the exported file. It is rebuilt in the
-    background a moment after the edit last changed (debounced); a newer change cancels a render
-    still running, and the previous picture stays up until the new one is ready. While hidden it
-    doesn't render; it catches up when shown again.
+    The audio comes from engine::OverviewRenderJob, i.e. the same renderer as playback and export, so
+    transients sit against the grid exactly as they will in the exported file; nothing is faked or
+    smoothed. It is rebuilt in the background a moment after the edit last changed (debounced); a
+    newer change cancels a render still running, and the previous picture stays up until the new one
+    is ready. While hidden it doesn't render; it catches up when shown again.
 
     Mouse: click or drag to move the playhead and insert marker (snapped to the grid unless Cmd is
-    held); drag the box to scroll the arrangement. Scroll or pinch to zoom in around the pointer,
-    swipe sideways (or Shift-scroll) to pan while zoomed, double-click to see the whole mix again;
-    while playing, a zoomed view pages along to keep the playhead in sight.
+    held). Scrolling and pinching are handed to the arrangement (onWheel / onMagnify), which owns the
+    zoom; call viewChanged() when the arrangement's view moves.
 
     Owned by the main component; message thread only. */
 class OverviewStrip : public juce::Component,
@@ -71,11 +71,15 @@ public:
     /** Quiet time after the last edit change before the mix is rendered again, in ms. */
     static constexpr int debounceMs = 250;
 
-    /** The timeline range the arrangement has in view (beats), for the view box; nullopt hides it.
-        Polled while the strip is visible. */
+    /** The timeline range the arrangement has in view (beats); the strip shows exactly this range
+        across its width. nullopt shows the whole mix. */
     std::function<std::optional<model::BeatRange>()> getVisibleRange;
-    /** Asks the arrangement to scroll so its view starts at `startBeat`. */
-    std::function<void(double startBeat)> onScrollRequested;
+    /** Scroll and pinch gestures over the strip, for the arrangement to zoom or scroll with. */
+    std::function<void(const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;
+    std::function<void(const juce::MouseEvent&, float scaleFactor)> onMagnify;
+
+    /** Re-read getVisibleRange() and redraw if it moved. */
+    void viewChanged();
 
     /** True while a render is queued or running. */
     bool isRendering() const;
@@ -83,11 +87,9 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
-    void mouseMove(const juce::MouseEvent&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
-    void mouseDoubleClick(const juce::MouseEvent&) override;
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMagnify(const juce::MouseEvent&, float scaleFactor) override;
 
@@ -107,12 +109,7 @@ private:
     /** Draw the waveform and the grid into `image` at the display's scale. */
     void rebuildImage();
     void drawGrid(juce::Graphics&, const OverviewLayout&, float height) const;
-    juce::Rectangle<float> getViewBox() const;
     void seekTo(float x, const juce::ModifierKeys&);
-    /** Zoom by `factor` (> 1 shows fewer beats) keeping the beat under `x` where it is. */
-    void zoomAround(float x, double factor);
-    /** Show beats from `start` across the width (0 length = everything), then redraw. */
-    void setZoom(double start, double length);
 
     model::Edit& edit;
     model::EditorState& editorState;
@@ -124,16 +121,7 @@ private:
 
     double playheadBeats = 0.0;
     std::optional<model::BeatRange> visibleRange;
-    double zoomStart = 0.0, zoomLength = 0.0; // see OverviewLayout::viewStart / viewLength
-
-    enum class Drag
-    {
-        none,
-        seek,
-        viewBox
-    };
-    Drag drag = Drag::none;
-    double grabOffsetBeats = 0.0;
+    bool dragging = false; // seeking
 
     bool renderPending = false; // the edit changed while hidden
     juce::TimedCallback debounce{[this] { startRender(); }};

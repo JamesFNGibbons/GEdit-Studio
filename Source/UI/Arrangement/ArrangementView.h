@@ -84,6 +84,10 @@ public:
     void scrollToBeat(double beat);
     /** The timeline range in view, in beats (e.g. for the overview's view box). Message thread. */
     model::BeatRange getVisibleRange() const noexcept { return {zoom.getScrollBeats(), zoom.getEndBeats()}; }
+    /** Called after the view zooms or scrolls horizontally (e.g. so the overview can follow). */
+    std::function<void()> onViewChanged;
+    /** Width of the timeline lanes, i.e. everything left of the track headers, in px. */
+    int getLaneWidth() const noexcept { return juce::jmax(1, getWidth() - theme::trackHeaderWidth); }
 
     /** Set one track's height in px; 0 = the default (a single track fills the view). */
     void setTrackHeight(const juce::Uuid& trackId, int heightOrZeroForDefault);

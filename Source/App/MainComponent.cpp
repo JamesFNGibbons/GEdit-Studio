@@ -88,11 +88,12 @@ MainComponent::MainComponent()
     overview.setVisible(overviewVisible);
     addChildComponent(overview);
     overview.getVisibleRange = [this] { return std::optional<model::BeatRange>(arrangement.getVisibleRange()); };
-    overview.onScrollRequested = [this](double startBeat)
-    {
-        // scrollToBeat leaves 5% of the view before the beat; the overview wants the view to start there.
-        arrangement.scrollToBeat(startBeat + arrangement.getVisibleRange().length() * 0.05);
-    };
+    // The overview follows the arrangement's zoom and scroll; gestures over it go to the arrangement.
+    overview.onWheel = [this](const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+    { arrangement.mouseWheelMove(e.getEventRelativeTo(&arrangement), wheel); };
+    overview.onMagnify = [this](const juce::MouseEvent& e, float scale)
+    { arrangement.mouseMagnify(e.getEventRelativeTo(&arrangement), scale); };
+    arrangement.onViewChanged = [this] { overview.viewChanged(); };
 
     browserDivider = std::make_unique<Divider>(true);
     detailDivider = std::make_unique<Divider>(false);
@@ -189,16 +190,18 @@ void MainComponent::resized()
     controlBar.setBounds(area.removeFromTop(ui::theme::controlBarHeight));
     statusBar.setBounds(area.removeFromBottom(ui::theme::statusBarHeight));
 
-    // The overview spans the whole width, above the browser and the arrangement.
+    // The overview row sits above the browser and the arrangement; the strip itself is placed over
+    // the arrangement's timeline once that is laid out (below), so the two line up.
     overview.setVisible(overviewVisible);
     overviewDivider->setVisible(overviewVisible);
+    juce::Rectangle<int> overviewRow;
     if (overviewVisible)
     {
         area.removeFromTop(ui::theme::panelGap);
         // Keep at least a third of the window for everything below.
         const auto height =
             juce::jlimit(overviewMinimumHeight, juce::jmax(overviewMinimumHeight, getHeight() / 3), overviewHeight);
-        overview.setBounds(area.removeFromTop(height).reduced(ui::theme::panelGap, 0));
+        overviewRow = area.removeFromTop(height);
         overviewDivider->setBounds(area.removeFromTop(ui::theme::panelGap * 2));
         // The divider stands in for the usual gap at the top.
         area = area.withTrimmedLeft(ui::theme::panelGap)
@@ -234,6 +237,8 @@ void MainComponent::resized()
     }
 
     arrangement.setBounds(area);
+    if (overviewVisible)
+        overview.setBounds(overviewRow.withX(area.getX()).withWidth(arrangement.getLaneWidth()));
 }
 
 // --- loading and saving --------------------------------------------------------------------

@@ -98,7 +98,7 @@ public:
             expectEquals(OverviewLayout::totalBeatsFor(7.0, 3), 9.0);
         }
 
-        beginTest("Zoomed in: the view maps its own range across the width and stays on the timeline");
+        beginTest("Following a view: its range maps across the width, even past either end");
         {
             OverviewLayout layout;
             layout.totalBeats = 256.0;
@@ -114,17 +114,16 @@ public:
             expectEquals(layout.xToBeat(400.0), 80.0);
             expect(layout.showsBeats());
 
-            // Past the end: the view is pulled back so it ends at the last beat.
-            layout.viewStart = 250.0;
-            expectEquals(layout.getShownStart(), 224.0);
-            expectEquals(layout.beatToX(256.0), 800.0);
+            // The arrangement can show past the end: the timeline ends part-way across.
+            layout.viewStart = 240.0;
+            expectEquals(layout.beatToX(256.0), 400.0);
+            expectEquals(layout.xToBeat(700.0), 256.0); // limited to the timeline
 
-            // Zoomed out further than the timeline: everything is shown.
-            layout.viewStart = 10.0;
-            layout.viewLength = 1000.0;
+            // A view wider than the timeline: not zoomed, but still the view's scale.
+            layout.viewStart = 0.0;
+            layout.viewLength = 512.0;
             expect(!layout.isZoomed());
-            expectEquals(layout.getShownStart(), 0.0);
-            expectEquals(layout.beatToX(256.0), 800.0);
+            expectEquals(layout.beatToX(256.0), 400.0);
         }
     }
 };

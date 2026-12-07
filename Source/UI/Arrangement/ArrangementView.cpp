@@ -193,7 +193,7 @@ juce::Rectangle<int> ArrangementView::getTracksArea() const
 void ArrangementView::resized()
 {
     auto r = getLocalBounds();
-    const auto laneWidth = juce::jmax(1, r.getWidth() - theme::trackHeaderWidth);
+    const auto laneWidth = getLaneWidth();
 
     barRuler.setBounds(r.removeFromTop(theme::rulerHeight).withWidth(laneWidth));
     scrollBar.setBounds(r.removeFromBottom(scrollBarHeight).withWidth(laneWidth));
@@ -383,6 +383,8 @@ void ArrangementView::zoomChanged()
 {
     updateScrollBar();
     repaintTimeline();
+    if (onViewChanged)
+        onViewChanged();
 }
 
 void ArrangementView::repaintTimeline()
