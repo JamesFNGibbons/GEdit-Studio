@@ -262,6 +262,11 @@ juce::Result InferenceSession::run(const Inputs& inputs, Outputs& outputs, const
     const auto isKnown = [](const std::vector<std::string>& names, const std::string& name)
     { return std::find(names.begin(), names.end(), name) != names.end(); };
 
+    // Checked here rather than left to ONNX Runtime, which would also log an error for it.
+    for (const auto& name : impl->inputNames)
+        if (inputs.find(name) == inputs.end())
+            return juce::Result::fail("The model needs an input called \"" + juce::String(name) + "\".");
+
     try
     {
         std::vector<const char*> inputNames;
