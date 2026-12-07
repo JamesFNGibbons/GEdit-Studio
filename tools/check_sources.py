@@ -49,9 +49,10 @@ LAYERS = {
     "Model":  ("model",  ["Core"]),
     "DSP":    ("dsp",    ["Core"]),
     "IO":     ("io",     ["Core", "Model", "DSP"]),
-    "Engine": ("engine", ["Core", "Model", "DSP", "IO"]),
-    "UI":     ("ui",     ["Core", "Model", "DSP", "IO", "Engine"]),
-    "App":    ("app",    ["Core", "Model", "DSP", "IO", "Engine", "UI"]),
+    "AI":     ("ai",     ["Core", "Model", "DSP", "IO"]),
+    "Engine": ("engine", ["Core", "Model", "DSP", "IO", "AI"]),
+    "UI":     ("ui",     ["Core", "Model", "DSP", "IO", "AI", "Engine"]),
+    "App":    ("app",    ["Core", "Model", "DSP", "IO", "AI", "Engine", "UI"]),
 }
 
 CPP_SUFFIXES = {".h", ".cpp"}

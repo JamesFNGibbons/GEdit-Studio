@@ -27,3 +27,50 @@ complete source, including the build scripts, is available under the GPL, so use
 against a modified LAME, as the LGPL requires. The MP3 patents have expired.
 
 The full LGPL text is in the `COPYING` file of the LAME source and at <https://www.gnu.org/licenses/old-licenses/lgpl-2.0.html>.
+
+## ONNX Runtime
+
+| | |
+|---|---|
+| **Version** | 1.32.0 |
+| **Licence** | MIT |
+| **Website** | <https://onnxruntime.ai/> |
+| **Source** | <https://github.com/microsoft/onnxruntime> (prebuilt packages from <https://github.com/microsoft/onnxruntime/releases/tag/v1.32.0>) |
+| **macOS arm64** | `onnxruntime-osx-arm64-1.32.0.tgz`, SHA256 `8ddca23f532b9d4fbb279ba9b08dab6c0ac94fdc9aec2eb44a1db7049216c043` |
+| **Linux x64** | `onnxruntime-linux-x64-1.32.0.tgz`, SHA256 `bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503` |
+| **Copyright** | Copyright (c) Microsoft Corporation |
+
+**How it's used:** ONNX Runtime runs the neural-network models of the `ai` layer (stem separation and, later,
+restoration), on Core ML (the Apple GPU and Neural Engine) where it can and on the CPU otherwise.
+`cmake/OnnxRuntime.cmake` fetches Microsoft's official, unmodified prebuilt package above and copies its shared
+library into the app bundle (`Contents/Frameworks/libonnxruntime.1.dylib`) and next to the test runner. The app
+loads it at run time (`Source/AI/Runtime.cpp`); `Source/AI/InferenceSession.cpp` is the only other GEdit Studio code
+that calls it.
+
+**Licence compatibility:** the MIT licence is compatible with the GPL. Distributions must keep the copyright notice
+and licence text below. The package also bundles third-party components under their own permissive licences,
+listed in the `ThirdPartyNotices.txt` that ships with it.
+
+```
+MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

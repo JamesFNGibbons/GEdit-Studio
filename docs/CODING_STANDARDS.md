@@ -71,8 +71,9 @@ the layers below it. Nothing reaches upward, so lower layers stay reusable and t
 | core | `Source/Core` | `gedit::core` | (none) | Generic building blocks: concurrency, formatting, small utilities. No audio or UI. |
 | model | `Source/Model` | `gedit::model` | core | The document: `Edit`, clips, beat grid, undo, editor/session state. |
 | dsp | `Source/DSP` | `gedit::dsp` | core | Real-time audio processing: the effect framework, effects and primitives. |
-| io | `Source/IO` | `gedit::io` | core, model, dsp | All file and settings access: decoding, writing, export, project files, app settings. |
-| engine | `Source/Engine` | `gedit::engine` | core, model, dsp, io | Audio device, transport, rendering the arrangement, preview. |
+| io | `Source/IO` | `gedit::io` | core, model, dsp | All file and settings access: decoding, writing, export, project files, app settings, model files. |
+| ai | `Source/AI` | `gedit::ai` | core, model, dsp, io | Neural-network inference (ONNX Runtime, CoreML with a CPU fallback) for stems and restoration. Worker threads only, never the audio thread. |
+| engine | `Source/Engine` | `gedit::engine` | core, model, dsp, io, ai | Audio device, transport, rendering the arrangement, preview. |
 | ui | `Source/UI` | `gedit::ui` | all of the above | Components, look-and-feel, theme. Presentation only. |
 | app | `Source/App` | `gedit::app` | everything | Entry point, main window, commands, menus. Wiring, not logic. |
 
@@ -203,7 +204,7 @@ Every effect follows the same shape so effects can be chained, saved, automated 
 
 ## 9. Tests
 
-- **Where tests go:** every class in core, model, dsp, io and engine has tests in `Tests/<Layer>/<Class>Tests.cpp`,
+- **Where tests go:** every class in core, model, dsp, io, ai and engine has tests in `Tests/<Layer>/<Class>Tests.cpp`,
   using JUCE's `UnitTest` in category `"GEdit"`. New behaviour and bug fixes come with tests.
 - **Determinism:** no audio device, network or wall-clock timing. Use synthetic signals and temp directories.
 - **Before pushing:** `cmake --build build && ctest --test-dir build` must pass. That covers the unit tests and the
