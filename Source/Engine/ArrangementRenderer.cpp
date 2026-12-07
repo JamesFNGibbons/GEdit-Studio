@@ -22,74 +22,22 @@
 
 #include "ArrangementRenderer.h"
 
+#include "DSP/Primitives/Gain.h"
+
 #include <cmath>
 
 namespace gedit::engine
 {
 
-// =============================================================================================
-std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::fromEdit(const model::Edit& edit)
+namespace
 {
-    return create(edit.getClips(), edit.getBeatGrid(), edit.getLoop());
-}
-
-std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::create(const std::vector<model::Clip>& clips,
-                                                                       const model::BeatGrid& grid,
-                                                                       const model::LoopRegion& loop)
+/** Splits a block at the loop end (Ableton-style: once the playhead is before the loop end, it wraps
+    when it reaches it). Calls fn(offset, length, timelineStartSample) for each stretch that plays
+    straight through, and returns the timeline position (in samples) after the block. */
+template <typename Fn>
+double forEachSegment(const ArrangementSnapshot& snapshot, double t, int numSamples, double samplesPerBeat,
+                      Fn&& fn) noexcept
 {
-    auto s = std::make_shared<ArrangementSnapshot>();
-    s->secondsPerBeat = grid.secondsPerBeat();
-    s->beatsPerBar = juce::jmax(1, grid.getBeatsPerBar());
-    s->loop = loop;
-    s->regions.reserve(clips.size());
-
-    for (const auto& c : clips)
-    {
-        if (c.getSourceLengthSeconds() <= 0.0)
-            continue;
-
-        Region r;
-        r.sourceStartSeconds = c.sourceStartSeconds;
-        r.sourceEndSeconds = c.sourceEndSeconds;
-        r.timelineStartSeconds = c.timelineStartBeats * s->secondsPerBeat;
-        r.gain = juce::Decibels::decibelsToGain(c.gainDb, -100.0f);
-        s->regions.push_back(r);
-    }
-
-    // Two clips that butt up against each other on the timeline and continue the same audio at the
-    // same gain (e.g. an untouched split) play as one: no fades between them, so the split is silent.
-    constexpr double tolerance = 1.0e-7;
-    for (size_t i = 1; i < s->regions.size(); ++i)
-    {
-        auto& prev = s->regions[i - 1];
-        auto& cur = s->regions[i];
-        const auto prevEnd = prev.timelineStartSeconds + (prev.sourceEndSeconds - prev.sourceStartSeconds);
-        const bool seamless = std::abs(prevEnd - cur.timelineStartSeconds) < tolerance &&
-                              std::abs(prev.sourceEndSeconds - cur.sourceStartSeconds) < tolerance &&
-                              juce::approximatelyEqual(prev.gain, cur.gain);
-        if (seamless)
-        {
-            prev.fadeOut = false;
-            cur.fadeIn = false;
-        }
-    }
-
-    return s;
-}
-
-// =============================================================================================
-double ArrangementRenderer::render(const ArrangementSnapshot& snapshot, const SourceAudio* source,
-                                   juce::AudioBuffer<float>& out, int startSample, int numSamples, double positionBeats,
-                                   const Options& options) noexcept
-{
-    const auto sr = options.sampleRate;
-    const auto spb = snapshot.secondsPerBeat;
-    if (sr <= 0.0 || spb <= 0.0 || numSamples <= 0)
-        return positionBeats;
-
-    const auto samplesPerBeat = spb * sr;
-    double t = juce::jmax(0.0, positionBeats) * samplesPerBeat; // timeline position in samples
-
     const auto loopStart = snapshot.loop.range.start * samplesPerBeat;
     const auto loopEnd = snapshot.loop.range.end * samplesPerBeat;
     const bool looping = snapshot.loop.enabled && loopEnd - loopStart >= 1.0;
@@ -99,121 +47,338 @@ double ArrangementRenderer::render(const ArrangementSnapshot& snapshot, const So
     {
         const int remaining = numSamples - done;
 
-        // Ableton-style: once the playhead is before the loop end, it wraps when it reaches it.
         if (looping && t < loopEnd)
         {
             // Output samples t, t+1, ... play while they are < loopEnd.
             const auto toEnd = juce::jmax(1, static_cast<int>(std::ceil(loopEnd - t - 1.0e-6)));
             if (toEnd <= remaining)
             {
-                renderSegment(snapshot, source, out, startSample + done, toEnd, t, options);
+                fn(done, toEnd, t);
                 done += toEnd;
                 t = loopStart + (t + toEnd - loopEnd);
                 continue;
             }
         }
 
-        renderSegment(snapshot, source, out, startSample + done, remaining, t, options);
+        fn(done, remaining, t);
         t += remaining;
         done = numSamples;
     }
-
-    return t / samplesPerBeat;
+    return t;
 }
 
-void ArrangementRenderer::renderSegment(const ArrangementSnapshot& snapshot, const SourceAudio* source,
-                                        juce::AudioBuffer<float>& out, int startSample, int numSamples, double t0,
-                                        const Options& options) noexcept
+/** The RenderScratch::tracks entry a snapshot track uses, or -1. */
+int slotFor(size_t trackIndex, const ArrangementRenderer::Options& options, const RenderScratch& scratch) noexcept
+{
+    int slot = -1;
+    if (options.trackSlots.empty())
+        slot = static_cast<int>(trackIndex);
+    else if (trackIndex < options.trackSlots.size())
+        slot = options.trackSlots[trackIndex];
+    return juce::isPositiveAndBelow(slot, static_cast<int>(scratch.tracks.size())) ? slot : -1;
+}
+} // namespace
+
+// =============================================================================================
+double ArrangementSnapshot::getEndSeconds() const noexcept
+{
+    double end = 0.0;
+    for (const auto& t : tracks)
+        for (const auto& r : t.regions)
+            end = juce::jmax(end, r.getEndSeconds());
+    return end;
+}
+
+int ArrangementSnapshot::indexOfTrack(const juce::Uuid& id) const noexcept
+{
+    for (size_t i = 0; i < tracks.size(); ++i)
+        if (tracks[i].id == id)
+            return static_cast<int>(i);
+    return -1;
+}
+
+std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::fromEdit(const model::Edit& edit)
+{
+    return create(edit.getSources(), edit.getTracks(), edit.getBeatGrid(), edit.getLoop());
+}
+
+std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::create(const std::vector<model::Source>& sources,
+                                                                       const std::vector<model::Track>& tracks,
+                                                                       const model::BeatGrid& grid,
+                                                                       const model::LoopRegion& loop)
+{
+    auto s = std::make_shared<ArrangementSnapshot>();
+    s->secondsPerBeat = grid.secondsPerBeat();
+    s->beatsPerBar = juce::jmax(1, grid.getBeatsPerBar());
+    s->loop = loop;
+
+    s->sources.reserve(sources.size());
+    for (const auto& src : sources)
+        s->sources.push_back({src.id, src.file});
+
+    const auto sourceIndex = [&](const juce::Uuid& id)
+    {
+        for (size_t i = 0; i < sources.size(); ++i)
+            if (sources[i].id == id)
+                return static_cast<int>(i);
+        return -1;
+    };
+
+    s->tracks.reserve(tracks.size());
+    for (const auto& t : tracks)
+    {
+        Track track;
+        track.id = t.id;
+        track.gain = ArrangementRenderer::volumeGain(t.mix.volumeDb);
+        track.pan = juce::jlimit(-1.0f, 1.0f, t.mix.pan);
+        track.audible = model::Edit::isAudible(t, tracks);
+        track.regions.reserve(t.clips.size());
+
+        for (const auto& c : t.clips)
+        {
+            const auto index = sourceIndex(c.sourceId);
+            if (c.getSourceLengthSeconds() <= 0.0 || index < 0)
+                continue;
+
+            Region r;
+            r.sourceIndex = index;
+            r.sourceStartSeconds = c.sourceStartSeconds;
+            r.sourceEndSeconds = c.sourceEndSeconds;
+            r.timelineStartSeconds = c.timelineStartBeats * s->secondsPerBeat;
+            r.gain = juce::Decibels::decibelsToGain(c.gainDb, -100.0f);
+            track.regions.push_back(r);
+        }
+
+        // Two clips that butt up against each other on the timeline and continue the same audio at
+        // the same gain (e.g. an untouched split) play as one: no fades between them, so the split is
+        // silent.
+        constexpr double tolerance = 1.0e-7;
+        for (size_t i = 1; i < track.regions.size(); ++i)
+        {
+            auto& prev = track.regions[i - 1];
+            auto& cur = track.regions[i];
+            const bool seamless = prev.sourceIndex == cur.sourceIndex &&
+                                  std::abs(prev.getEndSeconds() - cur.timelineStartSeconds) < tolerance &&
+                                  std::abs(prev.sourceEndSeconds - cur.sourceStartSeconds) < tolerance &&
+                                  juce::approximatelyEqual(prev.gain, cur.gain);
+            if (seamless)
+            {
+                prev.fadeOut = false;
+                cur.fadeIn = false;
+            }
+        }
+
+        s->tracks.push_back(std::move(track));
+    }
+
+    return s;
+}
+
+// =============================================================================================
+void RenderScratch::prepare(int maxBlockSize, int numTrackSlots)
+{
+    trackBuffer.setSize(2, juce::jmax(1, maxBlockSize), false, true, false);
+    tracks.assign(static_cast<size_t>(juce::jmax(0, numTrackSlots)), TrackMixState{});
+}
+
+// =============================================================================================
+std::pair<float, float> ArrangementRenderer::panGains(float pan) noexcept
+{
+    const auto gains = dsp::constantPowerBalance(pan);
+    // At hard pan float cos(pi/2) leaves a tiny negative gain; make the far side exactly silent.
+    return {juce::jmax(0.0f, gains.left), juce::jmax(0.0f, gains.right)};
+}
+
+float ArrangementRenderer::volumeGain(float volumeDb) noexcept
+{
+    return dsp::decibelsToGain(volumeDb, model::TrackMix::minVolumeDb);
+}
+
+double ArrangementRenderer::render(const ArrangementSnapshot& snapshot, SourceAudioList sources, RenderScratch& scratch,
+                                   juce::AudioBuffer<float>& out, int startSample, int numSamples, double positionBeats,
+                                   const Options& options) noexcept
+{
+    if (options.sampleRate <= 0.0 || snapshot.secondsPerBeat <= 0.0 || numSamples <= 0)
+        return positionBeats;
+
+    const int chunk = scratch.trackBuffer.getNumSamples();
+    if (chunk <= 0 || scratch.trackBuffer.getNumChannels() < 2)
+    {
+        jassertfalse; // RenderScratch::prepare() wasn't called
+        return positionBeats;
+    }
+
+    // Peaks cover the whole call, however many chunks it takes.
+    for (size_t i = 0; i < snapshot.tracks.size(); ++i)
+        if (const auto slot = slotFor(i, options, scratch); slot >= 0)
+            scratch.tracks[static_cast<size_t>(slot)].peak = {0.0f, 0.0f};
+
+    for (int done = 0; done < numSamples;)
+    {
+        const int n = juce::jmin(chunk, numSamples - done);
+        positionBeats = renderBlock(snapshot, sources, scratch, out, startSample + done, n, positionBeats, options);
+        done += n;
+    }
+    return positionBeats;
+}
+
+double ArrangementRenderer::renderBlock(const ArrangementSnapshot& snapshot, SourceAudioList sources,
+                                        RenderScratch& scratch, juce::AudioBuffer<float>& out, int startSample,
+                                        int numSamples, double positionBeats, const Options& options) noexcept
 {
     const auto sr = options.sampleRate;
+    const auto samplesPerBeat = snapshot.secondsPerBeat * sr;
+    const double t = juce::jmax(0.0, positionBeats) * samplesPerBeat; // timeline position in samples
     const int numOutChannels = juce::jmin(2, out.getNumChannels());
-    if (numOutChannels == 0)
-        return;
+    auto& trackBuffer = scratch.trackBuffer;
 
-    float* outL = out.getWritePointer(0, startSample);
-    float* outR = numOutChannels > 1 ? out.getWritePointer(1, startSample) : nullptr;
-    const auto t1 = t0 + numSamples;
-
-    // --- clips --------------------------------------------------------------------------------
-    if (source != nullptr && source->buffer.getNumSamples() > 1 && source->sampleRate > 0.0)
+    // --- tracks -------------------------------------------------------------------------------
+    for (size_t i = 0; i < snapshot.tracks.size(); ++i)
     {
+        const auto& track = snapshot.tracks[i];
+        const auto slot = slotFor(i, options, scratch);
+        TrackMixState unslotted;
+        auto& state = slot >= 0 ? scratch.tracks[static_cast<size_t>(slot)] : unslotted;
+
+        const auto [panLeft, panRight] = panGains(track.pan);
+        const std::array<float, 2> target{track.audible ? track.gain * panLeft : 0.0f,
+                                          track.audible ? track.gain * panRight : 0.0f};
+        if (!state.started)
+        {
+            state.gainLeft = target[0];
+            state.gainRight = target[1];
+            state.started = true;
+        }
+        const std::array<float, 2> from{state.gainLeft, state.gainRight};
+        state.gainLeft = target[0];
+        state.gainRight = target[1];
+
+        // Silent before and after this block (or nothing to play): skip the work.
+        const bool silent = from[0] <= 0.0f && from[1] <= 0.0f && target[0] <= 0.0f && target[1] <= 0.0f;
+        if (silent || track.regions.empty() || numOutChannels == 0)
+            continue;
+
+        trackBuffer.clear(0, numSamples);
+        float* trackLeft = trackBuffer.getWritePointer(0);
+        float* trackRight = trackBuffer.getWritePointer(1);
+        forEachSegment(snapshot, t, numSamples, samplesPerBeat, [&](int offset, int n, double t0)
+                       { renderRegions(track, sources, trackLeft + offset, trackRight + offset, n, t0, sr); });
+
+        for (int ch = 0; ch < 2; ++ch)
+        {
+            const auto c = static_cast<size_t>(ch);
+            trackBuffer.applyGainRamp(ch, 0, numSamples, from[c], target[c]);
+            state.peak[c] = juce::jmax(state.peak[c], trackBuffer.getMagnitude(ch, 0, numSamples));
+            if (ch < numOutChannels)
+                out.addFrom(ch, startSample, trackBuffer, ch, 0, numSamples);
+        }
+    }
+
+    // --- metronome ----------------------------------------------------------------------------
+    const auto end = forEachSegment(snapshot, t, numSamples, samplesPerBeat,
+                                    [&](int offset, int n, double t0)
+                                    {
+                                        if (!options.metronome || numOutChannels == 0)
+                                            return;
+                                        float* left = out.getWritePointer(0, startSample + offset);
+                                        float* right =
+                                            numOutChannels > 1 ? out.getWritePointer(1, startSample + offset) : nullptr;
+                                        renderMetronome(snapshot, left, right, n, t0, sr);
+                                    });
+
+    return end / samplesPerBeat;
+}
+
+void ArrangementRenderer::renderRegions(const ArrangementSnapshot::Track& track, SourceAudioList sources, float* outL,
+                                        float* outR, int numSamples, double t0, double sampleRate) noexcept
+{
+    const auto sr = sampleRate;
+    const auto t1 = t0 + numSamples;
+    const auto fadeLen = fadeSeconds * sr;
+
+    for (const auto& r : track.regions)
+    {
+        const auto cs = r.timelineStartSeconds * sr;
+        const auto ce = cs + (r.sourceEndSeconds - r.sourceStartSeconds) * sr;
+        if (ce <= t0)
+            continue;
+        if (cs >= t1)
+            break; // regions are sorted
+
+        if (!juce::isPositiveAndBelow(r.sourceIndex, static_cast<int>(sources.size())))
+            continue;
+        const auto* source = sources[static_cast<size_t>(r.sourceIndex)];
+        if (source == nullptr || source->buffer.getNumSamples() <= 1 || source->buffer.getNumChannels() == 0 ||
+            source->sampleRate <= 0.0)
+            continue;
+
         const auto& src = source->buffer;
         const int srcLen = src.getNumSamples();
         const float* srcL = src.getReadPointer(0);
         const float* srcR = src.getNumChannels() > 1 ? src.getReadPointer(1) : srcL;
         const auto rateRatio = source->sampleRate / sr; // source samples per output sample
-        const auto fadeLen = fadeSeconds * sr;
 
-        for (const auto& r : snapshot.regions)
+        const int i0 = juce::jmax(0, static_cast<int>(std::ceil(cs - t0)));
+        const int i1 = juce::jmin(numSamples, static_cast<int>(std::ceil(ce - t0)));
+        const auto srcBase = r.sourceStartSeconds * source->sampleRate;
+
+        for (int i = i0; i < i1; ++i)
         {
-            const auto cs = r.timelineStartSeconds * sr;
-            const auto ce = cs + (r.sourceEndSeconds - r.sourceStartSeconds) * sr;
-            if (ce <= t0)
+            const auto T = t0 + i;
+            const auto d = T - cs; // output samples into the clip
+
+            auto g = r.gain;
+            if (r.fadeIn && d < fadeLen)
+                g *= static_cast<float>(d / fadeLen);
+            if (r.fadeOut && ce - T < fadeLen)
+                g *= static_cast<float>((ce - T) / fadeLen);
+
+            const auto pos = srcBase + d * rateRatio;
+            const auto idx = static_cast<int>(std::floor(pos));
+            if (idx < -1 || idx >= srcLen)
                 continue;
-            if (cs >= t1)
-                break; // regions are sorted
+            const auto frac = static_cast<float>(pos - idx);
 
-            const int i0 = juce::jmax(0, static_cast<int>(std::ceil(cs - t0)));
-            const int i1 = juce::jmin(numSamples, static_cast<int>(std::ceil(ce - t0)));
-            const auto srcBase = r.sourceStartSeconds * source->sampleRate;
+            const float l0 = idx >= 0 ? srcL[idx] : 0.0f, r0 = idx >= 0 ? srcR[idx] : 0.0f;
+            const float l1 = idx + 1 < srcLen ? srcL[idx + 1] : 0.0f;
+            const float r1 = idx + 1 < srcLen ? srcR[idx + 1] : 0.0f;
 
-            for (int i = i0; i < i1; ++i)
-            {
-                const auto T = t0 + i;
-                const auto d = T - cs; // output samples into the clip
-
-                auto g = r.gain;
-                if (r.fadeIn && d < fadeLen)
-                    g *= static_cast<float>(d / fadeLen);
-                if (r.fadeOut && ce - T < fadeLen)
-                    g *= static_cast<float>((ce - T) / fadeLen);
-
-                const auto pos = srcBase + d * rateRatio;
-                const auto idx = static_cast<int>(std::floor(pos));
-                if (idx < -1 || idx >= srcLen)
-                    continue;
-                const auto frac = static_cast<float>(pos - idx);
-
-                const float l0 = idx >= 0 ? srcL[idx] : 0.0f, r0 = idx >= 0 ? srcR[idx] : 0.0f;
-                const float l1 = idx + 1 < srcLen ? srcL[idx + 1] : 0.0f;
-                const float r1 = idx + 1 < srcLen ? srcR[idx + 1] : 0.0f;
-
-                outL[i] += g * (l0 + frac * (l1 - l0));
-                if (outR != nullptr)
-                    outR[i] += g * (r0 + frac * (r1 - r0));
-            }
+            outL[i] += g * (l0 + frac * (l1 - l0));
+            outR[i] += g * (r0 + frac * (r1 - r0));
         }
     }
+}
 
-    // --- metronome ----------------------------------------------------------------------------
-    if (options.metronome)
+void ArrangementRenderer::renderMetronome(const ArrangementSnapshot& snapshot, float* outL, float* outR, int numSamples,
+                                          double t0, double sampleRate) noexcept
+{
+    const auto sr = sampleRate;
+    const auto t1 = t0 + numSamples;
+    const auto samplesPerBeat = snapshot.secondsPerBeat * sr;
+    const auto clickLen = clickSeconds * sr;
+    auto k = static_cast<long long>(std::ceil((t0 - clickLen) / samplesPerBeat));
+    k = juce::jmax(0LL, k);
+
+    for (;; ++k)
     {
-        const auto samplesPerBeat = snapshot.secondsPerBeat * sr;
-        const auto clickLen = clickSeconds * sr;
-        auto k = static_cast<long long>(std::ceil((t0 - clickLen) / samplesPerBeat));
-        k = juce::jmax(0LL, k);
+        const auto bs = static_cast<double>(k) * samplesPerBeat;
+        if (bs >= t1)
+            break;
 
-        for (;; ++k)
+        const bool downbeat = k % snapshot.beatsPerBar == 0;
+        const auto freq = downbeat ? 1568.0 : 1046.5;
+        const auto level = downbeat ? clickLevel : clickLevel * 0.7f;
+
+        const int i0 = juce::jmax(0, static_cast<int>(std::ceil(bs - t0)));
+        const int i1 = juce::jmin(numSamples, static_cast<int>(std::ceil(bs + clickLen - t0)));
+        for (int i = i0; i < i1; ++i)
         {
-            const auto bs = static_cast<double>(k) * samplesPerBeat;
-            if (bs >= t1)
-                break;
-
-            const bool downbeat = k % snapshot.beatsPerBar == 0;
-            const auto freq = downbeat ? 1568.0 : 1046.5;
-            const auto level = downbeat ? clickLevel : clickLevel * 0.7f;
-
-            const int i0 = juce::jmax(0, static_cast<int>(std::ceil(bs - t0)));
-            const int i1 = juce::jmin(numSamples, static_cast<int>(std::ceil(bs + clickLen - t0)));
-            for (int i = i0; i < i1; ++i)
-            {
-                const auto sec = (t0 + i - bs) / sr;
-                const auto v = level * static_cast<float>(std::exp(-sec / 0.006) *
-                                                          std::sin(juce::MathConstants<double>::twoPi * freq * sec));
-                outL[i] += v;
-                if (outR != nullptr)
-                    outR[i] += v;
-            }
+            const auto sec = (t0 + i - bs) / sr;
+            const auto v = level * static_cast<float>(std::exp(-sec / 0.006) *
+                                                      std::sin(juce::MathConstants<double>::twoPi * freq * sec));
+            outL[i] += v;
+            if (outR != nullptr)
+                outR[i] += v;
         }
     }
 }

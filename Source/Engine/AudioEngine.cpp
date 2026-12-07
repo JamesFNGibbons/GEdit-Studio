@@ -29,7 +29,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <limits>
+#include <map>
+#include <set>
 #include <vector>
 
 namespace gedit::engine
@@ -37,31 +38,63 @@ namespace gedit::engine
 
 namespace
 {
+/** Decoded audio for one file, as the message thread caches it. */
+struct CachedSource
+{
+    std::shared_ptr<const SourceAudio> audio;
+    double lengthSeconds = 0.0;
+};
+
 /** Decode a whole file to a stereo buffer at `targetRate` (the file's own rate if targetRate <= 0). */
-std::shared_ptr<SourceAudio> decodeSource(const io::AudioDecoder& decoder, const juce::File& file, double targetRate,
-                                          double& lengthSeconds, juce::Result& result)
+juce::Result decodeSource(const io::AudioDecoder& decoder, const juce::File& file, double targetRate, CachedSource& out)
 {
     io::DecodedAudio decoded;
-    result = decoder.decode(file, targetRate, decoded);
-    if (result.failed())
-        return nullptr;
+    if (auto result = decoder.decode(file, targetRate, decoded); result.failed())
+        return result;
+    if (decoded.lengthSeconds <= 0.0 || decoded.buffer.getNumSamples() == 0)
+        return juce::Result::fail("\"" + file.getFileName() + "\" contains no audio.");
 
     auto audio = std::make_shared<SourceAudio>();
     audio->buffer = std::move(decoded.buffer);
     audio->sampleRate = decoded.sampleRate;
-    lengthSeconds = decoded.lengthSeconds;
-    return audio;
+    out.audio = std::move(audio);
+    out.lengthSeconds = decoded.lengthSeconds;
+    return juce::Result::ok();
 }
+
+/** What the audio thread plays: an arrangement snapshot with its source audio resolved, published as
+    one immutable object so the two can never disagree. */
+struct PlaybackState
+{
+    std::shared_ptr<const ArrangementSnapshot> snapshot;
+    std::vector<std::shared_ptr<const SourceAudio>> audio; // owns what `sources` points to
+    std::vector<const SourceAudio*> sources;               // parallel to snapshot->sources; null = not decoded
+    std::vector<int> trackSlots;                           // parallel to snapshot->tracks; -1 = no slot
+};
 } // namespace
 
 // =============================================================================================
+/** Decoded source audio, the audio callback and preview playback.
+
+    Source audio is cached on the message thread by file (several sources of the same file share
+    one decode). Audio for sources the edit no longer uses is kept while the edit has undo history,
+    so undoing a track removal plays straight away; it is dropped when the history is cleared (a new
+    file or project) or the device rate changes. A source with no cached audio is decoded when the
+    edit next changes. */
 class AudioEngine::Impl : public juce::AudioIODeviceCallback, private juce::Timer, private juce::AsyncUpdater
 {
 public:
+    /** Tracks with a meter and a gain ramp. Further tracks still play, unmetered and unsmoothed. */
+    static constexpr int maxTrackSlots = 256;
+
     explicit Impl(AudioEngine& o) : owner(o)
     {
+        scratch.prepare(mixBuffer.getNumSamples(), maxTrackSlots);
+        slotOwners.assign(static_cast<size_t>(maxTrackSlots), juce::Uuid::null());
+        slotAudible.assign(static_cast<size_t>(maxTrackSlots), false);
+
         previewThread.startThread(juce::Thread::Priority::normal);
-        publishSnapshot();
+        publishState();
         startTimerHz(20);
 
         const auto error = owner.deviceManager.initialiseWithDefaultDevices(0, 2);
@@ -87,25 +120,76 @@ public:
         previewThread.stopThread(2000);
     }
 
-    // --- message thread ---------------------------------------------------------------------
-    void publishSnapshot() { snapshots.publish(ArrangementSnapshot::fromEdit(owner.edit)); }
+    // --- message thread: edit and sources ----------------------------------------------------
+    void editChanged()
+    {
+        // Without undo history no removed source can come back, so their audio can go.
+        auto& undo = owner.edit.getUndoManager();
+        if (!undo.canUndo() && !undo.canRedo())
+            pruneCache();
+        publishState();
+    }
 
     juce::Result loadSource(const juce::File& file)
     {
-        double lengthSeconds = 0.0;
-        auto result = juce::Result::ok();
-        auto audio = decodeSource(owner.decoder, file, deviceRate.load(), lengthSeconds, result);
-        if (audio == nullptr)
+        CachedSource decoded;
+        if (auto result = getOrDecode(file, decoded); result.failed())
             return result;
 
         owner.stop();
         owner.setPositionBeats(0.0);
-        sourceFile = file;
-        sources.publish(std::move(audio));
-        owner.edit.setSource(file, lengthSeconds); // -> editChanged -> new snapshot
+        owner.edit.setSource(file, decoded.lengthSeconds); // -> editChanged -> new state
         return juce::Result::ok();
     }
 
+    juce::Result addTrackFromFile(const juce::File& file, std::optional<double> downbeatAtBeats,
+                                  std::optional<int> insertIndex, juce::Uuid* newTrackId)
+    {
+        CachedSource decoded;
+        if (auto result = getOrDecode(file, decoded); result.failed())
+            return result;
+
+        if (!owner.edit.hasSource())
+        {
+            // Starting from an empty edit, like loadSource (but undoable).
+            owner.stop();
+            owner.setPositionBeats(0.0);
+        }
+
+        // -> editChanged -> new state (playback carries on: the audio thread picks it up seamlessly)
+        const auto id =
+            owner.edit.addTrackWithFile(file, decoded.lengthSeconds, std::nullopt, downbeatAtBeats, insertIndex);
+        if (newTrackId != nullptr)
+            *newTrackId = id;
+        return juce::Result::ok();
+    }
+
+    juce::Result prepareProject(model::Edit::ProjectState& project)
+    {
+        // Decode everything first, so a failure changes nothing.
+        std::map<juce::String, CachedSource> decoded;
+        for (const auto& source : project.sources)
+        {
+            const auto key = source.file.getFullPathName();
+            if (decoded.count(key) != 0)
+                continue;
+            CachedSource entry;
+            if (auto result = getOrDecode(source.file, entry, false); result.failed())
+                return result;
+            decoded[key] = std::move(entry);
+        }
+
+        owner.stop();
+        owner.setPositionBeats(0.0);
+        for (auto& source : project.sources)
+            source.lengthSeconds = decoded[source.file.getFullPathName()].lengthSeconds;
+        for (auto& [key, entry] : decoded)
+            cache[key] = std::move(entry);
+        failedFiles.clear();
+        return juce::Result::ok();
+    }
+
+    // --- message thread: preview ----------------------------------------------------------------
     void previewFile(const juce::File& file)
     {
         stopPreview();
@@ -133,9 +217,22 @@ public:
         readerSource.reset();
     }
 
+    // --- any thread: meters ---------------------------------------------------------------------
     float getLevel(int channel) const noexcept
     {
         return juce::isPositiveAndBelow(channel, 2) ? levels[static_cast<size_t>(channel)].load() : 0.0f;
+    }
+
+    float getTrackLevel(const juce::Uuid& trackId, int channel) const noexcept
+    {
+        if (!juce::isPositiveAndBelow(channel, 2) || trackId.isNull())
+            return 0.0f;
+
+        const juce::SpinLock::ScopedLockType sl(slotLock); // never taken by the audio thread
+        for (size_t s = 0; s < slotOwners.size(); ++s)
+            if (slotOwners[s] == trackId)
+                return slotAudible[s] ? trackLevels[s * 2 + static_cast<size_t>(channel)].load() : 0.0f;
+        return 0.0f;
     }
 
     // --- audio device -----------------------------------------------------------------------
@@ -146,11 +243,12 @@ public:
         sampleRate = rate;
         mixBuffer.setSize(2, blockSize, false, true, false);
         previewBuffer.setSize(2, blockSize, false, true, false);
+        scratch.prepare(blockSize, maxTrackSlots);
         transport.prepareToPlay(blockSize, rate);
 
         const auto previous = deviceRate.exchange(rate);
         if (!juce::approximatelyEqual(previous, rate))
-            triggerAsyncUpdate(); // re-decode the source at the new rate, on the message thread
+            triggerAsyncUpdate(); // re-decode the sources at the new rate, on the message thread
 
         deviceRunning = true;
     }
@@ -161,6 +259,8 @@ public:
         transport.releaseResources();
         for (auto& l : levels)
             l = 0.0f;
+        for (auto& l : trackLevels)
+            l = 0.0f;
     }
 
     void audioDeviceIOCallbackWithContext(const float* const*, int, float* const* outputs, int numOutputs,
@@ -168,23 +268,23 @@ public:
     {
         const juce::ScopedNoDenormals noDenormals;
 
-        snapshots.fetch(audioSnapshot);
-        sources.fetch(audioSource);
-
-        const ArrangementRenderer::Options options{sampleRate, owner.metronome.load()};
+        states.fetch(audioState);
 
         for (int done = 0; done < numSamples;)
         {
             const int n = juce::jmin(numSamples - done, mixBuffer.getNumSamples());
             mixBuffer.clear(0, n);
 
-            if (owner.playing.load() && audioSnapshot != nullptr)
+            bool rendered = false;
+            if (owner.playing.load() && audioState != nullptr && audioState->snapshot != nullptr)
             {
+                const ArrangementRenderer::Options options{sampleRate, owner.metronome.load(), audioState->trackSlots};
                 auto start = owner.positionBeats.load();
-                const auto end =
-                    ArrangementRenderer::render(*audioSnapshot, audioSource.get(), mixBuffer, 0, n, start, options);
+                const auto end = ArrangementRenderer::render(*audioState->snapshot, audioState->sources, scratch,
+                                                             mixBuffer, 0, n, start, options);
                 // If the UI moved the playhead meanwhile, keep its value: the next block starts there.
                 owner.positionBeats.compare_exchange_strong(start, end);
+                rendered = true;
             }
 
             // Always pull from the transport (silent when idle) so its stop() can complete the fade.
@@ -194,12 +294,126 @@ public:
                 mixBuffer.addFrom(ch, 0, previewBuffer, ch, 0, n);
 
             writeOutputs(outputs, numOutputs, done, n);
-            updateMeters(n);
+            updateMeters(n, rendered);
             done += n;
         }
     }
 
 private:
+    // --- message thread helpers ---------------------------------------------------------------
+    /** Cached audio for `file` at the device rate, or a fresh decode (cached if `store`). */
+    juce::Result getOrDecode(const juce::File& file, CachedSource& out, bool store = true)
+    {
+        const auto key = file.getFullPathName();
+        const auto rate = deviceRate.load();
+        if (const auto it = cache.find(key); it != cache.end() && isAtRate(it->second, rate))
+        {
+            out = it->second;
+            return juce::Result::ok();
+        }
+
+        if (auto result = decodeSource(owner.decoder, file, rate, out); result.failed())
+            return result;
+        if (store)
+        {
+            cache[key] = out;
+            failedFiles.erase(key);
+        }
+        return juce::Result::ok();
+    }
+
+    static bool isAtRate(const CachedSource& entry, double rate) noexcept
+    {
+        return rate <= 0.0 || (entry.audio != nullptr && juce::approximatelyEqual(entry.audio->sampleRate, rate));
+    }
+
+    /** Audio for a source in the edit: cached, or decoded now (e.g. a project loaded without
+        prepareProject). A file that failed is not retried until the cache is pruned. */
+    std::shared_ptr<const SourceAudio> audioFor(const juce::File& file)
+    {
+        const auto key = file.getFullPathName();
+        if (const auto it = cache.find(key); it != cache.end())
+            return it->second.audio;
+        if (failedFiles.count(key) != 0)
+            return nullptr;
+
+        CachedSource entry;
+        if (auto result = decodeSource(owner.decoder, file, deviceRate.load(), entry); result.failed())
+        {
+            DBG("AudioEngine: " << result.getErrorMessage());
+            failedFiles.insert(key);
+            return nullptr;
+        }
+        cache[key] = entry;
+        return entry.audio;
+    }
+
+    /** Drop cached audio for files the edit doesn't use. */
+    void pruneCache()
+    {
+        std::set<juce::String> used;
+        for (const auto& source : owner.edit.getSources())
+            used.insert(source.file.getFullPathName());
+        std::erase_if(cache, [&](const auto& entry) { return used.count(entry.first) == 0; });
+        failedFiles.clear();
+    }
+
+    /** Build the arrangement snapshot, resolve its audio and track slots, and hand it to the audio
+        thread. */
+    void publishState()
+    {
+        auto state = std::make_shared<PlaybackState>();
+        state->snapshot = ArrangementSnapshot::fromEdit(owner.edit);
+
+        for (const auto& ref : state->snapshot->sources)
+        {
+            auto audio = audioFor(ref.file);
+            state->sources.push_back(audio.get());
+            state->audio.push_back(std::move(audio));
+        }
+
+        state->trackSlots = assignSlots(*state->snapshot);
+        states.publish(std::move(state));
+    }
+
+    /** Keep each track in the meter/ramp slot it had; give new tracks free slots and free the slots
+        of tracks that are gone. Returns the slot of each snapshot track. */
+    std::vector<int> assignSlots(const ArrangementSnapshot& snapshot)
+    {
+        std::vector<int> slots(snapshot.tracks.size(), -1);
+        const juce::SpinLock::ScopedLockType sl(slotLock);
+
+        for (size_t s = 0; s < slotOwners.size(); ++s)
+        {
+            if (!slotOwners[s].isNull() && snapshot.indexOfTrack(slotOwners[s]) < 0)
+            {
+                slotOwners[s] = juce::Uuid::null();
+                slotAudible[s] = false;
+            }
+        }
+
+        for (size_t i = 0; i < snapshot.tracks.size(); ++i)
+        {
+            const auto& track = snapshot.tracks[i];
+            auto it = std::find(slotOwners.begin(), slotOwners.end(), track.id);
+            if (it == slotOwners.end())
+            {
+                it = std::find(slotOwners.begin(), slotOwners.end(), juce::Uuid::null());
+                if (it == slotOwners.end())
+                    continue; // out of slots: the track plays without a meter
+                *it = track.id;
+                const auto s = static_cast<size_t>(it - slotOwners.begin());
+                trackLevels[s * 2] = 0.0f;
+                trackLevels[s * 2 + 1] = 0.0f;
+            }
+            const auto s = static_cast<size_t>(it - slotOwners.begin());
+            slotAudible[s] = track.audible;
+            slots[i] = static_cast<int>(s);
+        }
+        return slots;
+    }
+
+    // --- audio thread helpers -----------------------------------------------------------------
     void writeOutputs(float* const* outputs, int numOutputs, int offset, int n) noexcept
     {
         for (int ch = 0; ch < numOutputs; ++ch)
@@ -221,7 +435,7 @@ private:
         }
     }
 
-    void updateMeters(int n) noexcept
+    void updateMeters(int n, bool rendered) noexcept
     {
         constexpr double releaseSeconds = 0.3; // time constant of the meter fall-off
         const auto decay = static_cast<float>(std::exp(-static_cast<double>(n) / (releaseSeconds * sampleRate)));
@@ -231,6 +445,24 @@ private:
             auto& level = levels[static_cast<size_t>(ch)];
             level = juce::jmax(peak, level.load() * decay);
         }
+
+        for (auto& level : trackLevels)
+            if (const auto l = level.load(std::memory_order_relaxed); l > 0.0f)
+                level.store(l * decay, std::memory_order_relaxed);
+
+        if (!rendered)
+            return;
+        for (const auto slot : audioState->trackSlots)
+        {
+            if (slot < 0)
+                continue;
+            const auto& peak = scratch.tracks[static_cast<size_t>(slot)].peak;
+            for (size_t ch = 0; ch < 2; ++ch)
+            {
+                auto& level = trackLevels[static_cast<size_t>(slot) * 2 + ch];
+                level.store(juce::jmax(peak[ch], level.load(std::memory_order_relaxed)), std::memory_order_relaxed);
+            }
+        }
     }
 
     // --- message thread callbacks ------------------------------------------------------------
@@ -239,31 +471,43 @@ private:
         if (owner.previewing.load() && readerSource != nullptr && transport.hasStreamFinished())
             stopPreview();
 
-        snapshots.collect();
-        sources.collect();
+        states.collect();
     }
 
     void handleAsyncUpdate() override
     {
-        if (sourceFile == juce::File())
-            return;
-
-        // Same file, new device rate: swap the audio only, the arrangement is untouched.
-        double lengthSeconds = 0.0;
-        auto result = juce::Result::ok();
-        if (auto audio = decodeSource(owner.decoder, sourceFile, deviceRate.load(), lengthSeconds, result))
-            sources.publish(std::move(audio));
+        // New device rate: decode the edit's sources again so they play sample for sample (until
+        // then they play resampled). Audio for unused sources is dropped rather than re-decoded.
+        pruneCache();
+        const auto rate = deviceRate.load();
+        for (auto& [key, entry] : cache)
+        {
+            if (isAtRate(entry, rate))
+                continue;
+            CachedSource fresh;
+            if (decodeSource(owner.decoder, juce::File(key), rate, fresh).wasOk())
+                entry = std::move(fresh);
+        }
+        publishState();
     }
 
     AudioEngine& owner;
     bool isShutDown = false;
 
-    core::LockFreePublisher<ArrangementSnapshot> snapshots;
-    core::LockFreePublisher<SourceAudio> sources;
-    juce::File sourceFile;
+    // Message thread
+    std::map<juce::String, CachedSource> cache; // by full path
+    std::set<juce::String> failedFiles;
+    core::LockFreePublisher<PlaybackState> states;
+
+    // Meter slots: written on the message thread, read by getTrackLevel (any thread but audio).
+    mutable juce::SpinLock slotLock;
+    std::vector<juce::Uuid> slotOwners; // null = free
+    std::vector<bool> slotAudible;
+
     std::atomic<double> deviceRate{0.0};
     std::atomic<bool> deviceRunning{false};
     std::array<std::atomic<float>, 2> levels{};
+    std::array<std::atomic<float>, maxTrackSlots * 2> trackLevels{}; // [slot * 2 + channel]
 
     // Preview
     juce::TimeSliceThread previewThread{"GEdit preview read-ahead"};
@@ -271,9 +515,9 @@ private:
     juce::AudioTransportSource transport;
 
     // Audio-thread only (also touched in audioDeviceAboutToStart, which never overlaps callbacks)
-    std::shared_ptr<const ArrangementSnapshot> audioSnapshot;
-    std::shared_ptr<const SourceAudio> audioSource;
+    std::shared_ptr<const PlaybackState> audioState;
     juce::AudioBuffer<float> mixBuffer{2, 512}, previewBuffer{2, 512};
+    RenderScratch scratch;
     double sampleRate = 44100.0;
 
     JUCE_DECLARE_NON_COPYABLE(Impl)
@@ -294,6 +538,14 @@ AudioEngine::~AudioEngine()
 
 juce::Result AudioEngine::loadSource(const juce::File& file) { return impl->loadSource(file); }
 
+juce::Result AudioEngine::addTrackFromFile(const juce::File& file, std::optional<double> downbeatAtBeats,
+                                           std::optional<int> insertIndex, juce::Uuid* newTrackId)
+{
+    return impl->addTrackFromFile(file, downbeatAtBeats, insertIndex, newTrackId);
+}
+
+juce::Result AudioEngine::prepareProject(model::Edit::ProjectState& project) { return impl->prepareProject(project); }
+
 void AudioEngine::play() { playing = true; }
 void AudioEngine::stop() { playing = false; }
 bool AudioEngine::isPlaying() const noexcept { return playing; }
@@ -309,43 +561,12 @@ void AudioEngine::stopPreview() { impl->stopPreview(); }
 bool AudioEngine::isPreviewing() const noexcept { return previewing; }
 
 float AudioEngine::getOutputLevel(int channel) const noexcept { return impl->getLevel(channel); }
-
-// TODO(#13): placeholder until the engine mixes several tracks; only the primary source plays.
-juce::Result AudioEngine::addTrackFromFile(const juce::File& file, std::optional<double> downbeatAtBeats,
-                                           std::optional<int> insertIndex, juce::Uuid* newTrackId)
+float AudioEngine::getTrackLevel(const juce::Uuid& trackId, int channel) const noexcept
 {
-    if (!edit.hasSource())
-    {
-        auto result = loadSource(file);
-        if (result.wasOk() && newTrackId != nullptr && !edit.getTracks().empty())
-            *newTrackId = edit.getTracks().front().id;
-        return result;
-    }
-
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
-    if (reader == nullptr || reader->sampleRate <= 0.0)
-        return juce::Result::fail("Couldn't open " + file.getFileName());
-    const auto length = static_cast<double>(reader->lengthInSamples) / reader->sampleRate;
-    const auto id = edit.addTrackWithFile(file, length, std::nullopt, downbeatAtBeats, insertIndex);
-    if (newTrackId != nullptr)
-        *newTrackId = id;
-    return juce::Result::ok();
+    return impl->getTrackLevel(trackId, channel);
 }
-
-juce::Result AudioEngine::prepareProject(model::Edit::ProjectState& project)
-{
-    if (project.sources.empty())
-        return juce::Result::ok();
-    auto& primary = project.sources.front();
-    if (auto result = loadSource(primary.file); result.failed())
-        return result;
-    primary.lengthSeconds = edit.getSourceLengthSeconds();
-    return juce::Result::ok();
-}
-
-float AudioEngine::getTrackLevel(const juce::Uuid&, int) const noexcept { return 0.0f; }
 double AudioEngine::getCpuUsage() const { return deviceManager.getCpuUsage(); }
 
-void AudioEngine::editChanged() { impl->publishSnapshot(); }
+void AudioEngine::editChanged() { impl->editChanged(); }
 
 } // namespace gedit::engine

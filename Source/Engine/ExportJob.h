@@ -44,16 +44,17 @@ namespace gedit::engine
     never touches the live Edit. A plain value type; any thread. */
 struct ExportRequest
 {
-    /** The arrangement to render (e.g. ArrangementSnapshot::fromEdit(edit)). Required. */
+    /** The arrangement to render (e.g. ArrangementSnapshot::fromEdit(edit)). Required. Every source
+        it lists (snapshot->sources) is decoded by the job at the export rate. */
     std::shared_ptr<const ArrangementSnapshot> snapshot;
-    /** The edit's source audio file (model::Edit::getSourceFile()). Decoded by the job at the
-        export rate. Required. */
+    /** Unused: the sources come from the snapshot. Kept so existing callers still compile; it will
+        be removed once they stop setting it. */
     juce::File sourceFile;
     /** Timeline range in beats (see OfflineRenderer::getArrangementRange() / getLoopRange()). */
     model::BeatRange range;
     /** Extra seconds rendered after the range. */
     double tailSeconds = 0.0;
-    /** Format, bit depth and rate of the file. sampleRate 0 means the source file's own rate. */
+    /** Format, bit depth and rate of the file. sampleRate 0 means the first source file's own rate. */
     io::AudioExportSettings settings;
     /** Scale the render so its peak sits at normaliseCeilingDb. */
     bool normalise = false;
@@ -94,10 +95,11 @@ struct ExportReport
     juce::String getSummary() const;
 };
 
-/** A core::Job that renders the arrangement offline and writes it to an audio file:
+/** A core::Job that renders the arrangement (the full multitrack mix) offline and writes it to an
+    audio file:
 
-    1. decode the source file at the export rate with io::AudioDecoder (the same decode AudioEngine
-       does for the device rate, so the renderer then plays it sample for sample),
+    1. decode every source file at the export rate with io::AudioDecoder (the same decode
+       AudioEngine does for the device rate, so the renderer then plays them sample for sample),
     2. render the range with OfflineRenderer,
     3. measure the peak and optionally normalise it,
     4. write it with io::AudioFileWriter (atomically; no resampling needed, as step 1 already

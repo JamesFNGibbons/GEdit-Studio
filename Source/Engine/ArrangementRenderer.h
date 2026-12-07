@@ -26,7 +26,10 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include <array>
 #include <memory>
+#include <span>
+#include <utility>
 #include <vector>
 
 namespace gedit::engine
@@ -39,32 +42,96 @@ struct SourceAudio
     double sampleRate = 44100.0;
 };
 
+/** The audio a render plays, indexed like ArrangementSnapshot::sources. A null entry (or a missing
+    one) renders that source's clips as silence. */
+using SourceAudioList = std::span<const SourceAudio* const>;
+
 /** Immutable copy of everything the audio thread needs from the Edit to render the arrangement.
     Built on the message thread on every edit change, then handed to the audio thread. */
 struct ArrangementSnapshot
 {
+    /** A source the arrangement uses. Regions refer to it by its index in `sources`. */
+    struct SourceRef
+    {
+        juce::Uuid id;
+        juce::File file;
+    };
+
     struct Region
     {
+        int sourceIndex = 0; // into ArrangementSnapshot::sources
         double sourceStartSeconds = 0.0;
         double sourceEndSeconds = 0.0;
         double timelineStartSeconds = 0.0;
-        float gain = 1.0f;   // linear
+        float gain = 1.0f;   // linear (the clip gain)
         bool fadeIn = true;  // false when the clip seamlessly continues the previous one
         bool fadeOut = true; // false when the next clip seamlessly continues this one
+
+        double getEndSeconds() const noexcept { return timelineStartSeconds + (sourceEndSeconds - sourceStartSeconds); }
     };
 
-    std::vector<Region> regions; // sorted by timeline start, non-overlapping
+    /** One track: its clips and mixer settings, resolved for the renderer. */
+    struct Track
+    {
+        juce::Uuid id;
+        std::vector<Region> regions; // sorted by timeline start, non-overlapping
+        float gain = 1.0f;           // linear, from the track volume (0 at or below TrackMix::minVolumeDb)
+        float pan = 0.0f;            // -1 (left) .. +1 (right); see ArrangementRenderer::panGains
+        bool audible = true;         // model::Edit::isAudible: mute and solo already applied
+    };
+
+    std::vector<SourceRef> sources;
+    std::vector<Track> tracks; // in the edit's order
     double secondsPerBeat = 0.5;
     int beatsPerBar = 4;
     model::LoopRegion loop;
 
+    /** End of the last region on any track (audible or not), in timeline seconds. */
+    double getEndSeconds() const noexcept;
+    /** Index of a track in `tracks`, or -1. */
+    int indexOfTrack(const juce::Uuid& id) const noexcept;
+
     static std::shared_ptr<const ArrangementSnapshot> fromEdit(const model::Edit& edit);
-    static std::shared_ptr<const ArrangementSnapshot>
-    create(const std::vector<model::Clip>& clips, const model::BeatGrid& grid, const model::LoopRegion& loop);
+    /** Clips whose source isn't in `sources`, and empty clips, are left out. */
+    static std::shared_ptr<const ArrangementSnapshot> create(const std::vector<model::Source>& sources,
+                                                             const std::vector<model::Track>& tracks,
+                                                             const model::BeatGrid& grid,
+                                                             const model::LoopRegion& loop);
 };
 
-/** Renders the arrangement into a buffer. Pure and allocation-free: everything it needs comes in
-    as arguments, so it can run on the audio thread and be unit-tested offline. */
+/** Per-track state the renderer carries from one block to the next: the gains it last applied (so
+    volume, pan and mute changes ramp instead of stepping) and the track's peak in the last render()
+    call. Lives in RenderScratch. */
+struct TrackMixState
+{
+    float gainLeft = 0.0f, gainRight = 0.0f;
+    bool started = false;                  // false: the next block starts at its target gains, no ramp
+    std::array<float, 2> peak{0.0f, 0.0f}; // post-fader peak of the last render() call, linear
+};
+
+/** Working memory for ArrangementRenderer::render, allocated up front (prepare) so rendering never
+    allocates. One per render path (the audio callback has one, each offline render its own). Owned by
+    whoever drives the renderer; use from one thread at a time. */
+struct RenderScratch
+{
+    /** A track's audio before it is mixed in. render() works in chunks of at most this many samples. */
+    juce::AudioBuffer<float> trackBuffer;
+    /** Mix state per track slot (see ArrangementRenderer::Options::trackSlots). */
+    std::vector<TrackMixState> tracks;
+
+    /** Allocate for chunks of up to `maxBlockSize` samples and `numTrackSlots` tracks, and reset every
+        track's state. Not on the audio thread. */
+    void prepare(int maxBlockSize, int numTrackSlots);
+};
+
+/** Renders and mixes the arrangement into a buffer. Pure and allocation-free: everything it needs
+    comes in as arguments, so it can run on the audio thread and be unit-tested offline, and offline
+    rendering (OfflineRenderer) runs exactly the same code as playback.
+
+    Each track is rendered into RenderScratch::trackBuffer, scaled by its volume and pan, measured
+    (post-fader peak, into its TrackMixState) and added to the output. Gain changes between calls
+    ramp linearly across the next call's samples, so moving a fader or muting a track doesn't click;
+    a track that isn't heard ramps down once and is then skipped. */
 class ArrangementRenderer
 {
 public:
@@ -76,18 +143,47 @@ public:
     {
         double sampleRate = 44100.0;
         bool metronome = false;
+        /** Which RenderScratch::tracks entry each snapshot track uses (-1 or out of range: none, so no
+            ramp and no peak). Empty means track i uses entry i. The audio engine keeps each track in
+            the same slot across snapshots so its ramp and meter carry over when tracks are added,
+            removed or moved. */
+        std::span<const int> trackSlots{};
     };
 
-    /** Adds `numSamples` samples of the arrangement, starting at `positionBeats`, into channels
-        0 and 1 of `out` (from `startSample`). `source` may be null (renders silence / clicks only).
-        Handles loop wrapping sample-accurately. Returns the playhead position after the block. */
-    static double render(const ArrangementSnapshot& snapshot, const SourceAudio* source, juce::AudioBuffer<float>& out,
-                         int startSample, int numSamples, double positionBeats, const Options& options) noexcept;
+    /** The pan law: dsp::constantPowerBalance, a stereo balance built on the sin/cos constant-power
+        law (the same one GainEffect uses). At the centre both channels are at exactly unity (0 dB).
+        Panning leaves the near channel at unity and fades the opposite one along the constant-power
+        curve scaled to unity at the centre: sqrt(2) * cos((|pan| + 1) * pi/4), so about -5.3 dB at
+        half pan and silent at hard pan. It never boosts, so a centred track at 0 dB plays exactly as
+        its clips. Returns {left gain, right gain}. Any thread. */
+    static std::pair<float, float> panGains(float pan) noexcept;
+
+    /** Linear gain for a track volume in dB: 0 at or below model::TrackMix::minVolumeDb. Any thread. */
+    static float volumeGain(float volumeDb) noexcept;
+
+    /** Adds `numSamples` samples of the mixed arrangement, starting at `positionBeats`, into channels
+        0 and 1 of `out` (from `startSample`; a mono `out` gets the left channel), and stores each
+        track's post-fader peak over the whole call in its TrackMixState. `scratch` must have been
+        prepared. Handles loop wrapping sample-accurately. Returns the playhead position after the
+        block. Real-time safe. */
+    static double render(const ArrangementSnapshot& snapshot, SourceAudioList sources, RenderScratch& scratch,
+                         juce::AudioBuffer<float>& out, int startSample, int numSamples, double positionBeats,
+                         const Options& options) noexcept;
 
 private:
-    /** Renders a stretch with no loop wrap: output sample i is timeline sample t0 + i. */
-    static void renderSegment(const ArrangementSnapshot&, const SourceAudio*, juce::AudioBuffer<float>& out,
-                              int startSample, int numSamples, double t0, const Options&) noexcept;
+    /** render() for at most scratch.trackBuffer's length. */
+    static double renderBlock(const ArrangementSnapshot&, SourceAudioList, RenderScratch&,
+                              juce::AudioBuffer<float>& out, int startSample, int numSamples, double positionBeats,
+                              const Options&) noexcept;
+
+    /** Adds a track's regions for a stretch with no loop wrap: output sample i is timeline sample
+        t0 + i. */
+    static void renderRegions(const ArrangementSnapshot::Track&, SourceAudioList, float* outL, float* outR,
+                              int numSamples, double t0, double sampleRate) noexcept;
+
+    /** Adds metronome clicks for a stretch with no loop wrap. outR may be null. */
+    static void renderMetronome(const ArrangementSnapshot&, float* outL, float* outR, int numSamples, double t0,
+                                double sampleRate) noexcept;
 };
 
 } // namespace gedit::engine

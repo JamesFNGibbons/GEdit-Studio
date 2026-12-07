@@ -50,7 +50,7 @@ juce::int64 OfflineRenderer::getLengthInSamples(const ArrangementSnapshot& snaps
     return static_cast<juce::int64>(std::ceil(renderSeconds(snapshot, settings) * settings.sampleRate - 1.0e-6));
 }
 
-juce::Result OfflineRenderer::render(const ArrangementSnapshot& snapshot, const SourceAudio* source,
+juce::Result OfflineRenderer::render(const ArrangementSnapshot& snapshot, SourceAudioList sources,
                                      const Settings& settings, juce::AudioBuffer<float>& out,
                                      const std::atomic<bool>* cancel, const ProgressCallback& progress)
 {
@@ -76,6 +76,11 @@ juce::Result OfflineRenderer::render(const ArrangementSnapshot& snapshot, const 
     out.setSize(2, numSamples, false, true, false);
     out.clear();
 
+    // A fresh scratch, as the audio callback has when playback starts: every track begins at its
+    // target gain, so the result doesn't depend on what was rendered before.
+    RenderScratch scratch;
+    scratch.prepare(settings.blockSize, static_cast<int>(snapshot.tracks.size()));
+
     const ArrangementRenderer::Options options{settings.sampleRate, settings.metronome};
     auto position = settings.range.start;
     int blocks = 0;
@@ -90,7 +95,7 @@ juce::Result OfflineRenderer::render(const ArrangementSnapshot& snapshot, const 
 
         const int n = juce::jmin(settings.blockSize, numSamples - done);
         // Carry the playhead from block to block exactly as AudioEngine's callback does.
-        position = ArrangementRenderer::render(straight, source, out, done, n, position, options);
+        position = ArrangementRenderer::render(straight, sources, scratch, out, done, n, position, options);
         done += n;
 
         if (progress && (++blocks % progressInterval == 0 || done == numSamples))
@@ -102,9 +107,7 @@ juce::Result OfflineRenderer::render(const ArrangementSnapshot& snapshot, const 
 
 model::BeatRange OfflineRenderer::getArrangementRange(const ArrangementSnapshot& snapshot) noexcept
 {
-    double endSeconds = 0.0;
-    for (const auto& r : snapshot.regions)
-        endSeconds = juce::jmax(endSeconds, r.timelineStartSeconds + (r.sourceEndSeconds - r.sourceStartSeconds));
+    const auto endSeconds = snapshot.getEndSeconds();
 
     if (endSeconds <= 0.0 || snapshot.secondsPerBeat <= 0.0)
         return {};

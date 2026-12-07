@@ -29,6 +29,7 @@
 
 #include "../IO/Detail/TestHelpers.h"
 
+#include <array>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -45,9 +46,16 @@ public:
     using Format = io::AudioExportSettings::Format;
     static constexpr double sourceRate = 48000.0;
 
-    static model::Clip clip(double srcStart, double srcEnd, double startBeats, float gainDb = 0.0f)
+    static const juce::Uuid& sourceId(int index)
+    {
+        static const std::array<juce::Uuid, 2> ids{juce::Uuid(), juce::Uuid()};
+        return ids[static_cast<size_t>(index)];
+    }
+
+    static model::Clip clip(double srcStart, double srcEnd, double startBeats, float gainDb = 0.0f, int source = 0)
     {
         model::Clip c;
+        c.sourceId = sourceId(source);
         c.sourceStartSeconds = srcStart;
         c.sourceEndSeconds = srcEnd;
         c.timelineStartBeats = startBeats;
@@ -55,10 +63,12 @@ public:
         return c;
     }
 
-    /** 120 BPM; clips cover beats 0..4 and 6..10. */
-    static std::shared_ptr<const ArrangementSnapshot> makeSnapshot(float gainDb = 0.0f)
+    /** 120 BPM, one track playing `source`; clips cover beats 0..4 and 6..10. */
+    static std::shared_ptr<const ArrangementSnapshot> makeSnapshot(const juce::File& source, float gainDb = 0.0f)
     {
-        return ArrangementSnapshot::create({clip(0.5, 2.5, 0.0, gainDb), clip(4.0, 6.0, 6.0, gainDb)},
+        model::Track track;
+        track.clips = {clip(0.5, 2.5, 0.0, gainDb), clip(4.0, 6.0, 6.0, gainDb)};
+        return ArrangementSnapshot::create({model::Source{sourceId(0), source, 8.0, 120.0, 0.0}}, {track},
                                            model::BeatGrid(120.0), {});
     }
 
@@ -66,8 +76,7 @@ public:
                               double rate = 0.0, float gainDb = 0.0f) const
     {
         ExportRequest r;
-        r.snapshot = makeSnapshot(gainDb);
-        r.sourceFile = source;
+        r.snapshot = makeSnapshot(source, gainDb);
         r.range = OfflineRenderer::getArrangementRange(*r.snapshot);
         r.settings.format = format;
         r.settings.bitDepth = bitDepth;
@@ -134,7 +143,8 @@ public:
             settings.range = {0.0, 10.0};
             settings.sampleRate = sourceRate;
             juce::AudioBuffer<float> expected;
-            expect(OfflineRenderer::render(*makeSnapshot(), &src, settings, expected).wasOk());
+            const std::vector<const SourceAudio*> sources{&src};
+            expect(OfflineRenderer::render(*makeSnapshot(sourceFile), sources, settings, expected).wasOk());
 
             expectEquals(out.buffer.getNumSamples(), expected.getNumSamples());
             expect(io::maxDifference(out.buffer, 0, expected, 0, expected.getNumSamples()) < 1.0e-7f);
@@ -155,6 +165,68 @@ public:
             expectEquals(out.sourceSampleRate, 44100.0);
             expectEquals(out.buffer.getNumSamples(), 10 * 22050);
             expectEquals(job.getReport()->sampleRate, 44100.0);
+        }
+
+        beginTest("Exports the full multitrack mix");
+        {
+            const auto secondFile = dir.getChild("second.wav");
+            io::AudioExportSettings s;
+            s.bitDepth = 32;
+            expect(io::AudioFileWriter(*formats)
+                       .write(io::makeSines({550.0}, static_cast<int>(8.0 * sourceRate), sourceRate, 0.25f), sourceRate,
+                              s, secondFile)
+                       .wasOk());
+
+            // Track 1 as in makeSnapshot; track 2 plays the second file at -6 dB, panned left; track 3
+            // plays the first file again but is muted.
+            model::Track first, second, muted;
+            first.clips = {clip(0.5, 2.5, 0.0), clip(4.0, 6.0, 6.0)};
+            second.clips = {clip(1.0, 4.0, 2.0, 0.0f, 1)};
+            second.mix.volumeDb = -6.0f;
+            second.mix.pan = -0.5f;
+            muted.clips = {clip(0.0, 5.0, 0.0)};
+            muted.mix.muted = true;
+            const auto snapshot = ArrangementSnapshot::create({model::Source{sourceId(0), sourceFile, 8.0, 120.0, 0.0},
+                                                               model::Source{sourceId(1), secondFile, 8.0, 120.0, 0.0}},
+                                                              {first, second, muted}, model::BeatGrid(120.0), {});
+
+            ExportRequest request;
+            request.snapshot = snapshot;
+            request.range = OfflineRenderer::getArrangementRange(*snapshot);
+            request.settings.bitDepth = 32;
+            request.target = dir.getChild("mix.wav");
+            ExportJob job(*formats, request);
+            core::JobContext context;
+            const auto r = runJob(job, context);
+            expect(r.wasOk(), r.getErrorMessage());
+
+            const auto a = decode(sourceFile), b = decode(secondFile);
+            SourceAudio audioA, audioB;
+            audioA.buffer = a.buffer;
+            audioA.sampleRate = a.sampleRate;
+            audioB.buffer = b.buffer;
+            audioB.sampleRate = b.sampleRate;
+            const std::vector<const SourceAudio*> sources{&audioA, &audioB};
+            OfflineRenderer::Settings settings;
+            settings.range = request.range;
+            settings.sampleRate = sourceRate;
+            juce::AudioBuffer<float> expected;
+            expect(OfflineRenderer::render(*snapshot, sources, settings, expected).wasOk());
+
+            const auto out = decode(request.target);
+            expectEquals(out.buffer.getNumSamples(), expected.getNumSamples());
+            expect(io::maxDifference(out.buffer, 0, expected, 0, expected.getNumSamples()) < 1.0e-7f);
+            expect(io::maxDifference(out.buffer, 1, expected, 1, expected.getNumSamples()) < 1.0e-7f);
+
+            // In the gap of track 1 (beats 4..6) only track 2 plays: -6 dB on the left, less on the right.
+            const int i = 5 * 24000;
+            const auto g = juce::Decibels::decibelsToGain(-6.0f);
+            expectWithinAbsoluteError(out.buffer.getSample(0, i), g * b.buffer.getSample(0, 1 * 48000 + 3 * 24000),
+                                      1.0e-6f);
+            expectWithinAbsoluteError(out.buffer.getSample(1, i),
+                                      g * ArrangementRenderer::panGains(-0.5f).second *
+                                          b.buffer.getSample(1, 1 * 48000 + 3 * 24000),
+                                      1.0e-6f);
         }
 
         beginTest("Normalise brings the peak to the ceiling");
@@ -217,6 +289,12 @@ public:
             auto noSource = makeRequest(juce::File(), target, Format::aiff, 24);
             ExportJob none(*formats, noSource);
             expect(runJob(none, context).failed());
+
+            auto emptyEdit = makeRequest(sourceFile, target, Format::aiff, 24);
+            emptyEdit.snapshot = ArrangementSnapshot::create({}, {}, model::BeatGrid(120.0), {});
+            ExportJob nothing(*formats, emptyEdit);
+            const auto nothingResult = runJob(nothing, context);
+            expect(nothingResult.failed() && nothingResult.getErrorMessage().contains("no track"));
 
             expect(!target.exists());
             expect(!badSettings.getReport()->written);

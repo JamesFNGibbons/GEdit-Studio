@@ -27,6 +27,8 @@
 #include "IO/AudioFileWriter.h"
 
 #include <cmath>
+#include <memory>
+#include <vector>
 
 namespace gedit::engine
 {
@@ -94,7 +96,7 @@ ExportJob::ExportJob(io::AudioFormats& f, ExportRequest r)
 juce::Result ExportJob::run(core::JobContext& context)
 {
     // --- check everything cheap first ---------------------------------------------------------
-    if (request.snapshot == nullptr || request.sourceFile == juce::File())
+    if (request.snapshot == nullptr || request.snapshot->sources.empty())
         return juce::Result::fail("There is no track to export. Load a track first.");
     if (request.target == juce::File())
         return juce::Result::fail("Choose a file to export to.");
@@ -103,38 +105,59 @@ juce::Result ExportJob::run(core::JobContext& context)
     if (request.range.isEmpty() && request.tailSeconds <= 0.0)
         return juce::Result::fail("There is nothing to export: the range is empty.");
 
-    // --- 1. decode the source at the export rate ----------------------------------------------
-    context.setStatus("Reading the source track...");
+    // --- 1. decode the sources at the export rate ---------------------------------------------
     context.setProgress(0.0);
 
-    io::DecodedAudio decoded;
+    const auto& refs = request.snapshot->sources;
+    std::vector<std::shared_ptr<const SourceAudio>> decodedSources(refs.size());
+    std::vector<const SourceAudio*> sources(refs.size(), nullptr);
     const io::AudioDecoder decoder(formats);
-    if (auto r = decoder.decode(request.sourceFile, request.settings.sampleRate, decoded, &context.getCancelFlag());
-        r.failed())
-        return context.isCancelled() ? cancelledResult() : r;
-    if (context.isCancelled())
-        return cancelledResult();
-    context.setProgress(decodeShare);
+    auto rate = request.settings.sampleRate; // 0: the first file's own rate, then every file at that
 
-    SourceAudio source;
-    source.buffer = std::move(decoded.buffer);
-    source.sampleRate = decoded.sampleRate;
+    for (size_t i = 0; i < refs.size(); ++i)
+    {
+        // A file used by several sources is decoded once.
+        for (size_t j = 0; j < i && decodedSources[i] == nullptr; ++j)
+            if (refs[j].file == refs[i].file)
+                decodedSources[i] = decodedSources[j];
+
+        if (decodedSources[i] == nullptr)
+        {
+            context.setStatus("Reading " + refs[i].file.getFileName() + "...");
+            io::DecodedAudio decoded;
+            if (auto r = decoder.decode(refs[i].file, rate, decoded, &context.getCancelFlag()); r.failed())
+                return context.isCancelled() ? cancelledResult() : r;
+            if (context.isCancelled())
+                return cancelledResult();
+
+            auto audio = std::make_shared<SourceAudio>();
+            audio->buffer = std::move(decoded.buffer);
+            audio->sampleRate = decoded.sampleRate;
+            rate = audio->sampleRate;
+            decodedSources[i] = std::move(audio);
+        }
+
+        sources[i] = decodedSources[i].get();
+        context.setProgress(decodeShare * static_cast<double>(i + 1) / static_cast<double>(refs.size()));
+    }
 
     // --- 2. render ------------------------------------------------------------------------------
     context.setStatus("Rendering...");
     OfflineRenderer::Settings renderSettings;
     renderSettings.range = request.range;
     renderSettings.tailSeconds = request.tailSeconds;
-    renderSettings.sampleRate = source.sampleRate;
+    renderSettings.sampleRate = rate;
 
     juce::AudioBuffer<float> rendered;
-    if (auto r = OfflineRenderer::render(*request.snapshot, &source, renderSettings, rendered, &context.getCancelFlag(),
+    if (auto r = OfflineRenderer::render(*request.snapshot, sources, renderSettings, rendered, &context.getCancelFlag(),
                                          [&context](double p)
                                          { context.setProgress(decodeShare + p * (renderShare - decodeShare)); });
         r.failed())
         return r;
 
-    source.buffer.setSize(0, 0); // free the decoded track before writing
+    // Free the decoded sources before writing.
+    sources.clear();
+    decodedSources.clear();
 
     // --- 3. levels ------------------------------------------------------------------------------
     report->file = request.target;

@@ -25,6 +25,7 @@
 #include "Core/Jobs/Job.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <vector>
@@ -41,21 +42,28 @@ public:
     static constexpr double sourceRate = 48000.0;
 
     /** 30 s of reproducible stereo noise at 48 kHz. */
-    static SourceAudio makeSource()
+    static SourceAudio makeSource(int seed = 1234)
     {
         SourceAudio s;
         s.sampleRate = sourceRate;
         s.buffer.setSize(2, static_cast<int>(30.0 * sourceRate));
-        juce::Random random(1234);
+        juce::Random random(seed);
         for (int ch = 0; ch < 2; ++ch)
             for (int i = 0; i < s.buffer.getNumSamples(); ++i)
                 s.buffer.setSample(ch, i, random.nextFloat() * 1.6f - 0.8f);
         return s;
     }
 
-    static model::Clip clip(double srcStart, double srcEnd, double startBeats, float gainDb = 0.0f)
+    static const juce::Uuid& sourceId(int index)
+    {
+        static const std::array<juce::Uuid, 2> ids{juce::Uuid(), juce::Uuid()};
+        return ids[static_cast<size_t>(index)];
+    }
+
+    static model::Clip clip(double srcStart, double srcEnd, double startBeats, float gainDb = 0.0f, int source = 0)
     {
         model::Clip c;
+        c.sourceId = sourceId(source);
         c.sourceStartSeconds = srcStart;
         c.sourceEndSeconds = srcEnd;
         c.timelineStartBeats = startBeats;
@@ -63,29 +71,47 @@ public:
         return c;
     }
 
-    /** Cuts, gains, a gap and a seamless split; ends at beat 28. */
+    static model::Track track(std::vector<model::Clip> clips, float volumeDb = 0.0f, float pan = 0.0f,
+                              bool muted = false)
+    {
+        model::Track t;
+        t.clips = std::move(clips);
+        t.mix.volumeDb = volumeDb;
+        t.mix.pan = pan;
+        t.mix.muted = muted;
+        return t;
+    }
+
+    /** Three tracks; ends at beat 28. Track 1: cuts, gains, a gap and a seamless split, from source 0
+        (the only track playing from beat 0 to 8). Track 2: source 1, turned down and panned, beats
+        8..16. Track 3: muted. */
     static std::shared_ptr<const ArrangementSnapshot> makeSnapshot(model::LoopRegion loop = {})
     {
-        const std::vector<model::Clip> clips{clip(2.0, 6.0, 0.0), clip(10.0, 12.0, 8.0, -3.0f),
-                                             clip(6.0, 8.0, 16.0, 2.0f), clip(20.0, 22.0, 20.0),
-                                             clip(22.0, 24.0, 24.0)};
-        return ArrangementSnapshot::create(clips, model::BeatGrid(120.0), loop);
+        const std::vector<model::Track> tracks{
+            track({clip(2.0, 6.0, 0.0), clip(10.0, 12.0, 8.0, -3.0f), clip(6.0, 8.0, 16.0, 2.0f),
+                   clip(20.0, 22.0, 20.0), clip(22.0, 24.0, 24.0)}),
+            track({clip(1.0, 5.0, 8.0, 0.0f, 1)}, -4.0f, 0.3f), track({clip(0.0, 4.0, 10.0)}, 0.0f, 0.0f, true)};
+        const std::vector<model::Source> sources{{sourceId(0), juce::File(), 30.0, 120.0, 0.0},
+                                                 {sourceId(1), juce::File(), 30.0, 120.0, 0.0}};
+        return ArrangementSnapshot::create(sources, tracks, model::BeatGrid(120.0), loop);
     }
 
     /** What AudioEngine's audio callback produces: blocks rendered into a cleared mix buffer with
-        the playhead carried from one block to the next. */
-    static juce::AudioBuffer<float> renderRealTime(const ArrangementSnapshot& snapshot, const SourceAudio& source,
+        the playhead carried from one block to the next, with one scratch for the whole run. */
+    static juce::AudioBuffer<float> renderRealTime(const ArrangementSnapshot& snapshot, SourceAudioList sources,
                                                    double sampleRate, double fromBeats, int numSamples, int blockSize)
     {
         juce::AudioBuffer<float> out(2, numSamples), mix(2, blockSize);
         out.clear();
+        RenderScratch scratch;
+        scratch.prepare(blockSize, 256);
         const ArrangementRenderer::Options options{sampleRate, false};
         auto position = fromBeats;
         for (int done = 0; done < numSamples;)
         {
             const int n = juce::jmin(blockSize, numSamples - done);
             mix.clear(0, n);
-            position = ArrangementRenderer::render(snapshot, &source, mix, 0, n, position, options);
+            position = ArrangementRenderer::render(snapshot, sources, scratch, mix, 0, n, position, options);
             for (int ch = 0; ch < 2; ++ch)
                 out.copyFrom(ch, done, mix, ch, 0, n);
             done += n;
@@ -129,6 +155,8 @@ public:
     void runTest() override
     {
         const auto source = makeSource();
+        const auto secondSource = makeSource(5678);
+        const std::vector<const SourceAudio*> sources{&source, &secondSource};
         const auto snapshot = makeSnapshot();
 
         beginTest("Whole-arrangement range runs from bar 1 to the end of the last clip");
@@ -139,19 +167,50 @@ public:
             expect(OfflineRenderer::getArrangementRange(*makeSnapshotWithoutClips()).isEmpty());
         }
 
+        beginTest("Renders the full mix: every audible track, with its volume and pan");
+        {
+            // Beats 8..16: track 1 (clip 10..12 s at -3 dB, from beat 8 to 12) plus track 2 (source 1
+            // from 1 s, -4 dB, panned right 0.3). Check mid-clip, away from the fades.
+            const model::BeatRange range{8.0, 16.0};
+            juce::AudioBuffer<float> offline;
+            expect(OfflineRenderer::render(*snapshot, sources, settingsFor(range, sourceRate), offline).wasOk());
+
+            const auto clipGain = juce::Decibels::decibelsToGain(-3.0f);
+            const auto trackGain = juce::Decibels::decibelsToGain(-4.0f);
+            const auto [panLeft, panRight] = ArrangementRenderer::panGains(0.3f);
+            for (const int i : {1000, 50000, 90000})
+            {
+                const auto expectedLeft = clipGain * source.buffer.getSample(0, 10 * 48000 + i) +
+                                          trackGain * panLeft * secondSource.buffer.getSample(0, 48000 + i);
+                const auto expectedRight = clipGain * source.buffer.getSample(1, 10 * 48000 + i) +
+                                           trackGain * panRight * secondSource.buffer.getSample(1, 48000 + i);
+                expectWithinAbsoluteError(offline.getSample(0, i), expectedLeft, 1.0e-6f);
+                expectWithinAbsoluteError(offline.getSample(1, i), expectedRight, 1.0e-6f);
+            }
+
+            // The muted track (beats 10..18) isn't heard: beats 16..18 hold only track 1's clip.
+            juce::AudioBuffer<float> withoutMuted;
+            const std::vector<const SourceAudio*> noSecond{&source, nullptr};
+            expect(OfflineRenderer::render(*snapshot, noSecond, settingsFor({16.0, 18.0}, sourceRate), withoutMuted)
+                       .wasOk());
+            const auto clip3Gain = juce::Decibels::decibelsToGain(2.0f);
+            expectWithinAbsoluteError(withoutMuted.getSample(0, 20000),
+                                      clip3Gain * source.buffer.getSample(0, 6 * 48000 + 20000), 1.0e-6f);
+        }
+
         beginTest("Matches the real-time render path sample for sample");
         {
             for (const auto rate : {48000.0, 44100.0}) // same rate as the source, and resampled
             {
                 const auto range = OfflineRenderer::getArrangementRange(*snapshot);
                 juce::AudioBuffer<float> offline;
-                expect(OfflineRenderer::render(*snapshot, &source, settingsFor(range, rate), offline).wasOk());
+                expect(OfflineRenderer::render(*snapshot, sources, settingsFor(range, rate), offline).wasOk());
 
                 const auto expectedLength = static_cast<int>(std::ceil(28.0 * 0.5 * rate - 1.0e-6));
                 expectEquals(offline.getNumSamples(), expectedLength);
                 expect(OfflineRenderer::getPeak(offline) > 0.5f);
 
-                const auto realTime = renderRealTime(*snapshot, source, rate, 0.0, expectedLength, 512);
+                const auto realTime = renderRealTime(*snapshot, sources, rate, 0.0, expectedLength, 512);
                 expectEquals(countDifferences(offline, realTime), 0, "rate " + juce::String(rate));
             }
         }
@@ -161,8 +220,8 @@ public:
             auto settings = settingsFor(OfflineRenderer::getArrangementRange(*snapshot), sourceRate);
             settings.blockSize = 4096;
             juce::AudioBuffer<float> offline;
-            expect(OfflineRenderer::render(*snapshot, &source, settings, offline).wasOk());
-            const auto realTime = renderRealTime(*snapshot, source, sourceRate, 0.0, offline.getNumSamples(), 480);
+            expect(OfflineRenderer::render(*snapshot, sources, settings, offline).wasOk());
+            const auto realTime = renderRealTime(*snapshot, sources, sourceRate, 0.0, offline.getNumSamples(), 480);
             expect(maxDifference(offline, realTime) < 1.0e-5f);
         }
 
@@ -174,16 +233,16 @@ public:
             expect(loopRange.has_value());
 
             juce::AudioBuffer<float> offline;
-            expect(OfflineRenderer::render(*looped, &source, settingsFor(*loopRange, sourceRate), offline).wasOk());
+            expect(OfflineRenderer::render(*looped, sources, settingsFor(*loopRange, sourceRate), offline).wasOk());
             expectEquals(offline.getNumSamples(), 96000);
-            const auto straight = renderRealTime(*snapshot, source, sourceRate, 4.0, 96000, 512);
+            const auto straight = renderRealTime(*snapshot, sources, sourceRate, 4.0, 96000, 512);
             expectEquals(countDifferences(offline, straight), 0);
 
             // The whole arrangement with looping on still plays straight through.
             juce::AudioBuffer<float> whole, wholeNoLoop;
             const auto range = OfflineRenderer::getArrangementRange(*looped);
-            expect(OfflineRenderer::render(*looped, &source, settingsFor(range, sourceRate), whole).wasOk());
-            expect(OfflineRenderer::render(*snapshot, &source, settingsFor(range, sourceRate), wholeNoLoop).wasOk());
+            expect(OfflineRenderer::render(*looped, sources, settingsFor(range, sourceRate), whole).wasOk());
+            expect(OfflineRenderer::render(*snapshot, sources, settingsFor(range, sourceRate), wholeNoLoop).wasOk());
             expectEquals(countDifferences(whole, wholeNoLoop), 0);
 
             expect(!OfflineRenderer::getLoopRange(*makeSnapshot({{4.0, 4.0}, true})).has_value());
@@ -193,9 +252,9 @@ public:
         {
             const model::BeatRange range{1.5, 3.25};
             juce::AudioBuffer<float> offline;
-            expect(OfflineRenderer::render(*snapshot, &source, settingsFor(range, sourceRate), offline).wasOk());
+            expect(OfflineRenderer::render(*snapshot, sources, settingsFor(range, sourceRate), offline).wasOk());
             expectEquals(offline.getNumSamples(), 42000);
-            const auto realTime = renderRealTime(*snapshot, source, sourceRate, 1.5, 42000, 512);
+            const auto realTime = renderRealTime(*snapshot, sources, sourceRate, 1.5, 42000, 512);
             expectEquals(countDifferences(offline, realTime), 0);
             // Beat 1.5 is 0.75 s into the first clip (source 2 s): no fade, the source plays as is.
             expectWithinAbsoluteError(offline.getSample(0, 0), source.buffer.getSample(0, 2 * 48000 + 36000), 1.0e-7f);
@@ -205,7 +264,7 @@ public:
         {
             const model::BeatRange range{16.0, 28.0};
             juce::AudioBuffer<float> offline;
-            expect(OfflineRenderer::render(*snapshot, &source, settingsFor(range, sourceRate, 1.0), offline).wasOk());
+            expect(OfflineRenderer::render(*snapshot, sources, settingsFor(range, sourceRate, 1.0), offline).wasOk());
             expectEquals(offline.getNumSamples(), 12 * 24000 + 48000);
             expectEquals(offline.getMagnitude(12 * 24000, 48000), 0.0f);
             expect(offline.getMagnitude(0, 12 * 24000) > 0.1f);
@@ -214,21 +273,21 @@ public:
         beginTest("Bad ranges fail with a message and leave no audio");
         {
             juce::AudioBuffer<float> out(2, 10);
-            auto r = OfflineRenderer::render(*snapshot, &source, settingsFor({4.0, 4.0}, sourceRate), out);
+            auto r = OfflineRenderer::render(*snapshot, sources, settingsFor({4.0, 4.0}, sourceRate), out);
             expect(r.failed() && r.getErrorMessage().isNotEmpty());
             expectEquals(out.getNumSamples(), 0);
 
             const auto tooLongBeats = OfflineRenderer::maxLengthSeconds / 0.5 + 10.0;
-            r = OfflineRenderer::render(*snapshot, &source, settingsFor({0.0, tooLongBeats}, sourceRate), out);
+            r = OfflineRenderer::render(*snapshot, sources, settingsFor({0.0, tooLongBeats}, sourceRate), out);
             expect(r.failed());
-            r = OfflineRenderer::render(*snapshot, &source, settingsFor({0.0, 4.0}, 0.0), out);
+            r = OfflineRenderer::render(*snapshot, sources, settingsFor({0.0, 4.0}, 0.0), out);
             expect(r.failed());
         }
 
         beginTest("No source renders silence");
         {
             juce::AudioBuffer<float> out;
-            expect(OfflineRenderer::render(*snapshot, nullptr, settingsFor({0.0, 4.0}, sourceRate), out).wasOk());
+            expect(OfflineRenderer::render(*snapshot, {}, settingsFor({0.0, 4.0}, sourceRate), out).wasOk());
             expectEquals(out.getNumSamples(), 96000);
             expectEquals(OfflineRenderer::getPeak(out), 0.0f);
         }
@@ -237,7 +296,7 @@ public:
         {
             std::vector<double> progress;
             juce::AudioBuffer<float> out;
-            expect(OfflineRenderer::render(*snapshot, &source, settingsFor({0.0, 28.0}, sourceRate), out, nullptr,
+            expect(OfflineRenderer::render(*snapshot, sources, settingsFor({0.0, 28.0}, sourceRate), out, nullptr,
                                            [&](double p) { progress.push_back(p); })
                        .wasOk());
             expect(progress.size() > 2);
@@ -249,13 +308,13 @@ public:
         {
             std::atomic<bool> cancel{true};
             juce::AudioBuffer<float> out;
-            auto r = OfflineRenderer::render(*snapshot, &source, settingsFor({0.0, 28.0}, sourceRate), out, &cancel);
+            auto r = OfflineRenderer::render(*snapshot, sources, settingsFor({0.0, 28.0}, sourceRate), out, &cancel);
             expect(core::Job::isCancelledResult(r));
             expectEquals(out.getNumSamples(), 0);
 
             cancel = false;
             int calls = 0;
-            r = OfflineRenderer::render(*snapshot, &source, settingsFor({0.0, 28.0}, sourceRate), out, &cancel,
+            r = OfflineRenderer::render(*snapshot, sources, settingsFor({0.0, 28.0}, sourceRate), out, &cancel,
                                         [&](double)
                                         {
                                             ++calls;
@@ -300,7 +359,7 @@ public:
 
     static std::shared_ptr<const ArrangementSnapshot> makeSnapshotWithoutClips()
     {
-        return ArrangementSnapshot::create({}, model::BeatGrid(120.0), {});
+        return ArrangementSnapshot::create({}, {model::Track{}}, model::BeatGrid(120.0), {});
     }
 };
 

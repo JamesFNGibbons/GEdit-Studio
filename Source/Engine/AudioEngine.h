@@ -37,6 +37,11 @@ namespace gedit::engine
 
 /** Plays the Edit's arrangement through the audio device, plus browser previews and a metronome.
 
+    Every track is mixed with its volume, pan (see ArrangementRenderer::panGains), mute and solo;
+    mixer changes ramp over one audio block so they don't click. Each source file is decoded into
+    memory at the device rate; the engine keeps that audio for as long as the edit's undo history
+    could bring a removed track back, so undo and redo play straight away.
+
     Public API is the contract the UI relies on: all methods are called from the message thread
     unless noted. Positions are timeline beats (0 = bar 1). */
 class AudioEngine : private model::Edit::Listener
@@ -57,8 +62,9 @@ public:
 
     /** Decode `file` and add it to the edit on a new track (Edit::addTrackWithFile, undoable). Bar 1 of
         the file lands on `downbeatAtBeats` if given, otherwise on the first bar line it fits. Into an
-        empty edit this behaves like loadSource but keeps undo history. On success `newTrackId` (if
-        given) receives the track's id. Message thread. */
+        empty edit this behaves like loadSource (stops and moves to beat 0) but keeps undo history;
+        otherwise playback carries on. On success `newTrackId` (if given) receives the track's id. On
+        failure nothing changes and the message names the file. Message thread. */
     juce::Result addTrackFromFile(const juce::File& file, std::optional<double> downbeatAtBeats = std::nullopt,
                                   std::optional<int> insertIndex = std::nullopt, juce::Uuid* newTrackId = nullptr);
 
@@ -85,8 +91,10 @@ public:
 
     /** Output peak level for meters, 0..1 (linear), decaying. channel 0 = left, 1 = right. */
     float getOutputLevel(int channel) const noexcept;
-    /** A track's post-fader peak level for meters, 0..1 (linear), decaying. 0 for unknown tracks
-        and for tracks that aren't heard. channel 0 = left, 1 = right. Any thread. */
+    /** A track's post-fader (after volume and pan) peak level for meters, linear (1 = 0 dBFS; it can
+        go above 1 when a track is turned up), decaying like getOutputLevel. 0 for unknown tracks,
+        for tracks that aren't heard (muted, or not soloed while another track is) and while the
+        device is stopped. channel 0 = left, 1 = right. Any thread except the audio thread. */
     float getTrackLevel(const juce::Uuid& trackId, int channel) const noexcept;
     /** Audio callback CPU load, 0..1. */
     double getCpuUsage() const;

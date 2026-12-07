@@ -37,8 +37,8 @@ namespace gedit::engine
 /** Renders the arrangement to a buffer in one go, as fast as the CPU allows (for export).
 
     It drives the same ArrangementRenderer the audio callback uses, block by block and with the
-    playhead carried from block to block exactly as AudioEngine does, so an export sounds identical
-    to playback: rendered with the same block size and sample rate the result matches the real-time
+    playhead carried from block to block exactly as AudioEngine does, so an export (the full
+    multitrack mix, with every track's volume, pan, mute and solo) sounds identical to playback: rendered with the same block size and sample rate the result matches the real-time
     output sample for sample. The one deliberate difference is that the loop brace is ignored: an
     export plays straight through its range instead of wrapping.
 
@@ -58,8 +58,8 @@ public:
         /** Extra time rendered after the range (for effect tails), in seconds. */
         double tailSeconds = 0.0;
         /** Rate of the rendered buffer. When it equals the source audio's rate (the usual case:
-            ExportJob decodes the source at this rate, as AudioEngine does for the device rate)
-            the source is played sample for sample. */
+            ExportJob decodes the sources at this rate, as AudioEngine does for the device rate)
+            the sources are played sample for sample. */
         double sampleRate = 44100.0;
         /** Include the metronome clicks (off for exports). */
         bool metronome = false;
@@ -78,20 +78,21 @@ public:
     static constexpr float defaultCeilingDb = -0.3f;
 
     /** Renders `settings.range` (plus the tail) of `snapshot` into `out`, which is resized to two
-        channels and getLengthInSamples() samples. `source` may be null (silence).
+        channels and getLengthInSamples() samples. `sources` is indexed like snapshot.sources; a
+        missing or null entry plays silence.
 
         Checks `cancel` (if given) between blocks and returns core::Job::cancelledResult() as soon
         as it is set. Fails with a user-readable message for an empty or over-long range or bad
         settings; `out` is then left empty. Any thread except the audio thread. */
-    static juce::Result render(const ArrangementSnapshot& snapshot, const SourceAudio* source, const Settings& settings,
+    static juce::Result render(const ArrangementSnapshot& snapshot, SourceAudioList sources, const Settings& settings,
                                juce::AudioBuffer<float>& out, const std::atomic<bool>* cancel = nullptr,
                                const ProgressCallback& progress = {});
 
     /** Number of samples render() produces for these settings. Any thread. */
     static juce::int64 getLengthInSamples(const ArrangementSnapshot& snapshot, const Settings& settings) noexcept;
 
-    /** The whole arrangement: from beat 0 to the end of the last clip (empty if there are no
-        clips). Any thread. */
+    /** The whole arrangement: from beat 0 to the end of the last clip on any track (empty if
+        there are no clips). Any thread. */
     static model::BeatRange getArrangementRange(const ArrangementSnapshot& snapshot) noexcept;
 
     /** The loop brace's range if it is non-empty (whether or not looping is switched on).
