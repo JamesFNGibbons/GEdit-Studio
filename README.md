@@ -51,11 +51,15 @@ The layout follows Ableton Live's arrangement view:
   position, play/stop/loop, loop start/length, follow, CPU and output meter
 - **Browser** (left): places, folder tree, search (⌘F), drag files onto the arrangement or double-click
   to load (into an edit that already has audio, the file is added as a new track). Turn on the headphones toggle to preview files when you select them (Space or Esc stops a preview)
+- **Overview** (top, ⌘⌥O): the rendered mix, from the same renderer as playback and export, lined up with
+  the arrangement's timeline and zoom. Coloured by frequency (red lows, green mids, blue highs) with a red line
+  on every bar's first beat (brighter on 4/8/16-bar phrases), so you can check the edit is in time throughout.
+  Drag the bar below it to change its height
 - **Arrangement**: bar ruler with loop brace, stacked audio tracks with coloured clips and waveforms, a header per
   track on the right (name, colour, track activator, solo, volume, pan, meter), min:sec ruler
 - **Clip detail** (bottom): clip name, colour and gain; sample BPM, region, "Set 1.1.1" and nudge;
   a zoomable sample editor with draggable region handles and a 1.1.1 grid marker
-- **Mixer** (bottom, ⌘⌥M, in place of the clip detail): a channel strip per track (fader, pan, activator, solo,
+- **Mixer** (bottom, Tab or ⌘⌥M, in place of the clip detail): a channel strip per track (fader, pan, activator, solo,
   meter) and the master output meter
 - **Status bar**: explains whatever control is under the mouse
 
@@ -89,7 +93,7 @@ The layout follows Ableton Live's arrangement view:
 | Quantise on/off | ⌘4 |
 | Undo / redo | ⌘Z / ⌘⇧Z |
 | Zoom in / out / fit | = / - / ⇧Z |
-| Toggle browser / clip detail / mixer | ⌘⌥B / ⌘⌥L / ⌘⌥M |
+| Toggle browser / clip detail / mixer / overview | ⌘⌥B / ⌘⌥L / Tab or ⌘⌥M / ⌘⌥O |
 | Follow playhead / metronome | ⌘⇧F / ⌘⇧M |
 | Taller / shorter waveforms, reset | ⌘⌥= / ⌘⌥- / ⌘⌥0 (or ⌘⌥+scroll) |
 | Track height | Drag a track's bottom edge or ⌥+scroll over it (double-click the edge to reset); ⌘⌥H fits the tracks into the view |

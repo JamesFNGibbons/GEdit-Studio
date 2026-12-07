@@ -1240,14 +1240,16 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             info.setActive(hasSelectedTracks);
             break;
         case cmdToggleMixer:
-            info.setInfo("Mixer", "Show the mixer in place of the clip detail view", "View", 0);
+            info.setInfo("Mixer", "Show the mixer in place of the clip detail view (Tab switches between them)", "View",
+                         0);
             info.setTicked(mixerVisible);
+            info.addDefaultKeypress(juce::KeyPress::tabKey, 0);
             info.addDefaultKeypress('m', cmd | MK::altModifier);
             break;
         case cmdToggleOverview:
             info.setInfo("Show Overview",
-                         "Show the overview of the whole mix above the arrangement (coloured by frequency, "
-                         "with the bar grid, playhead and the part in view)",
+                         "Show the rendered mix above the arrangement, lined up with its timeline and zoom "
+                         "(coloured by frequency, with the bar grid and playhead)",
                          "View", 0);
             info.setTicked(overviewVisible);
             info.addDefaultKeypress('o', cmd | MK::altModifier); // as in Ableton Live
