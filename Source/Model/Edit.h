@@ -72,6 +72,21 @@ public:
         virtual void editChanged() = 0;
     };
 
+    /** Everything a project file stores: the source, grid, arrangement and loop.
+        Compare two of these to tell whether the edit has changed since it was saved. */
+    struct ProjectState
+    {
+        juce::File sourceFile;
+        double sourceLengthSeconds = 0.0;
+        BeatGrid grid;
+        std::vector<Clip> clips;
+        LoopRegion loop;
+
+        JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // exact compare is intended (change detection)
+        bool operator==(const ProjectState&) const = default;
+        JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+    };
+
     Edit() = default;
 
     void addListener(Listener* l) { listeners.add(l); }
@@ -84,6 +99,14 @@ public:
     const juce::File& getSourceFile() const noexcept { return sourceFile; }
     double getSourceLengthSeconds() const noexcept { return sourceLengthSeconds; }
     bool hasSource() const noexcept { return sourceLengthSeconds > 0.0; }
+
+    // --- project ------------------------------------------------------------------------------
+    /** The current state, for saving. Message thread. */
+    ProjectState getProjectState() const;
+
+    /** Replace everything with a loaded project: clears undo history and notifies listeners.
+        Clips are sorted; the caller is responsible for the source audio. Message thread. */
+    void loadProjectState(const ProjectState& project);
 
     // --- grid ---------------------------------------------------------------------------------
     const BeatGrid& getBeatGrid() const noexcept { return state.grid; }

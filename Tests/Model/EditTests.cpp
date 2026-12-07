@@ -40,6 +40,26 @@ public:
 
     void runTest() override
     {
+        beginTest("Project state round-trips and tracks changes");
+        {
+            Edit e;
+            load(e);
+            e.setBpm(124.0);
+            e.splitAt(8.0);
+            const auto saved = e.getProjectState();
+
+            Edit other;
+            other.loadProjectState(saved);
+            expect(other.getProjectState() == saved);
+            expect(!other.getUndoManager().canUndo());
+            expectEquals(other.getClips().size(), static_cast<size_t>(2));
+
+            e.setClipGain(e.getClips().front().id, -3.0f);
+            expect(!(e.getProjectState() == saved));
+            e.undo();
+            expect(e.getProjectState() == saved);
+        }
+
         beginTest("New source gives one full-length clip");
         {
             Edit e;

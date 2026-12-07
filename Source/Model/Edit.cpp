@@ -149,6 +149,26 @@ void Edit::setSource(const juce::File& file, double lengthSeconds)
     notify();
 }
 
+Edit::ProjectState Edit::getProjectState() const
+{
+    return {sourceFile, sourceLengthSeconds, state.grid, state.clips, state.loop};
+}
+
+void Edit::loadProjectState(const ProjectState& project)
+{
+    sourceFile = project.sourceFile;
+    sourceLengthSeconds = juce::jmax(0.0, project.sourceLengthSeconds);
+
+    state = {};
+    state.grid = project.grid;
+    state.clips = project.clips;
+    state.loop = project.loop;
+    sortClips(state.clips);
+
+    undoManager.clearUndoHistory();
+    notify();
+}
+
 void Edit::resetToSingleClip()
 {
     modify("Reset Arrangement",
