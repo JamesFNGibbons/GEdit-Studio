@@ -105,6 +105,10 @@ if(GEDIT_BUILD_TESTS)
 
     file(GLOB_RECURSE GEDIT_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/*.cpp)
     target_sources(GEditTests PRIVATE ${GEDIT_TEST_SOURCES})
+    # The tests don't link the whole ui layer (it would compile every view into the runner);
+    # UI classes with logic worth testing are added one by one.
+    file(GLOB GEDIT_TESTED_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Sections/*.cpp)
+    target_sources(GEditTests PRIVATE ${GEDIT_TESTED_UI_SOURCES})
 
     target_link_libraries(GEditTests
         PRIVATE

@@ -131,6 +131,22 @@ constexpr int mixerMeterBarWidth = 5; // each of the L and R bars
 constexpr int mixerClipHeight = 4;
 constexpr int mixerReadoutHeight = 14;
 
+// --- Sections ------------------------------------------------------------------------------------
+// The section switcher in the control bar (UI/Sections/SectionSwitcher) and the "coming soon" panels
+// shown for sections that aren't built yet (UI/Sections/ComingSoonPanel).
+inline const juce::Colour sectionSwitcherTrough{0xff1b1d21}; // behind the segments
+inline const juce::Colour comingSoonBackground{0xff1a1c20};
+inline const juce::Colour comingSoonWave{0x0cffffff};  // the faint waveform behind the text
+inline const juce::Colour comingSoonBadge{0x26ffa53d}; // "Coming soon" pill fill (accent, faint)
+constexpr int sectionSegmentWidth = 54;                // one segment of the full switcher
+constexpr int sectionSwitcherCompactWidth = 86;        // the menu button used when space is short
+constexpr float sectionSwitcherFontHeight = 11.5f;
+constexpr float comingSoonTitleHeight = 30.0f;
+constexpr float comingSoonTextHeight = 14.0f;
+constexpr float comingSoonBadgeHeight = 10.5f;
+constexpr int comingSoonButtonWidth = 136;
+constexpr int comingSoonButtonHeight = 26;
+
 inline juce::Font font(float height = 13.0f, bool bold = false)
 {
     return juce::Font(juce::FontOptions(height, bold ? juce::Font::bold : juce::Font::plain));

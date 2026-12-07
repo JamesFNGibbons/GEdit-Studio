@@ -74,20 +74,38 @@ private:
 };
 
 // =============================================================================================
+/** The Studio section's container. Its panels are MainComponent members; it only hosts them and
+    asks for a layout when resized. */
+class MainComponent::StudioPanel : public juce::Component
+{
+public:
+    std::function<void()> onResized;
+    void resized() override
+    {
+        if (onResized)
+            onResized();
+    }
+};
+
+// =============================================================================================
 MainComponent::MainComponent()
 {
     setLookAndFeel(&lookAndFeel);
     juce::LookAndFeel::setDefaultLookAndFeel(&lookAndFeel);
 
-    for (auto* c : std::initializer_list<juce::Component*>{&controlBar, &browser, &arrangement, &detail, &statusBar})
+    studioPanel = std::make_unique<StudioPanel>();
+    studioPanel->onResized = [this] { layoutStudio(); };
+    for (auto* c : std::initializer_list<juce::Component*>{&controlBar, &sections, &statusBar})
         addAndMakeVisible(c);
-    addChildComponent(mixer);
+    for (auto* c : std::initializer_list<juce::Component*>{&browser, &arrangement, &detail})
+        studioPanel->addAndMakeVisible(c);
+    studioPanel->addChildComponent(mixer);
 
     overviewVisible = settings.getBool(overviewVisibleKey, true);
     overviewHeight = juce::jmax(overviewMinimumHeight, settings.getInt(overviewHeightKey, ui::theme::overviewHeight));
     overview.setVisible(overviewVisible);
-    addChildComponent(overview);
-    addChildComponent(overviewHeader);
+    studioPanel->addChildComponent(overview);
+    studioPanel->addChildComponent(overviewHeader);
     overviewHeader.onModeChosen = [this](bool follow) { setOverviewFollows(follow); };
     overview.getVisibleRange = [this] { return std::optional<model::BeatRange>(arrangement.getVisibleRange()); };
     // The overview follows the arrangement's zoom and scroll; gestures over it go to the arrangement.
@@ -108,9 +126,9 @@ MainComponent::MainComponent()
     browserDivider = std::make_unique<Divider>(true);
     detailDivider = std::make_unique<Divider>(false);
     overviewDivider = std::make_unique<Divider>(false);
-    addAndMakeVisible(*browserDivider);
-    addAndMakeVisible(*detailDivider);
-    addChildComponent(*overviewDivider);
+    studioPanel->addAndMakeVisible(*browserDivider);
+    studioPanel->addAndMakeVisible(*detailDivider);
+    studioPanel->addChildComponent(*overviewDivider);
 
     // Drag the bar under the overview to resize it; double-click it for the default height.
     overviewDivider->onDragStart = [this] { panelSizeAtDragStart = overviewHeight; };
@@ -142,6 +160,18 @@ MainComponent::MainComponent()
             juce::jlimit(minimum, juce::jmax(minimum, getHeight() / 2), panelSizeAtDragStart - dy);
         resized();
     };
+
+    // Sections: Studio is today's whole layout; the rest show placeholders until they're built.
+    // The last section shown comes back on the next launch.
+    sections.setPanel(ui::Section::studio, *studioPanel);
+    sections.onSectionRequested = [this](ui::Section s) { showSection(s); };
+    controlBar.onSectionChosen = [this](ui::Section s) { showSection(s); };
+    {
+        const auto saved = ui::sectionFromId(settings.getString(sectionKey, {}));
+        const auto section = saved.value_or(ui::Section::studio);
+        sections.setSection(section);
+        controlBar.setSection(section);
+    }
 
     controlBar.onPlay = [this] { play(true); };
     controlBar.onStop = [this] { stop(); };
@@ -191,6 +221,31 @@ MainComponent::~MainComponent()
     setLookAndFeel(nullptr);
 }
 
+// --- sections -------------------------------------------------------------------------------
+void MainComponent::showSection(ui::Section section)
+{
+    if (section != sections.getSection())
+    {
+        sections.setSection(section);
+        settings.setString(sectionKey, ui::getSectionInfo(section).id);
+    }
+    controlBar.setSection(section);
+
+    // Keyboard focus may have been inside a panel that's now hidden; keep shortcuts working.
+    if (auto* focused = juce::Component::getCurrentlyFocusedComponent(); focused == nullptr || !focused->isShowing())
+        grabKeyboardFocus();
+
+    commandManager.commandStatusChanged();
+}
+
+bool MainComponent::showStudio()
+{
+    if (sections.getSection() == ui::Section::studio)
+        return false;
+    showSection(ui::Section::studio);
+    return true;
+}
+
 // --- layout ---------------------------------------------------------------------------------
 void MainComponent::paint(juce::Graphics& g) { g.fillAll(ui::theme::background); }
 
@@ -207,7 +262,15 @@ void MainComponent::resized()
     auto area = getLocalBounds();
     controlBar.setBounds(area.removeFromTop(ui::theme::controlBarHeight));
     statusBar.setBounds(area.removeFromBottom(ui::theme::statusBarHeight));
+    sections.setBounds(area);
+    // The Studio panel lays itself out when resized, but the view toggles change its layout
+    // without changing its size.
+    layoutStudio();
+}
 
+void MainComponent::layoutStudio()
+{
+    auto area = studioPanel->getLocalBounds();
     area.reduce(ui::theme::panelGap, ui::theme::panelGap);
 
     // The browser runs the full height on the left.
@@ -1078,6 +1141,8 @@ void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
                        cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,         cmdWaveZoomIn,
                        cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise, cmdInsertTrack,
                        cmdDeleteTrack,   cmdToggleMixer,   cmdToggleOverview,  cmdOverviewFollows});
+    for (int id = cmdSectionFirst; id <= cmdSectionLast; ++id)
+        commands.add(id);
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -1088,6 +1153,18 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
     const bool hasSource = edit.hasSource();
     const bool hasRange = getActionRange().has_value();
     const bool hasSelectedTracks = !editorState.getSelectedTracks().isEmpty();
+
+    // One command per section, Cmd+Alt+1..6 (Cmd+1..6 aren't free: Cmd+4 is Quantise).
+    if (id >= cmdSectionFirst && id <= cmdSectionLast)
+    {
+        const auto section = ui::sectionFromNumber(id - cmdSectionFirst + 1).value_or(ui::Section::studio);
+        const auto& sectionInfo = ui::getSectionInfo(section);
+        info.setInfo(sectionInfo.name, juce::String("Show the ") + sectionInfo.name + " section", "Section", 0);
+        info.setTicked(sections.getSection() == section);
+        const auto key = ui::SectionSwitcher::getShortcut(section);
+        info.addDefaultKeypress(key.getKeyCode(), key.getModifiers());
+        return;
+    }
 
     switch (id)
     {
@@ -1338,10 +1415,14 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdZoomOut: arrangement.zoomOut(); break;
         case cmdZoomFit: arrangement.zoomToFit(); break;
         case cmdToggleBrowser:
-            browserVisible = !browserVisible;
+            // From another section, the view toggles go to Studio and show the panel.
+            if (!(showStudio() && browserVisible))
+                browserVisible = !browserVisible;
             resized();
             break;
         case cmdToggleDetail:
+            if (showStudio() && detailVisible && !mixerVisible)
+                break;
             if (mixerVisible)
             {
                 mixerVisible = false; // switch the bottom panel back to the clip
@@ -1354,11 +1435,14 @@ bool MainComponent::perform(const InvocationInfo& info)
             resized();
             break;
         case cmdToggleMixer:
-            mixerVisible = !mixerVisible;
+            if (!(showStudio() && mixerVisible))
+                mixerVisible = !mixerVisible;
             resized();
             break;
         case cmdOverviewFollows: setOverviewFollows(!overview.getFollowsView()); break;
         case cmdToggleOverview:
+            if (showStudio() && overviewVisible)
+                break;
             overviewVisible = !overviewVisible;
             settings.setBool(overviewVisibleKey, overviewVisible);
             resized();
@@ -1376,6 +1460,7 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdWaveZoomReset: editorState.setWaveformZoom(1.0f); break;
         case cmdTrackFill: arrangement.fitTrackHeights(); break;
         case cmdSearch:
+            showStudio();
             if (!browserVisible)
             {
                 browserVisible = true;
@@ -1383,7 +1468,14 @@ bool MainComponent::perform(const InvocationInfo& info)
             }
             browser.focusSearch();
             break;
-        default: return false;
+        default:
+            if (info.commandID >= cmdSectionFirst && info.commandID <= cmdSectionLast)
+            {
+                if (const auto section = ui::sectionFromNumber(info.commandID - cmdSectionFirst + 1))
+                    showSection(*section);
+                break;
+            }
+            return false;
     }
 
     commandManager.commandStatusChanged();
@@ -1439,6 +1531,9 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             add(cmdDeleteTrack);
             break;
         case 3:
+            for (int id = cmdSectionFirst; id <= cmdSectionLast; ++id)
+                add(id);
+            m.addSeparator();
             add(cmdToggleBrowser);
             add(cmdToggleDetail);
             add(cmdToggleMixer);
