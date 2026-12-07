@@ -65,6 +65,55 @@ public:
             expect(file.loadFileAsString().contains("\"relativePath\": \"Audio/track.wav\""));
         }
 
+        beginTest("Tracks, mixer settings and several sources round-trip");
+        {
+            TestDirectory dir;
+            model::Edit edit;
+            edit.setSource(dir.getChild("a.wav"), 40.0);
+            const auto vox = edit.addTrackWithFile(dir.getChild("vox.wav"), 20.0, model::BeatGrid(126.0, 0.2, 4));
+            edit.setTrackVolume(vox, -4.5f);
+            edit.setTrackPan(vox, 0.25f);
+            edit.setTrackMuted(vox, true);
+            edit.setTrackSoloed(edit.getTracks()[0].id, true);
+            edit.setTrackName(vox, "Acapella");
+            const auto project = edit.getProjectState();
+
+            const auto file = dir.getChild("multi.gedit");
+            expect(ProjectSerialiser::save(project, file).wasOk());
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            expect(ProjectSerialiser::load(file, loaded, report).wasOk());
+            expect(loaded == project);
+            expectEquals(report.missingSources.size(), 2);
+        }
+
+        beginTest("A version 1 project opens as one track");
+        {
+            TestDirectory dir;
+            expect(dir.getChild("loop.wav").replaceWithText("x"));
+            const auto file = dir.getChild("old.gedit");
+            expect(file.replaceWithText(R"({"format":"gedit-project","version":1,
+                "source":{"path":"/nowhere/loop.wav","relativePath":"loop.wav","lengthSeconds":48.0},
+                "grid":{"bpm":124.0,"firstBeatSeconds":0.4,"beatsPerBar":4},
+                "loop":{"startBeats":8.0,"endBeats":24.0,"enabled":true},
+                "clips":[{"id":"11111111-1111-1111-1111-111111111111","name":"Intro","colour":"ff3fb6a8",
+                          "sourceStartSeconds":0.4,"sourceEndSeconds":8.0,"timelineStartBeats":0.0,"gainDb":-2.0}]})"));
+
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            const auto result = ProjectSerialiser::load(file, loaded, report);
+            expect(result.wasOk(), result.getErrorMessage());
+            expectEquals(loaded.sources.size(), static_cast<size_t>(1));
+            expect(loaded.sources[0].file == dir.getChild("loop.wav"));
+            expectWithinAbsoluteError(loaded.sources[0].bpm, 124.0, 1e-9);
+            expectEquals(loaded.tracks.size(), static_cast<size_t>(1));
+            expectEquals(loaded.tracks[0].name, juce::String("loop"));
+            expectEquals(loaded.tracks[0].clips.size(), static_cast<size_t>(1));
+            expect(loaded.tracks[0].clips[0].sourceId == loaded.sources[0].id);
+            expectEquals(loaded.tracks[0].clips[0].gainDb, -2.0f);
+            expect(loaded.loop.enabled);
+        }
+
         beginTest("A project moved with its audio finds the audio by relative path");
         {
             TestDirectory dir;
@@ -77,7 +126,7 @@ public:
             model::Edit::ProjectState loaded;
             ProjectLoadReport report;
             expect(ProjectSerialiser::load(dir.getChild("B/edit.gedit"), loaded, report).wasOk());
-            expect(loaded.sourceFile == dir.getChild("B/track.wav"));
+            expect(loaded.sources.front().file == dir.getChild("B/track.wav"));
             expect(report.missingSources.isEmpty());
         }
 
@@ -90,7 +139,8 @@ public:
             ProjectLoadReport report;
             expect(ProjectSerialiser::load(file, loaded, report).wasOk());
             expectEquals(report.missingSources.size(), 1);
-            expect(loaded.sourceFile == dir.getChild("gone.wav"));
+            expect(loaded.sources.front().file == dir.getChild("gone.wav"));
+            expect(report.missingSources[0].sourceId == loaded.sources.front().id);
         }
 
         beginTest("Newer, foreign and damaged files are refused without changing the output");
@@ -98,7 +148,7 @@ public:
             TestDirectory dir;
             const auto file = dir.getChild("edit.gedit");
             model::Edit::ProjectState untouched;
-            untouched.sourceLengthSeconds = 1.0;
+            untouched.loop.enabled = true;
 
             auto check = [&](const juce::String& text, const juce::String& expectedPhrase)
             {

@@ -22,6 +22,8 @@
 
 #include "Model/Edit.h"
 
+#include <cmath>
+
 namespace gedit::model
 {
 
@@ -94,8 +96,8 @@ public:
             const auto content = e.copyTime({8.0, 16.0});
             expectNear(content.lengthBeats, 8.0);
             expectEquals(content.clips.size(), static_cast<size_t>(1));
-            expectNear(content.clips.front().timelineStartBeats, 0.0);
-            expectNear(content.clips.front().sourceStartSeconds, 4.0);
+            expectNear(content.clips.front().clip.timelineStartBeats, 0.0);
+            expectNear(content.clips.front().clip.sourceStartSeconds, 4.0);
 
             const auto first = e.paste(content, 32.0);
             expectEquals(first.size(), 1);
@@ -124,7 +126,7 @@ public:
             e.deleteClips({e.getClips()[1].id}); // [0,8) gap [16,120)
             const auto content = e.copySelectedClips({e.getClips()[0].id, e.getClips()[1].id});
             expectNear(content.lengthBeats, 120.0);
-            expectNear(content.clips[1].timelineStartBeats, 16.0);
+            expectNear(content.clips[1].clip.timelineStartBeats, 16.0);
 
             const auto before = e.getProjectState();
             expect(e.paste({}, 4.0).isEmpty());
@@ -140,6 +142,115 @@ public:
             const auto& c = e.getClips().front();
             expectNear(c.sourceStartSeconds, 0.0);
             expectNear(c.timelineStartBeats, 0.04); // 20 ms after bar 1 at 0.5 s per beat
+        }
+
+        beginTest("Multitrack: adding files, tracks and undo");
+        {
+            Edit e;
+            const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            const auto first = e.addTrackWithFile(tmp.getChildFile("inst.wav"), 60.0, BeatGrid(124.0, 0.4, 4));
+            expect(!first.isNull());
+            expectNear(e.getBeatGrid().getBpm(), 124.0); // the first file sets the project grid
+            expectEquals(e.getSources().size(), static_cast<size_t>(1));
+
+            // Second file at the same tempo, bar 1 three beats in: its bar 1 lands on a bar line.
+            const auto spb = 60.0 / 124.0;
+            const auto second =
+                e.addTrackWithFile(tmp.getChildFile("vox.wav"), 30.0, BeatGrid(124.0, 3.0 * spb + 0.1, 4));
+            expectEquals(e.getTracks().size(), static_cast<size_t>(2));
+            const auto& vox = e.getTracks()[1].clips.front();
+            const auto voxDownbeat = vox.timelineStartBeats + (3.0 * spb + 0.1 - vox.sourceStartSeconds) / spb;
+            expectNear(std::fmod(voxDownbeat, 4.0), 0.0);
+            expect(vox.sourceId == e.getSources()[1].id);
+            expect(e.getTracks()[1].colour != e.getTracks()[0].colour);
+
+            // Bar 1 placed explicitly (a drop at bar 3).
+            e.addTrackWithFile(tmp.getChildFile("fx.wav"), 10.0, BeatGrid(124.0, 0.0, 4), 8.0);
+            expectNear(e.getTracks()[2].clips.front().timelineStartBeats, 8.0);
+
+            e.undo();
+            expectEquals(e.getTracks().size(), static_cast<size_t>(2));
+            e.removeTrack(second);
+            expectEquals(e.getSources().size(), static_cast<size_t>(1)); // its file is no longer used
+            e.undo();
+            expectEquals(e.getSources().size(), static_cast<size_t>(2));
+        }
+
+        beginTest("Multitrack: time edits apply to every track; clips move between tracks");
+        {
+            Edit e;
+            load(e); // track 0: beats 0..120
+            const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            e.addTrackWithFile(tmp.getChildFile("b.wav"), 30.0, BeatGrid(120.0, 0.0, 4)); // track 1: 0..60
+
+            e.deleteTime({8.0, 16.0});
+            expectNear(e.getLengthBeats(), 112.0);
+            expectEquals(e.getTracks()[1].clips.size(), static_cast<size_t>(2));
+            expectNear(e.getClipEndBeats(e.getTracks()[1].clips.back()), 52.0);
+
+            const auto split = e.splitAt(4.0);
+            expectEquals(split.size(), 2);
+
+            // Move track 1's first clip up to track 0 (it overwrites what it lands on), then try to move
+            // it past the last track: the offset is limited.
+            const auto id = e.getTracks()[1].clips.front().id;
+            e.moveClips({id}, 0.0, -1);
+            expect(e.findTrackOfClip(id) == &e.getTracks()[0]);
+            e.moveClips({id}, 0.0, 5);
+            expect(e.findTrackOfClip(id) == &e.getTracks()[1]);
+        }
+
+        beginTest("Multitrack: copy time across tracks and paste it back");
+        {
+            Edit e;
+            load(e);
+            const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            e.addTrackWithFile(tmp.getChildFile("b.wav"), 30.0, BeatGrid(120.0, 0.0, 4));
+            const auto content = e.copyTime({0.0, 8.0});
+            expectEquals(content.trackSpan, 2);
+            expectEquals(content.clips.size(), static_cast<size_t>(2));
+
+            e.paste(content, 64.0);
+            expect(e.clipAt(0, 64.0) != nullptr && e.clipAt(1, 64.0) != nullptr);
+            expectNear(e.clipAt(1, 64.0)->sourceStartSeconds, 0.0);
+
+            // Onto the second track only: track 0's part goes to track 1, track 1's part is dropped.
+            const auto pasted = e.paste(content, 0.0, 1);
+            expectEquals(pasted.size(), 1);
+        }
+
+        beginTest("Multitrack: mixer settings, mute and solo");
+        {
+            Edit e;
+            load(e);
+            const auto a = e.getTracks()[0].id;
+            const auto b = e.addTrack("Empty");
+            e.setTrackVolume(a, 20.0f);
+            expectEquals(e.getTracks()[0].mix.volumeDb, TrackMix::maxVolumeDb);
+            e.setTrackPan(a, -3.0f);
+            expectEquals(e.getTracks()[0].mix.pan, -1.0f);
+
+            expect(Edit::isAudible(e.getTracks()[0], e.getTracks()));
+            e.setTrackSoloed(b, true);
+            expect(!Edit::isAudible(e.getTracks()[0], e.getTracks()));
+            expect(Edit::isAudible(e.getTracks()[1], e.getTracks()));
+            e.setTrackSoloed(a, true, true); // exclusive
+            expect(!e.getTracks()[1].mix.soloed);
+            e.setTrackMuted(a, true);
+            expect(!Edit::isAudible(e.getTracks()[0], e.getTracks()));
+        }
+
+        beginTest("Multitrack: a second file's grid lays out its untouched clip again");
+        {
+            Edit e;
+            load(e);
+            const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            e.addTrackWithFile(tmp.getChildFile("b.wav"), 30.0, BeatGrid(120.0, 0.0, 4), 8.0);
+            const auto sourceId = e.getSources()[1].id;
+            e.setSourceGrid(sourceId, 120.0, 0.25); // bar 1 is half a beat in
+            const auto& c = e.getTracks()[1].clips.front();
+            expectNear(c.timelineStartBeats + (0.25 - c.sourceStartSeconds) / 0.5, 8.0); // still on bar 3
+            expectNear(e.getBeatGrid().getFirstBeatSeconds(), 0.0); // the project grid is untouched
         }
 
         beginTest("New source gives one full-length clip");
@@ -167,7 +278,7 @@ public:
             Edit e;
             load(e);
             const auto right = e.splitAt(32.0);
-            expect(right.has_value());
+            expectEquals(right.size(), 1);
             expectEquals(static_cast<int>(e.getClips().size()), 2);
             expectNear(e.getClips()[1].timelineStartBeats, 32.0);
             expectNear(e.getClips()[1].sourceStartSeconds, 16.0);
@@ -183,8 +294,8 @@ public:
         {
             Edit e;
             load(e);
-            expect(!e.splitAt(0.0).has_value());
-            expect(!e.splitAt(200.0).has_value());
+            expect(e.splitAt(0.0).isEmpty());
+            expect(e.splitAt(200.0).isEmpty());
             expect(!e.getUndoManager().canUndo());
         }
 

@@ -24,6 +24,8 @@
 
 #include "BeatGrid.h"
 #include "Clip.h"
+#include "Source.h"
+#include "Track.h"
 
 #include <juce_data_structures/juce_data_structures.h>
 
@@ -48,11 +50,20 @@ struct BeatRange
     JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 };
 
-/** Copied arrangement material: clips positioned relative to the start of what was copied. */
+/** A copied clip and the track it came from, relative to the first copied track. */
+struct ClipboardClip
+{
+    int trackOffset = 0;
+    Clip clip; ///< timelineStartBeats relative to the start of what was copied
+};
+
+/** Copied arrangement material, possibly spanning several tracks. */
 struct ClipboardContent
 {
-    std::vector<Clip> clips; ///< timelineStartBeats relative to 0
+    std::vector<ClipboardClip> clips;
     double lengthBeats = 0.0;
+    int firstTrackIndex = 0; ///< the track it was copied from (where paste puts it by default)
+    int trackSpan = 1;       ///< how many tracks it covers; paste clears the span on each of them
 
     bool isEmpty() const noexcept { return clips.empty() || lengthBeats <= 0.0; }
 };
@@ -64,14 +75,21 @@ struct LoopRegion
     bool operator==(const LoopRegion&) const = default;
 };
 
-/** A DJ edit: one source track, its beat grid, the clips arranged on the timeline and the loop.
+/** A DJ edit: the project tempo, the audio files used, the tracks of clips arranged on the timeline,
+    and the loop.
 
     Everything that changes the edit goes through this class, is undoable, and notifies listeners
-    synchronously on the message thread. Clips are kept sorted by timeline start and never overlap:
-    operations that would overlap overwrite the clips underneath, as in Ableton's arrangement view.
+    synchronously on the message thread. On each track, clips are kept sorted by timeline start and
+    never overlap: operations that would overlap overwrite the clips underneath, as in Ableton's
+    arrangement view. Time operations (split at a position, delete/duplicate/insert time, clear a
+    range) apply to every track so they stay in sync; clip operations apply to the clips given.
+
+    The project grid (getBeatGrid) is the tempo of the timeline. Its bar 1 is the first source's
+    bar 1, so for a single track the grid is simply the track's tempo and downbeat. Timeline positions
+    are in beats; clips play at their source's own speed (no time-stretching yet).
 
     By default each operation is its own undo step. Wrap a mouse drag in beginGesture()/endGesture()
-    to fold every change made during it into one undo step. */
+    to fold every change made during it into one undo step. Message thread only. */
 class Edit
 {
 public:
@@ -81,19 +99,15 @@ public:
         virtual void editChanged() = 0;
     };
 
-    /** Everything a project file stores: the source, grid, arrangement and loop.
-        Compare two of these to tell whether the edit has changed since it was saved. */
+    /** Everything a project file stores. Compare two to tell whether the edit has changed. */
     struct ProjectState
     {
-        juce::File sourceFile;
-        double sourceLengthSeconds = 0.0;
         BeatGrid grid;
-        std::vector<Clip> clips;
+        std::vector<Source> sources;
+        std::vector<Track> tracks;
         LoopRegion loop;
 
-        JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // exact compare is intended (change detection)
         bool operator==(const ProjectState&) const = default;
-        JUCE_END_IGNORE_WARNINGS_GCC_LIKE
     };
 
     Edit() = default;
@@ -101,52 +115,91 @@ public:
     void addListener(Listener* l) { listeners.add(l); }
     void removeListener(Listener* l) { listeners.remove(l); }
 
-    // --- source -------------------------------------------------------------------------------
-    /** Set a new source, clear undo history and lay one clip over the whole file,
-        positioned so the grid's first downbeat lands on a bar line of the timeline. */
-    void setSource(const juce::File& file, double lengthSeconds);
-    const juce::File& getSourceFile() const noexcept { return sourceFile; }
-    double getSourceLengthSeconds() const noexcept { return sourceLengthSeconds; }
-    bool hasSource() const noexcept { return sourceLengthSeconds > 0.0; }
-
     // --- project ------------------------------------------------------------------------------
-    /** The current state, for saving. Message thread. */
-    ProjectState getProjectState() const;
+    /** Start a new edit from one file: one track with one clip over the whole file, positioned so the
+        grid's first downbeat lands on a bar line. Clears undo history. */
+    void setSource(const juce::File& file, double lengthSeconds);
 
-    /** Replace everything with a loaded project: clears undo history and notifies listeners.
-        Clips are sorted; the caller is responsible for the source audio. Message thread. */
+    /** The current state, for saving. */
+    ProjectState getProjectState() const { return state; }
+
+    /** Replace everything with a loaded project. Clears undo history; clips are sorted. The caller is
+        responsible for the source audio. */
     void loadProjectState(const ProjectState& project);
+
+    // --- sources ------------------------------------------------------------------------------
+    const std::vector<Source>& getSources() const noexcept { return state.sources; }
+    const Source* findSource(const juce::Uuid& id) const;
+    /** The first source; it defines bar 1 of the project grid. nullptr in an empty edit. */
+    const Source* getPrimarySource() const noexcept;
+    bool hasSource() const noexcept { return !state.sources.empty(); }
+
+    /** Set a source's own tempo and bar 1. For the primary source this sets the project grid (see
+        setBeatGrid). A track holding one untouched clip of the source is laid out again. */
+    void setSourceGrid(const juce::Uuid& sourceId, double bpm, double firstBeatSeconds);
+
+    // --- tracks -------------------------------------------------------------------------------
+    const std::vector<Track>& getTracks() const noexcept { return state.tracks; }
+    const Track* findTrack(const juce::Uuid& id) const;
+    std::optional<int> indexOfTrack(const juce::Uuid& id) const;
+    /** The track holding a clip. */
+    const Track* findTrackOfClip(const juce::Uuid& clipId) const;
+
+    /** Add a track playing `file` (one clip over the whole file). `fileGrid` is the file's own tempo
+        and bar 1 if known. The clip's bar 1 lands on `downbeatAtBeats` if given, otherwise on the
+        first bar line it fits. An empty edit starts from this file, like setSource but undoable.
+        Returns the new track's id. */
+    juce::Uuid addTrackWithFile(const juce::File& file, double lengthSeconds,
+                                std::optional<BeatGrid> fileGrid = std::nullopt,
+                                std::optional<double> downbeatAtBeats = std::nullopt,
+                                std::optional<int> insertIndex = std::nullopt);
+    /** Add an empty track. Returns its id. */
+    juce::Uuid addTrack(const juce::String& name = {}, std::optional<int> insertIndex = std::nullopt);
+    /** Remove a track and its clips. Sources no clip uses any more are removed too. */
+    void removeTrack(const juce::Uuid& id);
+    void moveTrack(const juce::Uuid& id, int newIndex);
+
+    void setTrackName(const juce::Uuid& id, const juce::String& name);
+    void setTrackColour(const juce::Uuid& id, juce::Colour colour);
+    void setTrackVolume(const juce::Uuid& id, float volumeDb);
+    void setTrackPan(const juce::Uuid& id, float pan);
+    void setTrackMuted(const juce::Uuid& id, bool muted);
+    /** Solo a track; with `exclusive`, every other track is unsoloed (Ableton's Cmd-click). */
+    void setTrackSoloed(const juce::Uuid& id, bool soloed, bool exclusive = false);
+
+    /** True if a track should be heard, given every track's mute and solo state. */
+    static bool isAudible(const Track& track, const std::vector<Track>& allTracks) noexcept;
 
     // --- grid ---------------------------------------------------------------------------------
     const BeatGrid& getBeatGrid() const noexcept { return state.grid; }
+    /** Set the project tempo, time signature and (primary source's) bar 1. A single untouched clip is
+        laid out again; otherwise clips keep their positions in seconds. */
     void setBeatGrid(const BeatGrid& grid);
     void setBpm(double bpm);
     void setFirstBeatSeconds(double seconds);
     double secondsPerBeat() const noexcept { return state.grid.secondsPerBeat(); }
 
     // --- clips --------------------------------------------------------------------------------
-    const std::vector<Clip>& getClips() const noexcept { return state.clips; }
+    /** Finds a clip on any track. */
     const Clip* findClip(const juce::Uuid& id) const;
-    std::optional<size_t> indexOf(const juce::Uuid& id) const;
-    /** The clip covering a timeline position, if any. */
-    const Clip* clipAt(double beat) const;
+    /** The clip covering a timeline position on a track, if any. */
+    const Clip* clipAt(int trackIndex, double beat) const;
+    /** The source a clip plays, or nullptr. */
+    const Source* findSourceOfClip(const Clip& clip) const { return findSource(clip.sourceId); }
 
     double getClipLengthBeats(const Clip& c) const noexcept { return c.getSourceLengthSeconds() / secondsPerBeat(); }
     double getClipEndBeats(const Clip& c) const noexcept { return c.timelineStartBeats + getClipLengthBeats(c); }
     BeatRange getClipRange(const Clip& c) const noexcept { return {c.timelineStartBeats, getClipEndBeats(c)}; }
-    /** End of the last clip, in beats. */
+    /** End of the last clip on any track, in beats. */
     double getLengthBeats() const noexcept;
 
-    /** Replace the arrangement with one clip spanning the whole source (see setSource). */
-    void resetToSingleClip();
-
-    /** Split whichever clip covers `beat`. Returns the id of the new right-hand clip. */
-    std::optional<juce::Uuid> splitAt(double beat);
+    /** Split clips on every track at `beat`. Returns the new right-hand clips' ids. */
+    juce::Array<juce::Uuid> splitAt(double beat);
     /** Split every clip that crosses either edge of the range (Ableton Cmd+E with a selection). */
     void splitRange(BeatRange range);
 
     void deleteClips(const juce::Array<juce::Uuid>& ids);
-    /** Clear audio inside the range, leaving a gap. */
+    /** Clear audio inside the range on every track, leaving a gap. */
     void clearRange(BeatRange range);
     /** Remove the range and pull everything after it left (Ableton "Delete Time"). */
     void deleteTime(BeatRange range);
@@ -158,19 +211,13 @@ public:
 
     /** Move a clip; it overwrites whatever it lands on. */
     void moveClip(const juce::Uuid& id, double newStartBeats);
-    /** Move several clips by the same offset, keeping their spacing. */
-    void moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats);
-    // --- clipboard ----------------------------------------------------------------------------
-    /** The material inside `range` (clips are cut at its edges). Empty gaps keep their length. */
-    ClipboardContent copyTime(BeatRange range) const;
-    /** Whole clips, positioned relative to the earliest one. */
-    ClipboardContent copySelectedClips(const juce::Array<juce::Uuid>& ids) const;
-    /** Paste at `atBeats`, overwriting whatever is under the pasted span. Returns the new clips' ids. */
-    juce::Array<juce::Uuid> paste(const ClipboardContent& content, double atBeats);
+    /** Move clips by the same offset in time and in tracks, keeping their spacing. They overwrite what
+        they land on. The track offset is limited so every clip stays on an existing track. */
+    void moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats, int trackDelta = 0);
+    /** Copy clips by an offset (Alt-drag). Copies get new ids and overwrite what they land on; the
+        originals stay put unless a copy lands on them. Returns the copies' ids. */
+    juce::Array<juce::Uuid> copyClips(const juce::Array<juce::Uuid>& ids, double deltaBeats, int trackDelta = 0);
 
-    /** Copy several clips by the same offset (Alt-drag). Copies get new ids and overwrite what they
-        land on; the originals stay put unless a copy lands on them. Returns the copies' ids. */
-    juce::Array<juce::Uuid> copyClips(const juce::Array<juce::Uuid>& ids, double deltaBeats);
     /** Trim the left edge to a new timeline position (the audio under it stays put). */
     void trimClipStart(const juce::Uuid& id, double newStartBeats);
     /** Trim the right edge to a new timeline position. */
@@ -182,10 +229,30 @@ public:
     void setClipName(const juce::Uuid& id, const juce::String& name);
     void setClipColour(const juce::Uuid& id, juce::Colour colour);
 
+    // --- clipboard ----------------------------------------------------------------------------
+    /** The material inside `range` on every track (clips are cut at its edges). */
+    ClipboardContent copyTime(BeatRange range) const;
+    /** Whole clips, positioned relative to the earliest one and the first track holding one. */
+    ClipboardContent copySelectedClips(const juce::Array<juce::Uuid>& ids) const;
+    /** Paste at `atBeats`, onto `trackIndex` (default: the track it was copied from) and the tracks
+        below it, overwriting whatever is under the pasted span. Material for tracks past the last one
+        is dropped. Returns the new clips' ids. */
+    juce::Array<juce::Uuid> paste(const ClipboardContent& content, double atBeats,
+                                  std::optional<int> trackIndex = std::nullopt);
+
     // --- loop ---------------------------------------------------------------------------------
     const LoopRegion& getLoop() const noexcept { return state.loop; }
     void setLoop(const LoopRegion& loop);
     void setLoopEnabled(bool enabled);
+
+    // --- single-track view (temporary) --------------------------------------------------------
+    // Used by code written before multitrack; removed once the engine and UI handle tracks.
+    /** The primary source's file. */
+    juce::File getSourceFile() const;
+    double getSourceLengthSeconds() const noexcept;
+    /** The first track's clips. */
+    const std::vector<Clip>& getClips() const noexcept;
+    const Clip* clipAt(double beat) const { return clipAt(0, beat); }
 
     // --- undo ---------------------------------------------------------------------------------
     juce::UndoManager& getUndoManager() noexcept { return undoManager; }
@@ -198,13 +265,7 @@ public:
     static constexpr double epsilon = 1.0e-9;
 
 private:
-    struct State
-    {
-        BeatGrid grid;
-        std::vector<Clip> clips;
-        LoopRegion loop;
-    };
-
+    using State = ProjectState;
     class SnapshotAction;
 
     /** Apply a change to a copy of the state and record it as an undoable step. */
@@ -217,12 +278,15 @@ private:
     static std::optional<size_t> splitClipsAt(std::vector<Clip>&, double beat, double spb);
     static void removeRange(std::vector<Clip>&, BeatRange, double spb);
     static void shiftFrom(std::vector<Clip>&, double fromBeat, double delta);
-    static juce::Array<juce::Uuid> placeClips(State& s, const juce::Array<juce::Uuid>& ids, double deltaBeats,
-                                              bool keepOriginals);
     static std::vector<Clip> copyRange(const std::vector<Clip>&, BeatRange, double spb);
 
-    juce::File sourceFile;
-    double sourceLengthSeconds = 0.0;
+    // Helpers operating on a whole state.
+    static Clip* findClipIn(State&, const juce::Uuid& id, int* trackIndex = nullptr);
+    static juce::Array<juce::Uuid> placeClips(State&, const juce::Array<juce::Uuid>& ids, double deltaBeats,
+                                              int trackDelta, bool keepOriginals);
+    static void removeUnusedSources(State&);
+    static Track makeTrack(const State&, const juce::String& name);
+
     State state;
 
     juce::UndoManager undoManager{0, 100};
@@ -230,7 +294,7 @@ private:
     juce::ListenerList<Listener> listeners;
 };
 
-/** Colours given to new clips, in order. */
+/** Colours given to new tracks and clips, in order. */
 juce::Colour clipColourForIndex(int index);
 
 } // namespace gedit::model

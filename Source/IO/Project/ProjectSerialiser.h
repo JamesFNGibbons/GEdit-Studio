@@ -29,12 +29,19 @@
 namespace gedit::io
 {
 
+/** An audio file a project uses that couldn't be found. */
+struct MissingSource
+{
+    juce::Uuid sourceId;
+    juce::File file; ///< the saved (absolute) path, which the loaded state still refers to
+};
+
 /** Problems found while loading a project that don't stop it opening. */
 struct ProjectLoadReport
 {
-    /** Source files that couldn't be found at their saved path or next to the project.
-        The loaded state still refers to the saved (absolute) path, so the app can offer to relink. */
-    juce::Array<juce::File> missingSources;
+    /** Source files that couldn't be found at their saved path or next to the project, so the app
+        can offer to relink them. */
+    juce::Array<MissingSource> missingSources;
 };
 
 /** Saves and loads `.gedit` project files.
@@ -42,10 +49,13 @@ struct ProjectLoadReport
     A project is UTF-8 JSON:
     - `format` "gedit-project" and an integer `version` (currentVersion when saved). Loading accepts
       every older version through migrate(); a newer version is refused with a clear message.
-    - The source audio is referenced, never copied: both its absolute path and its path relative to the
-      project file are stored. On load the relative path wins, so a project folder can be moved or
-      shared together with its audio.
-    - Grid, loop and clips are stored as plain numbers, so the files diff well in version control.
+    - Audio files ("sources") are referenced, never copied: both the absolute path and the path
+      relative to the project file are stored. On load the relative path wins, so a project folder
+      can be moved or shared together with its audio.
+    - Tracks hold their mixer settings and clips; clips refer to sources by id.
+    - Everything is stored as plain numbers and strings, so the files diff well in version control.
+
+    Version history: 1 = one source and one list of clips; 2 = sources and tracks.
 
     Saving goes through AtomicFileWriter, so a crash never leaves a half-written project.
     All functions are stateless; call them from the message thread or a background thread. */
@@ -54,7 +64,7 @@ class ProjectSerialiser
 public:
     static constexpr const char* fileExtension = ".gedit";
     static constexpr const char* formatName = "gedit-project";
-    static constexpr int currentVersion = 1;
+    static constexpr int currentVersion = 2;
 
     /** The project as JSON. Source paths are made relative to `projectFile`'s folder. */
     static juce::var toJson(const model::Edit::ProjectState& project, const juce::File& projectFile);

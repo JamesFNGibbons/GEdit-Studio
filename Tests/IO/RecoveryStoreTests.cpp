@@ -81,8 +81,8 @@ public:
             model::Edit::ProjectState loaded;
             ProjectLoadReport report;
             expect(RecoveryStore::load(orphans[0], loaded, report).wasOk());
-            expect(loaded.clips == project.clips);
-            expect(loaded.sourceFile == project.sourceFile);
+            expect(loaded.tracks == project.tracks);
+            expect(loaded.sources.front().file == project.sources.front().file);
 
             RecoveryStore::discard(orphans[0]);
             expect(next.findOrphans().isEmpty());

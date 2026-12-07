@@ -221,41 +221,54 @@ void MainComponent::openProject(const juce::File& file)
 void MainComponent::openLoadedProject(const juce::File& file, model::Edit::ProjectState project,
                                       const io::ProjectLoadReport& report, bool markChanged)
 {
-    if (report.missingSources.isEmpty())
+    relinkThenApply(file, std::move(project), report.missingSources, markChanged);
+}
+
+void MainComponent::relinkThenApply(const juce::File& file, model::Edit::ProjectState project,
+                                    juce::Array<io::MissingSource> missing, bool markChanged)
+{
+    if (missing.isEmpty())
     {
         applyProject(file, std::move(project), markChanged);
         return;
     }
 
-    // The audio has moved: ask where it is now.
-    const auto missing = report.missingSources.getFirst();
+    // An audio file has moved: ask where it is now, one file at a time.
+    const auto next = missing.removeAndReturn(0);
     fileChooser =
-        std::make_unique<juce::FileChooser>("Locate \"" + missing.getFileName() + "\"", missing.getParentDirectory(),
-                                            engine.getAudioFormats().getReadWildcard());
-    fileChooser->launchAsync(
-        juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-        [this, file, project](const juce::FileChooser& fc) mutable
-        {
-            if (!fc.getResult().existsAsFile())
-            {
-                statusBar.setMessage("Didn't open the project: " + project.sourceFile.getFileName() + " is missing");
-                return;
-            }
-            project.sourceFile = fc.getResult();
-            applyProject(file, std::move(project), true);
-        });
+        std::make_unique<juce::FileChooser>("Locate \"" + next.file.getFileName() + "\"",
+                                            next.file.getParentDirectory(), engine.getAudioFormats().getReadWildcard());
+    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                             [this, file, project, missing, next](const juce::FileChooser& fc) mutable
+                             {
+                                 if (!fc.getResult().existsAsFile())
+                                 {
+                                     statusBar.setMessage("Didn't open the project: " + next.file.getFileName() +
+                                                          " is missing");
+                                     return;
+                                 }
+                                 for (auto& s : project.sources)
+                                     if (s.id == next.sourceId)
+                                         s.file = fc.getResult();
+                                 // Relinked, so it differs from the file on disk until saved.
+                                 relinkThenApply(file, std::move(project), std::move(missing), true);
+                             });
 }
 
 void MainComponent::applyProject(const juce::File& file, model::Edit::ProjectState project, bool markChanged)
 {
-    if (const auto result = engine.loadSource(project.sourceFile); result.failed())
+    // TODO(#13): the engine plays the first source only until it handles several tracks.
+    if (!project.sources.empty())
     {
-        statusBar.setMessage(result.getErrorMessage());
-        return;
+        auto& primary = project.sources.front();
+        if (const auto result = engine.loadSource(primary.file); result.failed())
+        {
+            statusBar.setMessage(result.getErrorMessage());
+            return;
+        }
+        // Trust the decoded length over the saved one (the file may have been relinked or re-exported).
+        primary.lengthSeconds = edit.getSourceLengthSeconds();
     }
-
-    // Trust the decoded length over the saved one (the file may have been relinked or re-exported).
-    project.sourceLengthSeconds = edit.getSourceLengthSeconds();
     edit.loadProjectState(project);
 
     projectFile = file;
@@ -468,7 +481,7 @@ void MainComponent::split()
         edit.splitRange(*sel);
         statusBar.setMessage("Split at selection");
     }
-    else if (edit.splitAt(editorState.getInsertMarkerBeats()))
+    else if (!edit.splitAt(editorState.getInsertMarkerBeats()).isEmpty())
     {
         statusBar.setMessage("Split clip");
     }

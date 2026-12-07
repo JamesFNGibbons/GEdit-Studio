@@ -136,6 +136,8 @@ private:
     void openProject(const juce::File& file);
     void openLoadedProject(const juce::File& file, model::Edit::ProjectState project,
                            const io::ProjectLoadReport& report, bool markChanged);
+    void relinkThenApply(const juce::File& file, model::Edit::ProjectState project,
+                         juce::Array<io::MissingSource> missing, bool markChanged);
     void applyProject(const juce::File& file, model::Edit::ProjectState project, bool markChanged);
 
     void autosave();

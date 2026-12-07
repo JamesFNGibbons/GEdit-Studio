@@ -24,6 +24,7 @@
 
 #include "IO/AtomicFileWriter.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace gedit::io
@@ -49,61 +50,151 @@ std::optional<double> number(const juce::var& object, const char* key)
 }
 
 juce::var makeObject() { return juce::var(new juce::DynamicObject()); }
+
+void set(juce::var& object, const juce::Identifier& key, const juce::var& value)
+{
+    object.getDynamicObject()->setProperty(key, value);
+}
+
+juce::var clipToJson(const model::Clip& c)
+{
+    auto clip = makeObject();
+    set(clip, "id", c.id.toDashedString());
+    set(clip, "sourceId", c.sourceId.toDashedString());
+    set(clip, "name", c.name);
+    set(clip, "colour", c.colour.toDisplayString(true));
+    set(clip, "sourceStartSeconds", c.sourceStartSeconds);
+    set(clip, "sourceEndSeconds", c.sourceEndSeconds);
+    set(clip, "timelineStartBeats", c.timelineStartBeats);
+    set(clip, "gainDb", static_cast<double>(c.gainDb));
+    return clip;
+}
+
+juce::Uuid uuidOrNew(const juce::var& v)
+{
+    juce::Uuid id(v.toString());
+    return id.isNull() ? juce::Uuid() : id;
+}
 } // namespace
 
 juce::var ProjectSerialiser::toJson(const model::Edit::ProjectState& project, const juce::File& projectFile)
 {
     auto root = makeObject();
-    auto* r = root.getDynamicObject();
-    r->setProperty("format", formatName);
-    r->setProperty("version", currentVersion);
-
-    auto source = makeObject();
-    if (project.sourceFile != juce::File())
-    {
-        source.getDynamicObject()->setProperty("path", project.sourceFile.getFullPathName());
-        source.getDynamicObject()->setProperty(
-            "relativePath",
-            project.sourceFile.getRelativePathFrom(projectFile.getParentDirectory()).replaceCharacter('\\', '/'));
-    }
-    source.getDynamicObject()->setProperty("lengthSeconds", project.sourceLengthSeconds);
-    r->setProperty("source", source);
+    set(root, "format", formatName);
+    set(root, "version", currentVersion);
 
     auto grid = makeObject();
-    grid.getDynamicObject()->setProperty("bpm", project.grid.getBpm());
-    grid.getDynamicObject()->setProperty("firstBeatSeconds", project.grid.getFirstBeatSeconds());
-    grid.getDynamicObject()->setProperty("beatsPerBar", project.grid.getBeatsPerBar());
-    r->setProperty("grid", grid);
+    set(grid, "bpm", project.grid.getBpm());
+    set(grid, "firstBeatSeconds", project.grid.getFirstBeatSeconds());
+    set(grid, "beatsPerBar", project.grid.getBeatsPerBar());
+    set(root, "grid", grid);
+
+    juce::Array<juce::var> sources;
+    for (const auto& s : project.sources)
+    {
+        auto source = makeObject();
+        set(source, "id", s.id.toDashedString());
+        set(source, "path", s.file.getFullPathName());
+        set(source, "relativePath",
+            s.file.getRelativePathFrom(projectFile.getParentDirectory()).replaceCharacter('\\', '/'));
+        set(source, "lengthSeconds", s.lengthSeconds);
+        set(source, "bpm", s.bpm);
+        set(source, "firstBeatSeconds", s.firstBeatSeconds);
+        sources.add(source);
+    }
+    set(root, "sources", sources);
+
+    juce::Array<juce::var> tracks;
+    for (const auto& t : project.tracks)
+    {
+        auto track = makeObject();
+        set(track, "id", t.id.toDashedString());
+        set(track, "name", t.name);
+        set(track, "colour", t.colour.toDisplayString(true));
+
+        auto mix = makeObject();
+        set(mix, "volumeDb", static_cast<double>(t.mix.volumeDb));
+        set(mix, "pan", static_cast<double>(t.mix.pan));
+        set(mix, "muted", t.mix.muted);
+        set(mix, "soloed", t.mix.soloed);
+        set(track, "mix", mix);
+
+        juce::Array<juce::var> clips;
+        for (const auto& c : t.clips)
+            clips.add(clipToJson(c));
+        set(track, "clips", clips);
+        tracks.add(track);
+    }
+    set(root, "tracks", tracks);
 
     auto loop = makeObject();
-    loop.getDynamicObject()->setProperty("startBeats", project.loop.range.start);
-    loop.getDynamicObject()->setProperty("endBeats", project.loop.range.end);
-    loop.getDynamicObject()->setProperty("enabled", project.loop.enabled);
-    r->setProperty("loop", loop);
-
-    juce::Array<juce::var> clips;
-    for (const auto& c : project.clips)
-    {
-        auto clip = makeObject();
-        auto* o = clip.getDynamicObject();
-        o->setProperty("id", c.id.toDashedString());
-        o->setProperty("name", c.name);
-        o->setProperty("colour", c.colour.toDisplayString(true));
-        o->setProperty("sourceStartSeconds", c.sourceStartSeconds);
-        o->setProperty("sourceEndSeconds", c.sourceEndSeconds);
-        o->setProperty("timelineStartBeats", c.timelineStartBeats);
-        o->setProperty("gainDb", static_cast<double>(c.gainDb));
-        clips.add(clip);
-    }
-    r->setProperty("clips", clips);
+    set(loop, "startBeats", project.loop.range.start);
+    set(loop, "endBeats", project.loop.range.end);
+    set(loop, "enabled", project.loop.enabled);
+    set(root, "loop", loop);
     return root;
 }
 
-juce::Result ProjectSerialiser::migrate(juce::DynamicObject&, int fromVersion)
+juce::Result ProjectSerialiser::migrate(juce::DynamicObject& root, int fromVersion)
 {
-    // Version 1 is the first format. Each future version adds a step here, e.g.
-    //   if (fromVersion < 2) { ...move the single source into a track list...; }
-    juce::ignoreUnused(fromVersion);
+    if (fromVersion < 2)
+    {
+        // Version 1: one "source" object and one "clips" list. Becomes one source and one track.
+        const auto source = root.getProperty("source");
+        const auto sourceId = juce::Uuid().toDashedString();
+        const auto grid = root.getProperty("grid");
+
+        juce::Array<juce::var> sources;
+        const auto path = source["path"].toString();
+        const auto relative = source["relativePath"].toString();
+        if (path.isNotEmpty() || relative.isNotEmpty())
+        {
+            auto s = makeObject();
+            set(s, "id", sourceId);
+            set(s, "path", path);
+            set(s, "relativePath", relative);
+            set(s, "lengthSeconds", source["lengthSeconds"]);
+            set(s, "bpm", grid["bpm"]);
+            set(s, "firstBeatSeconds", grid["firstBeatSeconds"]);
+            sources.add(s);
+        }
+
+        juce::Array<juce::var> clips;
+        juce::String colour = model::clipColourForIndex(0).toDisplayString(true);
+        if (const auto* old = root.getProperty("clips").getArray())
+        {
+            for (auto clip : *old)
+            {
+                if (auto* o = clip.getDynamicObject())
+                    o->setProperty("sourceId", sourceId);
+                clips.add(clip);
+            }
+            if (!old->isEmpty())
+                colour = old->getFirst()["colour"].toString();
+        }
+
+        auto track = makeObject();
+        set(track, "id", juce::Uuid().toDashedString());
+        const auto name = path.isNotEmpty() ? path : relative;
+        set(track, "name",
+            name.replaceCharacter('\\', '/')
+                .fromLastOccurrenceOf("/", false, false)
+                .upToLastOccurrenceOf(".", false, false));
+        set(track, "colour", colour);
+        set(track, "mix", makeObject());
+        set(track, "clips", clips);
+
+        juce::Array<juce::var> tracks;
+        if (!sources.isEmpty() || !clips.isEmpty())
+            tracks.add(track);
+
+        root.removeProperty("source");
+        root.removeProperty("clips");
+        root.setProperty("sources", sources);
+        root.setProperty("tracks", tracks);
+    }
+
+    // Each future version adds a step here.
     return juce::Result::ok();
 }
 
@@ -129,27 +220,6 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
     model::Edit::ProjectState project;
     ProjectLoadReport found;
 
-    // Source: the relative path first (the project moved with its audio), then the absolute path.
-    const auto& source = copy["source"];
-    const auto relative = source["relativePath"].toString();
-    const auto absolute = source["path"].toString();
-    if (relative.isNotEmpty() || absolute.isNotEmpty())
-    {
-        const auto byRelative =
-            relative.isNotEmpty() ? projectFile.getParentDirectory().getChildFile(relative) : juce::File();
-        const auto byAbsolute = juce::File::isAbsolutePath(absolute) ? juce::File(absolute) : juce::File();
-        if (byRelative.existsAsFile())
-            project.sourceFile = byRelative;
-        else if (byAbsolute.existsAsFile())
-            project.sourceFile = byAbsolute;
-        else
-        {
-            project.sourceFile = byAbsolute != juce::File() ? byAbsolute : byRelative;
-            found.missingSources.add(project.sourceFile);
-        }
-    }
-    project.sourceLengthSeconds = juce::jmax(0.0, number(source, "lengthSeconds").value_or(0.0));
-
     const auto& grid = copy["grid"];
     const auto bpm = number(grid, "bpm");
     const auto firstBeat = number(grid, "firstBeatSeconds");
@@ -157,6 +227,39 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
     if (!bpm || *bpm <= 0.0 || !firstBeat || !beatsPerBar || *beatsPerBar < 1)
         return damaged(projectFile, "invalid beat grid");
     project.grid = model::BeatGrid(*bpm, *firstBeat, static_cast<int>(*beatsPerBar));
+
+    const auto* sources = copy["sources"].getArray();
+    if (sources == nullptr)
+        return damaged(projectFile, "missing sources");
+    for (const auto& s : *sources)
+    {
+        model::Source source;
+        source.id = uuidOrNew(s["id"]);
+        source.lengthSeconds = juce::jmax(0.0, number(s, "lengthSeconds").value_or(0.0));
+        source.bpm = juce::jmax(0.0, number(s, "bpm").value_or(0.0));
+        source.firstBeatSeconds = number(s, "firstBeatSeconds").value_or(0.0);
+
+        // The relative path first (the project moved with its audio), then the absolute path.
+        const auto relative = s["relativePath"].toString();
+        const auto absolute = s["path"].toString();
+        const auto byRelative =
+            relative.isNotEmpty() ? projectFile.getParentDirectory().getChildFile(relative) : juce::File();
+        const auto byAbsolute = juce::File::isAbsolutePath(absolute) ? juce::File(absolute) : juce::File();
+        if (byRelative.existsAsFile())
+            source.file = byRelative;
+        else if (byAbsolute.existsAsFile())
+            source.file = byAbsolute;
+        else
+        {
+            source.file = byAbsolute != juce::File() ? byAbsolute : byRelative;
+            found.missingSources.add({source.id, source.file});
+        }
+
+        for (const auto& existing : project.sources)
+            if (existing.id == source.id)
+                return damaged(projectFile, "duplicate source");
+        project.sources.push_back(source);
+    }
 
     const auto& loop = copy["loop"];
     const auto loopStart = number(loop, "startBeats");
@@ -166,28 +269,49 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
     project.loop.range = {*loopStart, *loopEnd};
     project.loop.enabled = static_cast<bool>(loop["enabled"]);
 
-    const auto* clips = copy["clips"].getArray();
-    if (clips == nullptr)
-        return damaged(projectFile, "missing clips");
-    for (const auto& c : *clips)
+    const auto* tracks = copy["tracks"].getArray();
+    if (tracks == nullptr)
+        return damaged(projectFile, "missing tracks");
+    for (const auto& t : *tracks)
     {
-        const auto start = number(c, "sourceStartSeconds");
-        const auto end = number(c, "sourceEndSeconds");
-        const auto position = number(c, "timelineStartBeats");
-        if (!start || !end || !position || *end <= *start)
-            return damaged(projectFile, "invalid clip");
+        model::Track track;
+        track.id = uuidOrNew(t["id"]);
+        track.name = t["name"].toString();
+        track.colour = juce::Colour::fromString(t["colour"].toString());
 
-        model::Clip clip;
-        clip.id = juce::Uuid(c["id"].toString());
-        if (clip.id.isNull())
-            clip.id = juce::Uuid();
-        clip.name = c["name"].toString();
-        clip.colour = juce::Colour::fromString(c["colour"].toString());
-        clip.sourceStartSeconds = *start;
-        clip.sourceEndSeconds = *end;
-        clip.timelineStartBeats = *position;
-        clip.gainDb = static_cast<float>(number(c, "gainDb").value_or(0.0));
-        project.clips.push_back(clip);
+        const auto& mix = t["mix"];
+        track.mix.volumeDb = juce::jlimit(model::TrackMix::minVolumeDb, model::TrackMix::maxVolumeDb,
+                                          static_cast<float>(number(mix, "volumeDb").value_or(0.0)));
+        track.mix.pan = juce::jlimit(-1.0f, 1.0f, static_cast<float>(number(mix, "pan").value_or(0.0)));
+        track.mix.muted = static_cast<bool>(mix["muted"]);
+        track.mix.soloed = static_cast<bool>(mix["soloed"]);
+
+        const auto* clips = t["clips"].getArray();
+        if (clips == nullptr)
+            return damaged(projectFile, "missing clips");
+        for (const auto& c : *clips)
+        {
+            const auto start = number(c, "sourceStartSeconds");
+            const auto end = number(c, "sourceEndSeconds");
+            const auto position = number(c, "timelineStartBeats");
+            if (!start || !end || !position || *end <= *start)
+                return damaged(projectFile, "invalid clip");
+
+            model::Clip clip;
+            clip.id = uuidOrNew(c["id"]);
+            clip.sourceId = juce::Uuid(c["sourceId"].toString());
+            if (std::none_of(project.sources.begin(), project.sources.end(),
+                             [&](const model::Source& s) { return s.id == clip.sourceId; }))
+                return damaged(projectFile, "a clip refers to an unknown audio file");
+            clip.name = c["name"].toString();
+            clip.colour = juce::Colour::fromString(c["colour"].toString());
+            clip.sourceStartSeconds = *start;
+            clip.sourceEndSeconds = *end;
+            clip.timelineStartBeats = *position;
+            clip.gainDb = static_cast<float>(number(c, "gainDb").value_or(0.0));
+            track.clips.push_back(clip);
+        }
+        project.tracks.push_back(track);
     }
 
     out = std::move(project);

@@ -716,8 +716,8 @@ void ClipLane::showClipMenu(const model::Clip& clip, double beat)
                         switch (result)
                         {
                             case menuSplit:
-                                if (auto right = self.edit.splitAt(beat))
-                                    self.editorState.selectClip(*right);
+                                if (const auto right = self.edit.splitAt(beat); !right.isEmpty())
+                                    self.editorState.selectClip(right.getFirst());
                                 break;
 
                             case menuDelete:

@@ -27,7 +27,7 @@
 namespace gedit::model
 {
 
-/** A region of the source audio placed on the arrangement timeline.
+/** A region of a source file placed on a track's timeline.
 
     Source times are seconds into the source file. The timeline position is in beats
     (beat 0 = bar 1, beat 1) so clips stay on the grid. Playback is at the source's own
@@ -35,6 +35,7 @@ namespace gedit::model
 struct Clip
 {
     juce::Uuid id;
+    juce::Uuid sourceId; ///< the model::Source it plays
     juce::String name;
     juce::Colour colour;
     double sourceStartSeconds = 0.0;
