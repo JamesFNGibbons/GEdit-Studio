@@ -189,6 +189,13 @@ public:
         return juce::Result::ok();
     }
 
+    PlaybackAudio getPlaybackAudio() const
+    {
+        if (latestState == nullptr)
+            return {};
+        return {latestState->snapshot, latestState->audio};
+    }
+
     // --- message thread: preview ----------------------------------------------------------------
     void previewFile(const juce::File& file)
     {
@@ -373,6 +380,7 @@ private:
         }
 
         state->trackSlots = assignSlots(*state->snapshot);
+        latestState = state;
         states.publish(std::move(state));
     }
 
@@ -498,6 +506,7 @@ private:
     std::map<juce::String, CachedSource> cache; // by full path
     std::set<juce::String> failedFiles;
     core::LockFreePublisher<PlaybackState> states;
+    std::shared_ptr<const PlaybackState> latestState; // the last one published, for getPlaybackAudio
 
     // Meter slots: written on the message thread, read by getTrackLevel (any thread but audio).
     mutable juce::SpinLock slotLock;
@@ -566,6 +575,8 @@ float AudioEngine::getTrackLevel(const juce::Uuid& trackId, int channel) const n
     return impl->getTrackLevel(trackId, channel);
 }
 double AudioEngine::getCpuUsage() const { return deviceManager.getCpuUsage(); }
+
+AudioEngine::PlaybackAudio AudioEngine::getPlaybackAudio() const { return impl->getPlaybackAudio(); }
 
 void AudioEngine::editChanged() { impl->editChanged(); }
 
