@@ -22,6 +22,7 @@
 
 #include "IO/AudioDecoder.h"
 
+#include "DSP/Resampling/SincResampler.h"
 #include "IO/AudioFormats.h"
 #include "IO/Detail/Resample.h"
 
@@ -79,7 +80,8 @@ double DecodedAudio::findSoundStart(const juce::AudioBuffer<float>& buffer, doub
 }
 
 juce::Result AudioDecoder::decode(const juce::File& file, double targetSampleRate, DecodedAudio& out,
-                                  const std::atomic<bool>* cancel, const std::function<void(double)>& onProgress) const
+                                  const std::atomic<bool>* cancel, const std::function<void(double)>& onProgress,
+                                  ResampleQuality quality) const
 {
     if (file.isDirectory())
         return juce::Result::fail(quoted(file) + " is a folder, not an audio file.");
@@ -137,7 +139,11 @@ juce::Result AudioDecoder::decode(const juce::File& file, double targetSampleRat
 
     if (resampling)
     {
-        if (!detail::resample(decoded, fileRate, targetSampleRate, result.buffer, cancel))
+        const auto resampled =
+            quality == ResampleQuality::high
+                ? dsp::SincResampler::resample(decoded, fileRate, targetSampleRate, result.buffer, cancel)
+                : detail::resample(decoded, fileRate, targetSampleRate, result.buffer, cancel);
+        if (!resampled)
             return isCancelled(cancel) ? cancelled(file) : juce::Result::fail(quoted(file) + " couldn't be resampled.");
         result.sampleRate = targetSampleRate;
     }

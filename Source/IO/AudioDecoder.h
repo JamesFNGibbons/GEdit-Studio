@@ -32,6 +32,16 @@ namespace gedit::io
 
 class AudioFormats;
 
+/** Which resampler AudioDecoder uses when the target rate differs from the file's. */
+enum class ResampleQuality
+{
+    /** Lagrange interpolation (detail::resample): fast, good enough for playback. The default. */
+    standard,
+    /** Kaiser-windowed sinc (dsp::SincResampler): flat to 20 kHz, over 100 dB of alias and image
+        rejection, several times slower. For offline work such as feeding neural models. */
+    high
+};
+
 /** A whole audio file decoded into memory. */
 struct DecodedAudio
 {
@@ -61,8 +71,9 @@ struct DecodedAudio
 
     The output is always stereo: a mono file is duplicated to both channels and files with more
     than two channels keep their first two. When a target rate is given and differs from the file's,
-    the audio is resampled once here (Lagrange interpolation with its latency compensated, see
-    detail::resample) so a player can then play it sample-for-sample.
+    the audio is resampled once here (by default Lagrange interpolation with its latency compensated,
+    see detail::resample; or dsp::SincResampler with ResampleQuality::high) so a player can then
+    play it sample-for-sample.
 
     Decoding runs in chunks; an optional cancel flag is checked between chunks (and between
     resampling chunks), so a background job can be abandoned promptly.
@@ -84,13 +95,14 @@ public:
                                  chunk and a failed Result is returned
         @param onProgress        optional; called on the calling thread with the proportion done
                                  (0..1) after each chunk read, and with 1 at the end
+        @param quality           the resampler to use if resampling (see ResampleQuality)
 
         On failure `out` is left unchanged and the Result's message says why, in words a user can
         understand (missing, unreadable or unsupported file, no audio, too long, cancelled).
         Message thread or background thread. */
     juce::Result decode(const juce::File& file, double targetSampleRate, DecodedAudio& out,
-                        const std::atomic<bool>* cancel = nullptr,
-                        const std::function<void(double)>& onProgress = {}) const;
+                        const std::atomic<bool>* cancel = nullptr, const std::function<void(double)>& onProgress = {},
+                        ResampleQuality quality = ResampleQuality::standard) const;
 
 private:
     AudioFormats& formats;
