@@ -74,11 +74,11 @@ inline const juce::Colour overviewHigh{0xff1e5aff}; // hats and highs
 constexpr float overviewPeakBrightness = 0.45f;     // peaks drawn around the brighter RMS body
 inline const juce::Colour overviewCentreLine{0x30ffffff};
 inline const juce::Colour overviewGridBeat{0x16ffffff};
-inline const juce::Colour overviewGridBar{0x2cffffff};
-inline const juce::Colour overviewGridPhrase4{0x48ffffff};
-// The first beat of each 8-bar (32-beat) phrase is red so phrase starts stand out; every 16 bars
-// the line is drawn thicker.
-inline const juce::Colour overviewGridPhrase8{0xd0ff2a2a};
+// The first beat of every bar is red so downbeats stand out against the waveform: brighter every
+// 4 bars, brightest on 8- and 16-bar phrases, and thicker every 16 bars.
+inline const juce::Colour overviewGridBar{0x80ff2a2a};
+inline const juce::Colour overviewGridPhrase4{0xb0ff2a2a};
+inline const juce::Colour overviewGridPhrase8{0xe0ff2a2a};
 inline const juce::Colour overviewGridPhrase16{0xffff2a2a};
 inline const juce::Colour overviewGridLabel{0xa0d9dde3};
 inline const juce::Colour overviewViewBox{0xd0ffffff};     // outline of the part shown in the arrangement
