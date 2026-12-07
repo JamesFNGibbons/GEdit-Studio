@@ -403,10 +403,23 @@ juce::String MainComponent::getEditName() const
 void MainComponent::invokeCommandsNamed(const juce::StringArray& names)
 {
     for (const auto& name : names)
+    {
+        // "Go To 43.2": put the insert marker and playhead at a timeline time in seconds (so a
+        // following "Zoom In" zooms around it).
+        if (name.trim().startsWith("Go To "))
+        {
+            const auto beat =
+                name.trim().fromFirstOccurrenceOf("Go To ", false, false).getDoubleValue() / edit.secondsPerBeat();
+            editorState.setInsertMarkerBeats(beat);
+            engine.setPositionBeats(beat);
+            arrangement.scrollToBeat(beat);
+            continue;
+        }
         for (int i = 0; i < commandManager.getNumCommands(); ++i)
             if (const auto* info = commandManager.getCommandForIndex(i);
                 info != nullptr && info->shortName == name.trim())
                 commandManager.invokeDirectly(info->commandID, false);
+    }
 }
 
 void MainComponent::openProject(const juce::File& file)

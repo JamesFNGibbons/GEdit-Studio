@@ -69,7 +69,8 @@ public:
         new edit into an empty arrangement, otherwise as a new track at the end. */
     void loadFile(const juce::File& file);
 
-    /** Dev aid for snapshots: run the commands with these short names (e.g. "Mixer"), in order. */
+    /** Dev aid for snapshots: run the commands with these short names (e.g. "Mixer"), in order.
+        "Go To <seconds>" moves the insert marker and playhead there instead. */
     void invokeCommandsNamed(const juce::StringArray& names);
 
     /** Ask to save unsaved changes, then call `proceed` unless the user cancels. Message thread. */
