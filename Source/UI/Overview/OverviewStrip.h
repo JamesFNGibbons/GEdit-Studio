@@ -82,8 +82,8 @@ public:
     /** Re-read getVisibleRange() and redraw if it moved. */
     void viewChanged();
 
-    /** false: show the whole mix with a box for the arrangement's view (the default); true: show
-        exactly the arrangement's view. */
+    /** true: show exactly the arrangement's view (the app's default); false: show the whole mix
+        with a box for the arrangement's view. */
     void setFollowsView(bool shouldFollow);
     bool getFollowsView() const noexcept { return followsView; }
     /** Asks the owner to switch mode (e.g. from the strip's right-click menu) so it can save the

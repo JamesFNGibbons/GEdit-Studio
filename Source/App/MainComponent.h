@@ -229,7 +229,8 @@ private:
     /** The overview strip's height, dragged from the divider below it; saved in the settings. */
     int overviewHeight = ui::theme::overviewHeight;
     static constexpr const char* overviewHeightKey = "view.overviewHeight";
-    /** Whether the overview follows the arrangement's zoom (otherwise it shows the whole mix). */
+    /** Whether the overview follows the arrangement's zoom (the default; otherwise it shows the
+        whole mix). */
     static constexpr const char* overviewFollowsKey = "view.overviewFollowsArrangement";
     void setOverviewFollows(bool follow);
     static constexpr int overviewMinimumHeight = 32;

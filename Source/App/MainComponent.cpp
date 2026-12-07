@@ -101,7 +101,7 @@ MainComponent::MainComponent()
         // scrollToBeat leaves 5% of the view before the beat; the box wants the view to start there.
         arrangement.scrollToBeat(startBeat + arrangement.getVisibleRange().length() * 0.05);
     };
-    overview.setFollowsView(settings.getBool(overviewFollowsKey, false));
+    overview.setFollowsView(settings.getBool(overviewFollowsKey, true));
     overviewHeader.setFollowsView(overview.getFollowsView());
     overview.onModeRequested = [this](bool follow) { setOverviewFollows(follow); };
 
