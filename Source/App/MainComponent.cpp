@@ -87,6 +87,8 @@ MainComponent::MainComponent()
     overviewHeight = juce::jmax(overviewMinimumHeight, settings.getInt(overviewHeightKey, ui::theme::overviewHeight));
     overview.setVisible(overviewVisible);
     addChildComponent(overview);
+    addChildComponent(overviewHeader);
+    overviewHeader.onModeChosen = [this](bool follow) { setOverviewFollows(follow); };
     overview.getVisibleRange = [this] { return std::optional<model::BeatRange>(arrangement.getVisibleRange()); };
     // The overview follows the arrangement's zoom and scroll; gestures over it go to the arrangement.
     overview.onWheel = [this](const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
@@ -94,6 +96,14 @@ MainComponent::MainComponent()
     overview.onMagnify = [this](const juce::MouseEvent& e, float scale)
     { arrangement.mouseMagnify(e.getEventRelativeTo(&arrangement), scale); };
     arrangement.onViewChanged = [this] { overview.viewChanged(); };
+    overview.onScrollRequested = [this](double startBeat)
+    {
+        // scrollToBeat leaves 5% of the view before the beat; the box wants the view to start there.
+        arrangement.scrollToBeat(startBeat + arrangement.getVisibleRange().length() * 0.05);
+    };
+    overview.setFollowsView(settings.getBool(overviewFollowsKey, false));
+    overviewHeader.setFollowsView(overview.getFollowsView());
+    overview.onModeRequested = [this](bool follow) { setOverviewFollows(follow); };
 
     browserDivider = std::make_unique<Divider>(true);
     detailDivider = std::make_unique<Divider>(false);
@@ -184,41 +194,44 @@ MainComponent::~MainComponent()
 // --- layout ---------------------------------------------------------------------------------
 void MainComponent::paint(juce::Graphics& g) { g.fillAll(ui::theme::background); }
 
+void MainComponent::setOverviewFollows(bool follow)
+{
+    overview.setFollowsView(follow);
+    overviewHeader.setFollowsView(follow);
+    settings.setBool(overviewFollowsKey, follow);
+    commandManager.commandStatusChanged();
+}
+
 void MainComponent::resized()
 {
     auto area = getLocalBounds();
     controlBar.setBounds(area.removeFromTop(ui::theme::controlBarHeight));
     statusBar.setBounds(area.removeFromBottom(ui::theme::statusBarHeight));
 
-    // The overview row sits above the browser and the arrangement; the strip itself is placed over
-    // the arrangement's timeline once that is laid out (below), so the two line up.
-    overview.setVisible(overviewVisible);
-    overviewDivider->setVisible(overviewVisible);
-    juce::Rectangle<int> overviewRow;
-    if (overviewVisible)
-    {
-        area.removeFromTop(ui::theme::panelGap);
-        // Keep at least a third of the window for everything below.
-        const auto height =
-            juce::jlimit(overviewMinimumHeight, juce::jmax(overviewMinimumHeight, getHeight() / 3), overviewHeight);
-        overviewRow = area.removeFromTop(height);
-        overviewDivider->setBounds(area.removeFromTop(ui::theme::panelGap * 2));
-        // The divider stands in for the usual gap at the top.
-        area = area.withTrimmedLeft(ui::theme::panelGap)
-                   .withTrimmedRight(ui::theme::panelGap)
-                   .withTrimmedBottom(ui::theme::panelGap);
-    }
-    else
-    {
-        area.reduce(ui::theme::panelGap, ui::theme::panelGap);
-    }
+    area.reduce(ui::theme::panelGap, ui::theme::panelGap);
 
+    // The browser runs the full height on the left.
     browser.setVisible(browserVisible);
     browserDivider->setVisible(browserVisible);
     if (browserVisible)
     {
         browser.setBounds(area.removeFromLeft(browserWidth));
         browserDivider->setBounds(area.removeFromLeft(ui::theme::panelGap * 2));
+    }
+
+    // The overview row tops the arrangement column: the strip over the timeline (placed once the
+    // arrangement is laid out, below, so the two line up) and its header over the track headers.
+    overview.setVisible(overviewVisible);
+    overviewHeader.setVisible(overviewVisible);
+    overviewDivider->setVisible(overviewVisible);
+    juce::Rectangle<int> overviewRow;
+    if (overviewVisible)
+    {
+        // Keep at least a third of the window for everything below.
+        const auto height =
+            juce::jlimit(overviewMinimumHeight, juce::jmax(overviewMinimumHeight, getHeight() / 3), overviewHeight);
+        overviewRow = area.removeFromTop(height);
+        overviewDivider->setBounds(area.removeFromTop(ui::theme::panelGap * 2));
     }
 
     // The bottom panel: the mixer or the clip detail view.
@@ -238,7 +251,10 @@ void MainComponent::resized()
 
     arrangement.setBounds(area);
     if (overviewVisible)
-        overview.setBounds(overviewRow.withX(area.getX()).withWidth(arrangement.getLaneWidth()));
+    {
+        overview.setBounds(overviewRow.withWidth(arrangement.getLaneWidth()));
+        overviewHeader.setBounds(overviewRow.withTrimmedLeft(arrangement.getLaneWidth()));
+    }
 }
 
 // --- loading and saving --------------------------------------------------------------------
@@ -1048,7 +1064,7 @@ void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
                        cmdRedo,          cmdZoomIn,        cmdZoomOut,         cmdZoomFit,        cmdToggleBrowser,
                        cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,         cmdWaveZoomIn,
                        cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise, cmdInsertTrack,
-                       cmdDeleteTrack,   cmdToggleMixer,   cmdToggleOverview});
+                       cmdDeleteTrack,   cmdToggleMixer,   cmdToggleOverview,  cmdOverviewFollows});
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -1248,11 +1264,19 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             break;
         case cmdToggleOverview:
             info.setInfo("Show Overview",
-                         "Show the rendered mix above the arrangement, lined up with its timeline and zoom "
-                         "(coloured by frequency, with the bar grid and playhead)",
+                         "Show the rendered mix above the arrangement, lined up with its timeline (coloured by "
+                         "frequency, with the bar grid and playhead)",
                          "View", 0);
             info.setTicked(overviewVisible);
             info.addDefaultKeypress('o', cmd | MK::altModifier); // as in Ableton Live
+            break;
+        case cmdOverviewFollows:
+            info.setInfo("Overview Follows Arrangement",
+                         "Show the same bars as the arrangement at the same zoom in the overview, instead of the "
+                         "whole mix",
+                         "View", 0);
+            info.setTicked(overview.getFollowsView());
+            info.setActive(overviewVisible);
             break;
         default: break;
     }
@@ -1320,6 +1344,7 @@ bool MainComponent::perform(const InvocationInfo& info)
             mixerVisible = !mixerVisible;
             resized();
             break;
+        case cmdOverviewFollows: setOverviewFollows(!overview.getFollowsView()); break;
         case cmdToggleOverview:
             overviewVisible = !overviewVisible;
             settings.setBool(overviewVisibleKey, overviewVisible);
@@ -1405,6 +1430,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             add(cmdToggleDetail);
             add(cmdToggleMixer);
             add(cmdToggleOverview);
+            add(cmdOverviewFollows);
             add(cmdSearch);
             m.addSeparator();
             add(cmdZoomIn);

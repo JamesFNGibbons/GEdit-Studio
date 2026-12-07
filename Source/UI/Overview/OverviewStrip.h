@@ -45,8 +45,9 @@ namespace gedit::ui
 /** A Serato-style lane of the rendered mix (every track, with clip placement, volume, pan, mute,
     solo and the master volume), coloured by frequency (red lows, green mids, blue highs, blended
     additively), with a bar / phrase grid and the playhead. It sits directly over the arrangement's
-    timeline and always shows the same beats at the same zoom, so its grid lines up with the
-    arrangement's and you can check that the edit is in time all the way through.
+    timeline and either shows the whole mix (with a box for what the arrangement has in view) or
+    follows the arrangement's zoom and scroll, so its grid lines up with the arrangement's; either
+    way you can check that the edit is in time all the way through.
 
     The audio comes from engine::OverviewRenderJob, i.e. the same renderer as playback and export, so
     transients sit against the grid exactly as they will in the exported file; nothing is faked or
@@ -55,7 +56,7 @@ namespace gedit::ui
     is ready. While hidden it doesn't render; it catches up when shown again.
 
     Mouse: click or drag to move the playhead and insert marker (snapped to the grid unless Cmd is
-    held). Scrolling and pinching are handed to the arrangement (onWheel / onMagnify), which owns the
+    held); drag the box to scroll the arrangement; right-click to choose the mode. Scrolling and pinching are handed to the arrangement (onWheel / onMagnify), which owns the
     zoom; call viewChanged() when the arrangement's view moves.
 
     Owned by the main component; message thread only. */
@@ -81,12 +82,23 @@ public:
     /** Re-read getVisibleRange() and redraw if it moved. */
     void viewChanged();
 
+    /** false: show the whole mix with a box for the arrangement's view (the default); true: show
+        exactly the arrangement's view. */
+    void setFollowsView(bool shouldFollow);
+    bool getFollowsView() const noexcept { return followsView; }
+    /** Asks the owner to switch mode (e.g. from the strip's right-click menu) so it can save the
+        choice; it should call setFollowsView. Without it the strip just switches. */
+    std::function<void(bool follow)> onModeRequested;
+    /** Asks the arrangement to scroll so its view starts at `startBeat` (dragging the box). */
+    std::function<void(double startBeat)> onScrollRequested;
+
     /** True while a render is queued or running. */
     bool isRendering() const;
 
     void paint(juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
+    void mouseMove(const juce::MouseEvent&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
@@ -110,6 +122,9 @@ private:
     void rebuildImage();
     void drawGrid(juce::Graphics&, const OverviewLayout&, float height) const;
     void seekTo(float x, const juce::ModifierKeys&);
+    juce::Rectangle<float> getViewBox() const;
+    void showModeMenu();
+    void requestMode(bool follow);
 
     model::Edit& edit;
     model::EditorState& editorState;
@@ -117,11 +132,19 @@ private:
 
     std::shared_ptr<const engine::OverviewResult> current;
     juce::Image image; // waveform + grid, at the display's pixel scale
-    float waveformGain = 1.0f;
 
     double playheadBeats = 0.0;
     std::optional<model::BeatRange> visibleRange;
-    bool dragging = false; // seeking
+    bool followsView = false;
+
+    enum class Drag
+    {
+        none,
+        seek,
+        viewBox
+    };
+    Drag drag = Drag::none;
+    double grabOffsetBeats = 0.0;
 
     bool renderPending = false; // the edit changed while hidden
     juce::TimedCallback debounce{[this] { startRender(); }};

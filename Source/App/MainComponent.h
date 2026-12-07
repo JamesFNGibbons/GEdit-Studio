@@ -39,6 +39,7 @@
 #include "UI/Export/ExportDialog.h"
 #include "UI/LookAndFeel.h"
 #include "UI/Mixer/MixerView.h"
+#include "UI/Overview/OverviewHeader.h"
 #include "UI/Overview/OverviewStrip.h"
 #include "UI/SourceThumbnails.h"
 #include "UI/StatusBar.h"
@@ -128,6 +129,7 @@ private:
         cmdDeleteTrack,
         cmdToggleMixer,
         cmdToggleOverview,
+        cmdOverviewFollows,
     };
 
     void editChanged() override;
@@ -211,6 +213,7 @@ private:
     ui::ClipDetailView detail{edit, editorState, engine, thumbnails};
     ui::MixerView mixer{edit, editorState, engine};
     ui::OverviewStrip overview{edit, editorState, engine};
+    ui::OverviewHeader overviewHeader;
     ui::StatusBar statusBar;
 
     /** Drag handles between panels. */
@@ -226,6 +229,9 @@ private:
     /** The overview strip's height, dragged from the divider below it; saved in the settings. */
     int overviewHeight = ui::theme::overviewHeight;
     static constexpr const char* overviewHeightKey = "view.overviewHeight";
+    /** Whether the overview follows the arrangement's zoom (otherwise it shows the whole mix). */
+    static constexpr const char* overviewFollowsKey = "view.overviewFollowsArrangement";
+    void setOverviewFollows(bool follow);
     static constexpr int overviewMinimumHeight = 32;
     int browserWidth = 260, detailHeight = 165, mixerHeight = ui::MixerView::preferredHeight;
     int panelSizeAtDragStart = 0;

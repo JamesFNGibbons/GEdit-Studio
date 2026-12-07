@@ -81,6 +81,8 @@ inline const juce::Colour overviewGridPhrase4{0xb0ff2a2a};
 inline const juce::Colour overviewGridPhrase8{0xe0ff2a2a};
 inline const juce::Colour overviewGridPhrase16{0xffff2a2a};
 inline const juce::Colour overviewGridLabel{0xa0d9dde3};
+inline const juce::Colour overviewViewBox{0xd0ffffff};     // outline of the part shown in the arrangement
+inline const juce::Colour overviewViewBoxFill{0x14ffffff}; // and its fill
 inline const juce::Colour overviewEmptyText{0xff6b7079};
 // Band weights for the colour blend (on each band's RMS), tuned on house tracks so kicks read
 // red/orange, hi-hats blue and vocals green; contrast > 1 makes the dominant band purer.
@@ -102,6 +104,8 @@ constexpr int mixerStripWidth = 78;
 constexpr int panelGap = 2;
 constexpr float overviewPhrase16LineWidth = 2.0f;
 constexpr int overviewHeight = 58;
+constexpr int overviewHeaderPadding = 4; // the overview's header box above the track headers
+constexpr int overviewHeaderRow = 20;
 constexpr float cornerRadius = 2.0f;
 
 inline juce::Font font(float height = 13.0f, bool bold = false)

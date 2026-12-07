@@ -79,10 +79,10 @@ OverviewStrip::OverviewStrip(model::Edit& e, model::EditorState& state, engine::
 {
     setOpaque(true);
     setTooltip("Overview of the whole mix, coloured by frequency: red lows, green mids, blue highs. "
-               "It is the rendered audio, lined up with the arrangement's timeline and zoom, so it shows whether "
-               "the edit is in time. Click or drag to move the playhead (Cmd: off the grid); scroll or pinch to "
-               "zoom and scroll the arrangement. Drag the bar below it to change its height. Show or hide it "
-               "from the View menu.");
+               "It is the rendered audio, so it shows whether the edit is in time. Click or drag to move the "
+               "playhead (Cmd: off the grid); drag the box to scroll the arrangement; scroll or pinch to zoom the "
+               "arrangement. Right-click to show the whole mix or follow the arrangement's zoom. Drag the bar "
+               "below it to change its height.");
     edit.addListener(this);
     scheduleRender();
     startTimerHz(30);
@@ -175,7 +175,7 @@ OverviewLayout OverviewStrip::getLayout() const
         layout.beatsPerBar = edit.getBeatGrid().getBeatsPerBar();
         layout.totalBeats = OverviewLayout::totalBeatsFor(edit.getLengthBeats(), layout.beatsPerBar);
     }
-    if (visibleRange.has_value() && visibleRange->length() > 0.0)
+    if (followsView && visibleRange.has_value() && visibleRange->length() > 0.0)
     {
         layout.viewStart = visibleRange->start;
         layout.viewLength = visibleRange->length();
@@ -208,7 +208,6 @@ void OverviewStrip::rebuildImage()
     if (current != nullptr && !current->waveform.bins.empty() && !layout.isEmpty())
     {
         const auto& wave = current->waveform;
-        waveformGain = 1.0f / juce::jmax(1.0e-4f, wave.getPeak());
         const auto secondsPerPixel = layout.getShownBeats() * getSecondsPerBeat() / pw;
         const auto startSeconds = layout.getShownStart() * getSecondsPerBeat();
         const auto maxHalf = centre - scale;
@@ -218,13 +217,13 @@ void OverviewStrip::rebuildImage()
         {
             const auto bin =
                 wave.summarise(startSeconds + x * secondsPerPixel, startSeconds + (x + 1) * secondsPerPixel);
-            const auto half = juce::jmin(1.0f, bin.peak * waveformGain) * maxHalf;
+            const auto half = juce::jmin(1.0f, bin.peak) * maxHalf;
             if (half <= 0.0f)
                 continue;
 
             // The RMS body in full colour, the peaks around it dimmer, so kicks and drops stand out
             // even in a loud master whose peaks are nearly flat.
-            const auto body = juce::jmin(half, bin.getRms() * waveformGain * rmsScale * maxHalf);
+            const auto body = juce::jmin(half, bin.getRms() * rmsScale * maxHalf);
             const auto colour = bandColour(bin);
             const auto peakColour = colour.withMultipliedBrightness(theme::overviewPeakBrightness);
             const auto top = juce::jmax(0, static_cast<int>(std::floor(centre - half)));
@@ -282,6 +281,30 @@ void OverviewStrip::drawGrid(juce::Graphics& g, const OverviewLayout& layout, fl
 }
 
 // --- painting --------------------------------------------------------------------------------
+juce::Rectangle<float> OverviewStrip::getViewBox() const
+{
+    if (followsView || !visibleRange.has_value())
+        return {};
+    const auto layout = getLayout();
+    if (layout.isEmpty())
+        return {};
+    const auto x0 = static_cast<float>(layout.beatToX(visibleRange->start));
+    const auto x1 = static_cast<float>(layout.beatToX(visibleRange->end));
+    const auto box = juce::Rectangle<float>(x0, 0.0f, juce::jmax(2.0f, x1 - x0), static_cast<float>(getHeight()))
+                         .getIntersection(getLocalBounds().toFloat());
+    // Showing everything anyway: no box.
+    return box.getWidth() >= static_cast<float>(getWidth()) - 1.0f ? juce::Rectangle<float>() : box;
+}
+
+void OverviewStrip::setFollowsView(bool shouldFollow)
+{
+    if (followsView == shouldFollow)
+        return;
+    followsView = shouldFollow;
+    rebuildImage();
+    repaint();
+}
+
 void OverviewStrip::paint(juce::Graphics& g)
 {
     if (image.isValid())
@@ -296,6 +319,15 @@ void OverviewStrip::paint(juce::Graphics& g)
         g.setFont(theme::font(12.0f));
         g.drawText("The overview shows the rendered mix once there is audio in the arrangement", getLocalBounds(),
                    juce::Justification::centred, true);
+    }
+
+    // In whole-mix mode, what the arrangement has in view.
+    if (const auto box = getViewBox(); !box.isEmpty())
+    {
+        g.setColour(theme::overviewViewBoxFill);
+        g.fillRect(box);
+        g.setColour(theme::overviewViewBox);
+        g.drawRect(box, 1.0f);
     }
 
     if (!layout.isEmpty())
@@ -331,25 +363,75 @@ void OverviewStrip::viewChanged()
     const auto range = getVisibleRange ? getVisibleRange() : std::nullopt;
     if (range == visibleRange)
         return;
+    const auto oldBox = getViewBox();
     visibleRange = range;
-    rebuildImage();
-    repaint();
+    if (followsView)
+    {
+        rebuildImage();
+        repaint();
+    }
+    else
+    {
+        repaint(oldBox.getUnion(getViewBox()).toNearestIntEdges().expanded(2));
+    }
 }
 
 // --- mouse -----------------------------------------------------------------------------------
+void OverviewStrip::mouseMove(const juce::MouseEvent& e)
+{
+    const auto box = getViewBox();
+    setMouseCursor(!box.isEmpty() && box.contains(e.position) ? juce::MouseCursor::DraggingHandCursor
+                                                              : juce::MouseCursor::NormalCursor);
+}
+
 void OverviewStrip::mouseDown(const juce::MouseEvent& e)
 {
-    dragging = true;
+    if (e.mods.isPopupMenu())
+    {
+        showModeMenu();
+        return;
+    }
+    const auto box = getViewBox();
+    if (!box.isEmpty() && box.contains(e.position) && visibleRange.has_value())
+    {
+        drag = Drag::viewBox;
+        grabOffsetBeats = getLayout().xToBeat(e.position.x) - visibleRange->start;
+        return;
+    }
+    drag = Drag::seek;
     seekTo(e.position.x, e.mods);
 }
 
 void OverviewStrip::mouseDrag(const juce::MouseEvent& e)
 {
-    if (dragging)
+    if (drag == Drag::viewBox)
+    {
+        if (onScrollRequested)
+            onScrollRequested(juce::jmax(0.0, getLayout().xToBeat(e.position.x) - grabOffsetBeats));
+    }
+    else if (drag == Drag::seek)
+    {
         seekTo(e.position.x, e.mods);
+    }
 }
 
-void OverviewStrip::mouseUp(const juce::MouseEvent&) { dragging = false; }
+void OverviewStrip::mouseUp(const juce::MouseEvent&) { drag = Drag::none; }
+
+void OverviewStrip::showModeMenu()
+{
+    juce::PopupMenu menu;
+    menu.addItem("Whole Mix", true, !followsView, [this] { requestMode(false); });
+    menu.addItem("Follow Arrangement", true, followsView, [this] { requestMode(true); });
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition());
+}
+
+void OverviewStrip::requestMode(bool follow)
+{
+    if (onModeRequested)
+        onModeRequested(follow);
+    else
+        setFollowsView(follow);
+}
 
 // Zooming and scrolling belong to the arrangement; the strip follows it.
 void OverviewStrip::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
