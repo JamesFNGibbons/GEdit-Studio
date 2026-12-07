@@ -85,6 +85,7 @@ struct ArrangementSnapshot
     double secondsPerBeat = 0.5;
     int beatsPerBar = 4;
     model::LoopRegion loop;
+    float masterGain = 1.0f; // linear, from the master volume (0 at or below TrackMix::minVolumeDb)
 
     /** End of the last region on any track (audible or not), in timeline seconds. */
     double getEndSeconds() const noexcept;
@@ -95,8 +96,8 @@ struct ArrangementSnapshot
     /** Clips whose source isn't in `sources`, and empty clips, are left out. */
     static std::shared_ptr<const ArrangementSnapshot> create(const std::vector<model::Source>& sources,
                                                              const std::vector<model::Track>& tracks,
-                                                             const model::BeatGrid& grid,
-                                                             const model::LoopRegion& loop);
+                                                             const model::BeatGrid& grid, const model::LoopRegion& loop,
+                                                             const model::MasterMix& master = {});
 };
 
 /** Per-track state the renderer carries from one block to the next: the gains it last applied (so
@@ -118,6 +119,9 @@ struct RenderScratch
     juce::AudioBuffer<float> trackBuffer;
     /** Mix state per track slot (see ArrangementRenderer::Options::trackSlots). */
     std::vector<TrackMixState> tracks;
+    /** The master gain applied by the last block, so master volume changes ramp too. */
+    float masterGain = 0.0f;
+    bool masterStarted = false; ///< false: the next block starts at the target master gain, no ramp
 
     /** Allocate for chunks of up to `maxBlockSize` samples and `numTrackSlots` tracks, and reset every
         track's state. Not on the audio thread. */
@@ -129,9 +133,11 @@ struct RenderScratch
     rendering (OfflineRenderer) runs exactly the same code as playback.
 
     Each track is rendered into RenderScratch::trackBuffer, scaled by its volume and pan, measured
-    (post-fader peak, into its TrackMixState) and added to the output. Gain changes between calls
-    ramp linearly across the next call's samples, so moving a fader or muting a track doesn't click;
-    a track that isn't heard ramps down once and is then skipped. */
+    (post-fader peak, into its TrackMixState) and added to the output scaled by the master volume
+    (so track meters don't move with the master fader). Gain changes between calls ramp linearly
+    across the next call's samples, so moving a fader or muting a track doesn't click; a track that
+    isn't heard ramps down once and is then skipped. The metronome is not affected by the master
+    volume. */
 class ArrangementRenderer
 {
 public:

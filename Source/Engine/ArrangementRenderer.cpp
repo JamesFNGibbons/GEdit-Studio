@@ -99,18 +99,18 @@ int ArrangementSnapshot::indexOfTrack(const juce::Uuid& id) const noexcept
 
 std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::fromEdit(const model::Edit& edit)
 {
-    return create(edit.getSources(), edit.getTracks(), edit.getBeatGrid(), edit.getLoop());
+    return create(edit.getSources(), edit.getTracks(), edit.getBeatGrid(), edit.getLoop(), edit.getMaster());
 }
 
-std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::create(const std::vector<model::Source>& sources,
-                                                                       const std::vector<model::Track>& tracks,
-                                                                       const model::BeatGrid& grid,
-                                                                       const model::LoopRegion& loop)
+std::shared_ptr<const ArrangementSnapshot>
+ArrangementSnapshot::create(const std::vector<model::Source>& sources, const std::vector<model::Track>& tracks,
+                            const model::BeatGrid& grid, const model::LoopRegion& loop, const model::MasterMix& master)
 {
     auto s = std::make_shared<ArrangementSnapshot>();
     s->secondsPerBeat = grid.secondsPerBeat();
     s->beatsPerBar = juce::jmax(1, grid.getBeatsPerBar());
     s->loop = loop;
+    s->masterGain = ArrangementRenderer::volumeGain(master.volumeDb);
 
     s->sources.reserve(sources.size());
     for (const auto& src : sources)
@@ -179,6 +179,8 @@ void RenderScratch::prepare(int maxBlockSize, int numTrackSlots)
 {
     trackBuffer.setSize(2, juce::jmax(1, maxBlockSize), false, true, false);
     tracks.assign(static_cast<size_t>(juce::jmax(0, numTrackSlots)), TrackMixState{});
+    masterGain = 0.0f;
+    masterStarted = false;
 }
 
 // =============================================================================================
@@ -232,6 +234,17 @@ double ArrangementRenderer::renderBlock(const ArrangementSnapshot& snapshot, Sou
     const int numOutChannels = juce::jmin(2, out.getNumChannels());
     auto& trackBuffer = scratch.trackBuffer;
 
+    // --- master gain: ramps from the last block's value like the track gains -------------------
+    const auto masterTarget = juce::jmax(0.0f, snapshot.masterGain);
+    if (!scratch.masterStarted)
+    {
+        scratch.masterGain = masterTarget;
+        scratch.masterStarted = true;
+    }
+    const auto masterFrom = scratch.masterGain;
+    scratch.masterGain = masterTarget;
+    const bool masterSilent = masterFrom <= 0.0f && masterTarget <= 0.0f;
+
     // --- tracks -------------------------------------------------------------------------------
     for (size_t i = 0; i < snapshot.tracks.size(); ++i)
     {
@@ -257,6 +270,7 @@ double ArrangementRenderer::renderBlock(const ArrangementSnapshot& snapshot, Sou
         const bool silent = from[0] <= 0.0f && from[1] <= 0.0f && target[0] <= 0.0f && target[1] <= 0.0f;
         if (silent || track.regions.empty() || numOutChannels == 0)
             continue;
+        // With the master fully down nothing is heard, but the track meters still show the tracks.
 
         trackBuffer.clear(0, numSamples);
         float* trackLeft = trackBuffer.getWritePointer(0);
@@ -269,8 +283,9 @@ double ArrangementRenderer::renderBlock(const ArrangementSnapshot& snapshot, Sou
             const auto c = static_cast<size_t>(ch);
             trackBuffer.applyGainRamp(ch, 0, numSamples, from[c], target[c]);
             state.peak[c] = juce::jmax(state.peak[c], trackBuffer.getMagnitude(ch, 0, numSamples));
-            if (ch < numOutChannels)
-                out.addFrom(ch, startSample, trackBuffer, ch, 0, numSamples);
+            if (ch < numOutChannels && !masterSilent)
+                out.addFromWithRamp(ch, startSample, trackBuffer.getReadPointer(ch), numSamples, masterFrom,
+                                    masterTarget);
         }
     }
 
