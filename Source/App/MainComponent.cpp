@@ -182,6 +182,7 @@ MainComponent::MainComponent()
 
     edit.addListener(this);
     jobQueue.addListener(this);
+    decodeQueue.addListener(this);
     editorState.addChangeListener(this);
 
     commandManager.registerAllCommandsForTarget(this);
@@ -211,6 +212,8 @@ MainComponent::~MainComponent()
     delete exportWindow.getComponent(); // it refers to the job queue and settings owned here
     jobQueue.removeListener(this);
     jobQueue.cancelAll();
+    decodeQueue.removeListener(this);
+    trackLoader.cancelAll();
 #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu(nullptr);
 #endif
@@ -346,80 +349,84 @@ void MainComponent::loadFile(const juce::File& file)
             if (isProjectFile(file))
                 openProject(file);
             else
-                loadAudioFile(file);
+                loadAudioFiles({file});
         });
 }
 
-void MainComponent::loadAudioFile(const juce::File& file)
+void MainComponent::loadAudioFiles(const juce::Array<juce::File>& files)
 {
+    if (files.isEmpty())
+        return;
     engine.stopPreview();
 
-    if (const auto result = engine.loadSource(file); result.failed())
-    {
-        statusBar.setMessage(result.getErrorMessage());
-        return;
-    }
-
-    projectFile = juce::File();
-    savedState = edit.getProjectState(); // a freshly loaded file has nothing to save yet
-    resetViewAfterLoad();
-    statusBar.setMessage("Loaded " + file.getFileName());
-    if (const auto* primary = edit.getPrimarySource())
-        analyseSource(primary->id, settings.getBool("analysis.detectTempoOnLoad", true));
+    engine::TrackLoader::Request request;
+    request.files = files;
+    request.newEdit = true;
+    trackLoader.load(std::move(request), [this](const engine::TrackLoader::Outcome& o) { audioFilesLoaded(o); });
+    statusBar.setMessage("Loading " + files.getFirst().getFileName() + "...");
 }
 
 void MainComponent::addAudioTracks(const juce::Array<juce::File>& files, std::optional<int> insertIndex,
                                    std::optional<double> downbeatAtBeats, std::optional<juce::Uuid> intoTrack)
 {
+    if (files.isEmpty())
+        return;
     engine.stopPreview();
 
-    juce::Array<juce::Uuid> added;
-    juce::StringArray failed;
-    auto index = insertIndex.value_or(static_cast<int>(edit.getTracks().size()));
+    // Decoded in the background; the tracks appear (as one undo step) once every file is ready.
+    engine::TrackLoader::Request request;
+    request.files = files;
+    request.insertIndex = insertIndex;
+    request.downbeatAtBeats = downbeatAtBeats;
+    request.intoTrack = intoTrack;
+    trackLoader.load(std::move(request), [this](const engine::TrackLoader::Outcome& o) { audioFilesLoaded(o); });
+    statusBar.setMessage("Loading " +
+                         (files.size() == 1 ? files.getFirst().getFileName() : juce::String(files.size()) + " files") +
+                         "...");
+}
 
-    edit.beginGesture(files.size() == 1 ? "Add Track" : "Add Tracks");
-    for (const auto& file : files)
+void MainComponent::audioFilesLoaded(const engine::TrackLoader::Outcome& outcome)
+{
+    if (outcome.cancelled)
     {
-        // The first file to load fills the empty track: it is added just above it, then merged into it,
-        // so the track keeps its place, settings and id.
-        const auto fillIndex = intoTrack && added.isEmpty() ? edit.indexOfTrack(*intoTrack) : std::nullopt;
-        if (fillIndex)
-            index = *fillIndex;
-
-        juce::Uuid trackId;
-        if (const auto result = engine.addTrackFromFile(file, downbeatAtBeats, index, &trackId); result.failed())
-        {
-            failed.add(result.getErrorMessage());
-            continue;
-        }
-        if (fillIndex)
-        {
-            edit.mergeTrackInto(trackId, *intoTrack);
-            trackId = *intoTrack;
-        }
-        added.add(trackId);
-        ++index;
-    }
-    edit.endGesture();
-
-    if (!failed.isEmpty())
-        statusBar.setMessage(failed.joinIntoString("; "));
-    if (added.isEmpty())
+        statusBar.setMessage("Cancelled loading");
         return;
+    }
 
-    editorState.setSelectedTracks(added);
-    editorState.setTimeSelection(std::nullopt);
-    if (const auto* track = edit.findTrack(added.getFirst()); track != nullptr && !track->clips.empty())
-        editorState.selectClip(track->clips.front().id);
-    if (failed.isEmpty())
-        statusBar.setMessage(added.size() == 1 ? "Added " + files.getFirst().getFileName()
-                                               : "Added " + juce::String(added.size()) + " tracks");
-
-    // Detect each new file's tempo and bar 1 so its grid lines up with the project's.
     const bool detect = settings.getBool("analysis.detectTempoOnLoad", true);
-    for (const auto& id : added)
-        if (const auto* track = edit.findTrack(id); track != nullptr && !track->clips.empty())
-            analyseSource(track->clips.front().sourceId, detect);
+    auto added = outcome.tracks;
+    if (outcome.startedNewEdit)
+    {
+        // A new edit: nothing to save yet; the rest of the files were added on top of it.
+        projectFile = juce::File();
+        savedState = outcome.newEditState;
+        resetViewAfterLoad();
+        if (const auto* primary = edit.getPrimarySource())
+            analyseSource(primary->id, detect);
+        if (!added.isEmpty())
+            added.remove(0);
+    }
+
+    if (!added.isEmpty())
+    {
+        editorState.setSelectedTracks(added);
+        editorState.setTimeSelection(std::nullopt);
+        if (const auto* track = edit.findTrack(added.getFirst()); track != nullptr && !track->clips.empty())
+            editorState.selectClip(track->clips.front().id);
+
+        // Detect each new file's tempo and bar 1 so its grid lines up with the project's.
+        for (const auto& id : added)
+            if (const auto* track = edit.findTrack(id); track != nullptr && !track->clips.empty())
+                analyseSource(track->clips.front().sourceId, detect);
+    }
+
+    if (!outcome.errors.isEmpty())
+        statusBar.setMessage(outcome.errors.joinIntoString("; "));
+    else if (outcome.tracks.size() == 1)
+        statusBar.setMessage((outcome.startedNewEdit ? "Loaded " : "Added ") + outcome.files.getFirst().getFileName());
+    else if (!outcome.tracks.isEmpty())
+        statusBar.setMessage((outcome.startedNewEdit ? "Loaded " : "Added ") + juce::String(outcome.tracks.size()) +
+                             " tracks");
 }
 
 void MainComponent::filesDroppedOnArrangement(const juce::Array<juce::File>& files, int insertIndex,
@@ -428,18 +435,16 @@ void MainComponent::filesDroppedOnArrangement(const juce::Array<juce::File>& fil
     if (files.isEmpty())
         return;
 
-    // Into an edit with no tracks at all the first file starts the edit, as when opening it.
+    // Into an edit with no tracks at all the first file starts the edit, as when opening it (an edit
+    // without tracks has nothing to save, so there is nothing to confirm).
     if (edit.getTracks().empty())
     {
-        loadFile(files.getFirst());
-        juce::Array<juce::File> rest(files);
-        rest.remove(0);
-        if (!rest.isEmpty() && edit.hasSource())
-            addAudioTracks(rest, std::nullopt, std::nullopt);
+        loadAudioFiles(files);
         return;
     }
 
     // Until a file sets the tempo, beats don't mean much: the first file goes on the first bar line.
+    // The beat was snapped to a bar by the arrangement when quantise is on.
     addAudioTracks(files, insertIndex, edit.hasSource() ? std::optional<double>(beat) : std::nullopt, intoTrack);
 }
 
@@ -992,18 +997,24 @@ void MainComponent::showExportDialog()
     exportWindow = ui::ExportDialog::showDialog(this, edit, editorState, settings, audioFormats, jobQueue);
 }
 
-void MainComponent::jobQueueChanged(core::JobQueue& queue)
+void MainComponent::jobQueueChanged(core::JobQueue&)
 {
-    // Show the first running job's progress; the status bar falls back to help text when idle.
-    for (const auto& job : queue.getJobs())
+    // Show the first running job's progress, files being loaded first (they can be cancelled with
+    // Esc); the status bar falls back to help text when idle.
+    for (auto* queue : {&decodeQueue, &jobQueue})
     {
-        if (job.state != core::JobQueue::JobState::running)
-            continue;
-        auto text = job.name + "... " + juce::String(juce::roundToInt(job.progress * 100.0)) + "%";
-        if (job.status.isNotEmpty())
-            text << " (" << job.status << ")";
-        statusBar.setMessage(text);
-        return;
+        for (const auto& job : queue->getJobs())
+        {
+            if (job.state != core::JobQueue::JobState::running || job.cancelling)
+                continue;
+            auto text = job.name + "... " + juce::String(juce::roundToInt(job.progress * 100.0)) + "%";
+            if (job.status.isNotEmpty())
+                text << " (" << job.status << ")";
+            if (queue == &decodeQueue)
+                text << " - Esc to cancel";
+            statusBar.setMessage(text);
+            return;
+        }
     }
 }
 
@@ -1260,7 +1271,7 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             info.addDefaultKeypress('a', cmd);
             break;
         case cmdDeselect:
-            info.setInfo("Deselect", "Clear the selection", "Edit", 0);
+            info.setInfo("Deselect", "Clear the selection and cancel loading files", "Edit", 0);
             info.addDefaultKeypress(KP::escapeKey, 0);
             break;
         case cmdUndo:
@@ -1405,6 +1416,8 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdToggleLoop: edit.setLoopEnabled(!edit.getLoop().enabled); break;
         case cmdSelectAll: selectAll(); break;
         case cmdDeselect:
+            if (trackLoader.isLoading())
+                trackLoader.cancelAll(); // reported when the loads call back
             engine.stopPreview();
             editorState.clearClipSelection();
             editorState.setTimeSelection(std::nullopt);

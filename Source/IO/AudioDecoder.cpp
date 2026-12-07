@@ -79,7 +79,7 @@ double DecodedAudio::findSoundStart(const juce::AudioBuffer<float>& buffer, doub
 }
 
 juce::Result AudioDecoder::decode(const juce::File& file, double targetSampleRate, DecodedAudio& out,
-                                  const std::atomic<bool>* cancel) const
+                                  const std::atomic<bool>* cancel, const std::function<void(double)>& onProgress) const
 {
     if (file.isDirectory())
         return juce::Result::fail(quoted(file) + " is a folder, not an audio file.");
@@ -107,6 +107,14 @@ juce::Result AudioDecoder::decode(const juce::File& file, double targetSampleRat
     juce::AudioBuffer<float> decoded(2, len);
     decoded.clear();
 
+    // Reading is most of the work; resampling (no progress of its own) gets the last part.
+    const auto readShare = resampling ? 0.8 : 1.0;
+    const auto report = [&onProgress](double proportion)
+    {
+        if (onProgress)
+            onProgress(proportion);
+    };
+
     for (int pos = 0; pos < len; pos += chunkSize)
     {
         if (isCancelled(cancel))
@@ -115,6 +123,7 @@ juce::Result AudioDecoder::decode(const juce::File& file, double targetSampleRat
         const auto count = juce::jmin(chunkSize, len - pos);
         if (!reader->read(&decoded, pos, count, pos, true, true))
             return juce::Result::fail(quoted(file) + " couldn't be decoded. The file may be damaged or incomplete.");
+        report(readShare * static_cast<double>(pos + count) / static_cast<double>(len));
     }
 
     if (reader->numChannels == 1)
@@ -139,6 +148,7 @@ juce::Result AudioDecoder::decode(const juce::File& file, double targetSampleRat
     }
 
     out = std::move(result);
+    report(1.0);
     return juce::Result::ok();
 }
 

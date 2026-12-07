@@ -26,6 +26,7 @@
 #include "DSP/Analysis/TrackAnalyser.h"
 #include "Engine/AnalysisJob.h"
 #include "Engine/AudioEngine.h"
+#include "Engine/TrackLoader.h"
 #include "IO/AppSettings.h"
 #include "IO/AudioFormats.h"
 #include "IO/Project/ProjectSerialiser.h"
@@ -162,12 +163,18 @@ private:
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
 
     void openFileChooser();
-    void loadAudioFile(const juce::File& file);
+    /** Start a new edit from the first file and add the rest as tracks, decoding in the
+        background (see audioFilesLoaded). */
+    void loadAudioFiles(const juce::Array<juce::File>& files);
     /** Add each file as a new track, the first at `insertIndex` (default: the end), bar 1 at
         `downbeatAtBeats` if given. With `intoTrack` (an empty track) the first file goes onto that
-        track instead and the rest below it. One undo step; the tracks are selected and analysed. */
+        track instead and the rest below it. The files decode in the background; then they are added
+        as one undo step and the tracks are selected and analysed. */
     void addAudioTracks(const juce::Array<juce::File>& files, std::optional<int> insertIndex,
                         std::optional<double> downbeatAtBeats, std::optional<juce::Uuid> intoTrack = std::nullopt);
+    /** A background load has been applied (or failed, or was cancelled): report it, select and
+        analyse the new tracks. */
+    void audioFilesLoaded(const engine::TrackLoader::Outcome& outcome);
     void filesDroppedOnArrangement(const juce::Array<juce::File>& files, int insertIndex,
                                    std::optional<juce::Uuid> intoTrack, double beat);
     void insertTrack();
@@ -278,6 +285,10 @@ private:
     core::JobQueue jobQueue{1};
     juce::Component::SafePointer<juce::DialogWindow> exportWindow;
     core::JobQueue::JobId analysisJob = 0;
+    /** Decoding of dropped and opened audio files has its own queue, so a long analysis on the one
+        above never holds up a drop, and several dropped files decode side by side. */
+    core::JobQueue decodeQueue{2};
+    engine::TrackLoader trackLoader{engine, edit, decodeQueue}; // destroyed before decodeQueue
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };
