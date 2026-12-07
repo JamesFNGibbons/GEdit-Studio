@@ -108,6 +108,11 @@ public:
         prepared again. Any thread. */
     BandWaveform finish();
 
+    /** The bins finished so far, with binSeconds set: a waveform that grows as input is processed,
+        for showing an analysis while it runs. It lags the input by up to getAlignmentDelay() samples
+        plus a bin; finish() completes it. Same thread as process(). */
+    const BandWaveform& getBinsSoFar() const noexcept { return result; }
+
     /** Samples per bin after rounding (valid after prepare). Any thread. */
     int getSamplesPerBin() const noexcept { return samplesPerBin; }
 
