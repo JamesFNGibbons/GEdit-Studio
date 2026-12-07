@@ -30,11 +30,9 @@
 #
 # The library is NOT linked. gedit_ai is compiled against the headers only (with
 # ORT_API_MANUAL_INIT) and ai::Runtime loads the shared library at run time from next to the
-# executable (Contents/Frameworks in the app bundle). Two reasons:
-#   * the prebuilt macOS library needs macOS 14, while the app supports macOS 11 and up: linking it
-#     would warn at build time and stop the whole app launching on older systems. Loaded at run
-#     time, only the AI features are unavailable there;
-#   * a missing or broken library becomes a reported error instead of a crash at launch.
+# executable (Contents/Frameworks in the app bundle), so a missing or broken library becomes a
+# reported error instead of a crash at launch. (The prebuilt macOS library needs macOS 14, which is
+# also the app's minimum.)
 #
 # Platforms with a prebuilt library: macOS arm64 (Apple Silicon, the supported platform) and
 # Linux x86_64 (CPU only; used by CI). Elsewhere the headers are still fetched so everything

@@ -61,8 +61,9 @@ export, projects and autosave, and the [full list of keyboard shortcuts](docs/gu
 
 ## Building
 
-Requirements: CMake 3.22+, a C++20 compiler (Xcode or Command Line Tools on macOS, MSVC 2022 on Windows,
-GCC/Clang on Linux), and Ninja (optional, recommended).
+Requirements: macOS 14 or later on Apple Silicon (the supported platform; the AI features use CoreML), CMake 3.22+,
+Xcode or the Command Line Tools, and Ninja (optional, recommended). The code is kept portable and CI also builds on
+Linux, but only macOS is supported for now.
 
 ```sh
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
