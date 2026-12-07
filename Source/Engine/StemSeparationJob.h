@@ -79,10 +79,17 @@ struct StemSeparationOptions
     float32 WAVs into the stem cache, "GEdit Studio Stems/<content hash>-<model id>/vocals.wav" ...
     next to the other caches. A repeat run on the same audio and model reuses the cached files.
 
-    The file is decoded at its own rate, resampled to the model's rate (44.1 kHz) with
+    The file is read at its own rate, resampled to the model's rate (44.1 kHz) with
     dsp::SincResampler, separated, and the stems resampled back and cut to the source's exact length.
     Vocals + instrumental equal the decoded source (to float rounding): the instrumental is computed
     as source minus vocals at the source's rate.
+
+    Memory (issue #102): all of it streams. The source is read block by block (io::AudioStreamReader),
+    resampled on the fly (dsp::SincResampler::Stream), separated with ai::Separator::separateStream,
+    and each stem goes to its file (io::AudioStreamWriter, committed only when the whole job
+    succeeds) as soon as it is final. So besides the model, only the separator's window (one model
+    chunk) and a block or two of each stem are held, however long the track. The separator, and
+    with it the model's ONNX Runtime / Core ML session, is released as soon as separation ends.
 
     Add it to the app's core::JobQueue; progress, status and cancel go through its JobContext.
     `onFinished` is called exactly once, on the message thread, when run() ends (also on failure and
