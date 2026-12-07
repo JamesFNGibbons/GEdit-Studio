@@ -23,16 +23,19 @@
 #pragma once
 
 #include "Core/Jobs/JobQueue.h"
+#include "Engine/OverviewDetailJob.h"
 #include "Engine/OverviewRenderJob.h"
 #include "Model/Edit.h"
 #include "Model/EditorState.h"
 #include "UI/Overview/OverviewLayout.h"
+#include "UI/Overview/OverviewSampleMapping.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
 #include <memory>
 #include <optional>
+#include <utility>
 
 namespace gedit::engine
 {
@@ -54,6 +57,15 @@ namespace gedit::ui
     smoothed. It is rebuilt in the background a moment after the edit last changed (debounced); a
     newer change cancels a render still running, and the previous picture stays up until the new one
     is ready. While hidden it doesn't render; it catches up when shown again.
+
+    Zoomed in past the bins (a bin wider than OverviewSampleMapping::maxPixelsPerBin physical pixels),
+    the visible range plus a margin is rendered again sample for sample (engine::OverviewDetailJob,
+    the same renderer, snapshot and audio) and drawn like a DAW at that zoom: min/max columns over
+    both channels while there are several samples per pixel, and an anti-aliased line through each
+    channel's samples (with dots at extreme zoom) beyond that, coloured by the band analysis and on
+    the same absolute scale. It re-renders after edit changes and when the view leaves the rendered
+    range; until then the previous picture stays, and the new one fades in. The image is built at the
+    display's physical pixel scale and drawn 1:1.
 
     Mouse: click or drag to move the playhead and insert marker (snapped to the grid unless Cmd is
     held); drag the box to scroll the arrangement; right-click to choose the mode. Scrolling and pinching are handed to the arrangement (onWheel / onMagnify), which owns the
@@ -79,6 +91,11 @@ public:
     std::function<void(const juce::MouseEvent&, const juce::MouseWheelDetails&)> onWheel;
     std::function<void(const juce::MouseEvent&, float scaleFactor)> onMagnify;
 
+    /** Quiet time after the view last moved before a deep-zoom range is rendered, in ms. */
+    static constexpr int detailDebounceMs = 60;
+    /** How long a new deep-zoom picture takes to fade in, in ms. */
+    static constexpr double fadeMs = 150.0;
+
     /** Re-read getVisibleRange() and redraw if it moved. */
     void viewChanged();
 
@@ -94,6 +111,8 @@ public:
 
     /** True while a render is queued or running. */
     bool isRendering() const;
+    /** True while a deep-zoom render is queued or running. */
+    bool isRenderingDetail() const;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -115,11 +134,23 @@ private:
     void startRender();
     void setResult(std::shared_ptr<const engine::OverviewResult> result);
 
+    /** The timeline seconds across the strip. */
+    std::pair<double, double> getShownSeconds() const;
+    /** True if the strip is zoomed in past the bins, so it wants rendered samples. */
+    bool wantsDetail() const;
+    /** Render the shown range sample for sample if it is wanted and not already rendered (or being
+        rendered) for the current edit; after detailDebounceMs unless `now`. */
+    void requestDetail(bool now);
+    void startDetailRender();
+    void setDetail(std::shared_ptr<const engine::OverviewDetail> newDetail);
+
     /** The geometry for the shown result (or the live edit before the first result). */
     OverviewLayout getLayout() const;
     double getSecondsPerBeat() const;
-    /** Draw the waveform and the grid into `image` at the display's scale. */
+    /** Draw the waveform and the grid into `image` at the display's physical pixel scale. */
     void rebuildImage();
+    /** Draw the rendered samples as a line through each channel (fewer than one per pixel). */
+    void drawSampleLines(juce::Graphics&, const OverviewSampleMapping&, float centre, float maxHalf) const;
     void drawGrid(juce::Graphics&, const OverviewLayout&, float height) const;
     void seekTo(float x, const juce::ModifierKeys&);
     juce::Rectangle<float> getViewBox() const;
@@ -131,7 +162,20 @@ private:
     engine::AudioEngine& engine;
 
     std::shared_ptr<const engine::OverviewResult> current;
-    juce::Image image; // waveform + grid, at the display's pixel scale
+    juce::Image image;       // waveform + grid, at the display's pixel scale
+    float imageScale = 0.0f; // physical pixels per point that `image` was built for (0: not known yet)
+    juce::Image fadingOut;   // the previous picture, fading out over a new deep-zoom one
+    double fadeStartMs = 0.0;
+
+    // The deep-zoom samples, rendered for edit generation detailEditGeneration (the previous edit's
+    // stay up until the new ones arrive).
+    std::shared_ptr<const engine::OverviewDetail> detail;
+    int editGeneration = 0;
+    int detailEditGeneration = -1;
+    // The deep-zoom render in progress: its range and edit generation.
+    std::pair<double, double> pendingDetailRange;
+    int pendingDetailEditGeneration = -1;
+    juce::TimedCallback detailDebounce{[this] { startDetailRender(); }};
 
     double playheadBeats = 0.0;
     std::optional<model::BeatRange> visibleRange;
@@ -155,6 +199,10 @@ private:
     core::JobQueue jobs{1};
     core::JobQueue::JobId renderJob = 0;
     int generation = 0;
+    // Deep-zoom renders get their own worker so they never wait behind a long whole-mix render.
+    core::JobQueue detailJobs{1};
+    core::JobQueue::JobId detailJob = 0;
+    int detailGeneration = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OverviewStrip)
 };

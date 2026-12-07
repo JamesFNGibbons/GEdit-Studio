@@ -72,6 +72,7 @@ inline const juce::Colour overviewLow{0xffff1e0a};  // bass and kicks
 inline const juce::Colour overviewMid{0xff28ff1e};  // mids and vocals
 inline const juce::Colour overviewHigh{0xff1e5aff}; // hats and highs
 constexpr float overviewPeakBrightness = 0.45f;     // peaks drawn around the brighter RMS body
+constexpr float overviewRightLineBrightness = 0.8f; // deep zoom: the right channel's line, under the left
 inline const juce::Colour overviewCentreLine{0x30ffffff};
 inline const juce::Colour overviewGridBeat{0x16ffffff};
 // The first beat of every bar is red so downbeats stand out against the waveform: brighter every

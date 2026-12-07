@@ -92,9 +92,11 @@ OverviewStrip::~OverviewStrip()
 {
     edit.removeListener(this);
     jobs.cancelAll();
+    detailJobs.cancelAll();
 }
 
 bool OverviewStrip::isRendering() const { return debounce.isTimerRunning() || renderJob != 0; }
+bool OverviewStrip::isRenderingDetail() const { return detailDebounce.isTimerRunning() || detailJob != 0; }
 
 // --- rendering -------------------------------------------------------------------------------
 void OverviewStrip::editChanged() { scheduleRender(); }
@@ -143,6 +145,108 @@ void OverviewStrip::startRender()
                              if (result.wasOk() && *slot != nullptr)
                                  setResult(*slot);
                          });
+
+    // The deep-zoom samples are re-rendered for the same change (much faster, on their own worker).
+    ++editGeneration;
+    requestDetail(true);
+}
+
+// --- deep zoom -------------------------------------------------------------------------------
+std::pair<double, double> OverviewStrip::getShownSeconds() const
+{
+    const auto layout = getLayout();
+    const auto spb = getSecondsPerBeat();
+    return {layout.getShownStart() * spb, (layout.getShownStart() + layout.getShownBeats()) * spb};
+}
+
+bool OverviewStrip::wantsDetail() const
+{
+    const auto layout = getLayout();
+    if (layout.isEmpty())
+        return false;
+    const auto binSeconds = current != nullptr && current->waveform.binSeconds > 0.0
+                                ? current->waveform.binSeconds
+                                : engine::OverviewRequest{}.binSeconds;
+    const auto scale = imageScale > 0.0f ? imageScale : 1.0f;
+    const auto mapping = OverviewSampleMapping::fromLayout(
+        layout, getSecondsPerBeat(), juce::roundToInt(static_cast<float>(getWidth()) * scale), 44100.0);
+    return mapping.styleFor(binSeconds) != OverviewSampleMapping::Style::bins;
+}
+
+void OverviewStrip::requestDetail(bool now)
+{
+    if (!isVisible() || !wantsDetail())
+        return;
+
+    const auto [start, end] = getShownSeconds();
+    const auto covers = [&](double from, double to) { return from <= start && end <= to; };
+    if (detail != nullptr && detailEditGeneration == editGeneration &&
+        covers(detail->coveredStartSeconds, detail->coveredEndSeconds))
+        return; // already rendered
+    if (detailJob != 0 && pendingDetailEditGeneration == editGeneration &&
+        covers(pendingDetailRange.first, pendingDetailRange.second))
+        return; // on its way
+
+    if (now)
+        startDetailRender();
+    else
+        detailDebounce.startTimer(detailDebounceMs);
+}
+
+void OverviewStrip::startDetailRender()
+{
+    detailDebounce.stopTimer();
+    if (!wantsDetail())
+        return;
+    if (detailJob != 0)
+        detailJobs.cancel(detailJob); // stale: its completion is ignored
+
+    // The view plus a view's width either side, so scrolling a little needs no new render.
+    const auto [start, end] = getShownSeconds();
+    const auto margin = end - start;
+    pendingDetailRange = {juce::jmax(0.0, start - margin), end + margin};
+    pendingDetailEditGeneration = editGeneration;
+
+    auto playback = engine.getPlaybackAudio();
+    engine::OverviewDetailRequest request;
+    request.mix.snapshot = std::move(playback.snapshot);
+    request.mix.audio = std::move(playback.audio);
+    if (current != nullptr && current->waveform.binSeconds > 0.0)
+        request.mix.binSeconds = current->waveform.binSeconds; // so the colours match the bins
+    request.startSeconds = pendingDetailRange.first;
+    request.endSeconds = pendingDetailRange.second;
+
+    auto job = std::make_unique<engine::OverviewDetailJob>(std::move(request));
+    auto slot = job->getResultSlot();
+    const auto thisGeneration = ++detailGeneration;
+    const auto forEdit = editGeneration;
+    detailJob = detailJobs.add(std::move(job),
+                               [this, slot, thisGeneration, forEdit](const juce::Result& result)
+                               {
+                                   if (thisGeneration != detailGeneration)
+                                       return; // superseded
+                                   detailJob = 0;
+                                   if (result.wasOk() && *slot != nullptr)
+                                   {
+                                       detailEditGeneration = forEdit;
+                                       setDetail(*slot);
+                                   }
+                                   requestDetail(false); // the view may have moved on meanwhile
+                               });
+}
+
+void OverviewStrip::setDetail(std::shared_ptr<const engine::OverviewDetail> newDetail)
+{
+    // Fade from the picture on screen to the new one, so nothing jumps when the samples arrive.
+    const auto old = image;
+    detail = std::move(newDetail);
+    rebuildImage();
+    if (old.isValid() && image.isValid() && old.getBounds() == image.getBounds())
+    {
+        fadingOut = old;
+        fadeStartMs = juce::Time::getMillisecondCounterHiRes();
+    }
+    repaint();
 }
 
 void OverviewStrip::setResult(std::shared_ptr<const engine::OverviewResult> result)
@@ -185,8 +289,9 @@ OverviewLayout OverviewStrip::getLayout() const
 
 void OverviewStrip::rebuildImage()
 {
-    const auto scale =
-        juce::jmax(1.0f, static_cast<float>(juce::Component::getApproximateScaleFactorForComponent(this)));
+    if (imageScale <= 0.0f)
+        imageScale = juce::jmax(1.0f, static_cast<float>(juce::Component::getApproximateScaleFactorForComponent(this)));
+    const auto scale = imageScale;
     const auto pw = juce::roundToInt(static_cast<float>(getWidth()) * scale);
     const auto ph = juce::roundToInt(static_cast<float>(getHeight()) * scale);
     if (pw <= 0 || ph <= 0)
@@ -208,15 +313,74 @@ void OverviewStrip::rebuildImage()
     if (current != nullptr && !current->waveform.bins.empty() && !layout.isEmpty())
     {
         const auto& wave = current->waveform;
-        const auto secondsPerPixel = layout.getShownBeats() * getSecondsPerBeat() / pw;
-        const auto startSeconds = layout.getShownStart() * getSecondsPerBeat();
+        // Everything is on the same absolute scale: 0 dBFS reaches the top and bottom (less a pixel).
         const auto maxHalf = centre - scale;
 
-        juce::Image::BitmapData pixels(image, juce::Image::BitmapData::writeOnly);
-        for (int x = 0; x < pw; ++x)
+        // Zoomed in past the bins, the rendered samples are drawn wherever they cover the view.
+        auto mapping = OverviewSampleMapping::fromLayout(layout, getSecondsPerBeat(), pw, current->sampleRate);
+        auto style = OverviewSampleMapping::Style::bins;
+        if (detail != nullptr && detail->audio.getNumSamples() > 0 && detail->sampleRate > 0.0)
         {
-            const auto bin =
-                wave.summarise(startSeconds + x * secondsPerPixel, startSeconds + (x + 1) * secondsPerPixel);
+            mapping.sampleRate = detail->sampleRate;
+            style = mapping.styleFor(wave.binSeconds);
+        }
+        // A line through the samples needs them across the whole view (and one either side).
+        const bool drawLine = style == OverviewSampleMapping::Style::line &&
+                              mapping.firstSampleAt(0.0) - 1 >= detail->startSample &&
+                              mapping.firstSampleAt(static_cast<double>(pw)) + 1 < detail->getEndSample();
+
+        juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readWrite);
+        // Fills column x from y0 down to y1 (fractional). Rows only partly covered are blended by
+        // their coverage, so the ends are smooth without blurring anything sideways. Rows within
+        // `body` of the centre get `colour`, the rest the dimmer peak colour.
+        const auto fillColumn = [&](int x, float y0, float y1, float body, juce::Colour colour)
+        {
+            const auto peakColour = colour.withMultipliedBrightness(theme::overviewPeakBrightness);
+            const auto height = static_cast<float>(ph);
+            y0 = juce::jlimit(0.0f, height, y0);
+            y1 = juce::jlimit(0.0f, height, y1);
+            if (y1 - y0 < 1.0f) // at least a pixel tall, centred on the span
+            {
+                y0 = juce::jlimit(0.0f, height - 1.0f, (y0 + y1) * 0.5f - 0.5f);
+                y1 = y0 + 1.0f;
+            }
+            const auto top = static_cast<int>(std::floor(y0));
+            const auto bottom = juce::jmin(ph - 1, static_cast<int>(std::ceil(y1)) - 1);
+            for (int y = top; y <= bottom; ++y)
+            {
+                const auto rowTop = static_cast<float>(y);
+                const auto coverage = juce::jmin(y1, rowTop + 1.0f) - juce::jmax(y0, rowTop);
+                const auto c = std::abs(rowTop + 0.5f - centre) <= body ? colour : peakColour;
+                pixels.setPixelColour(x, y,
+                                      coverage >= 0.999f ? c
+                                                         : pixels.getPixelColour(x, y).interpolatedWith(
+                                                               c, juce::jlimit(0.0f, 1.0f, coverage)));
+            }
+        };
+
+        for (int x = 0; x < pw && !drawLine; ++x)
+        {
+            const auto t0 = mapping.startSeconds + x * mapping.secondsPerPixel;
+            const auto t1 = t0 + mapping.secondsPerPixel;
+
+            if (style != OverviewSampleMapping::Style::bins)
+            {
+                const auto span = mapping.columnSpan(detail->audio.getReadPointer(0), detail->audio.getReadPointer(1),
+                                                     detail->startSample, detail->audio.getNumSamples(), x);
+                if (span.has_value())
+                {
+                    // The samples' true extent over both channels; colour and RMS body from the
+                    // band analysis at that moment.
+                    const auto bands = OverviewSampleMapping::bandsAt(
+                        detail->bands, (t0 + t1) * 0.5 - static_cast<double>(detail->startSample) / detail->sampleRate);
+                    const auto body = juce::jmin(1.0f, bands.getRms() * rmsScale) * maxHalf;
+                    fillColumn(x, centre - juce::jlimit(-1.0f, 1.0f, span->high) * maxHalf,
+                               centre - juce::jlimit(-1.0f, 1.0f, span->low) * maxHalf, body, bandColour(bands));
+                    continue;
+                }
+            }
+
+            const auto bin = wave.summarise(t0, t1);
             const auto half = juce::jmin(1.0f, bin.peak) * maxHalf;
             if (half <= 0.0f)
                 continue;
@@ -224,21 +388,58 @@ void OverviewStrip::rebuildImage()
             // The RMS body in full colour, the peaks around it dimmer, so kicks and drops stand out
             // even in a loud master whose peaks are nearly flat.
             const auto body = juce::jmin(half, bin.getRms() * rmsScale * maxHalf);
-            const auto colour = bandColour(bin);
-            const auto peakColour = colour.withMultipliedBrightness(theme::overviewPeakBrightness);
-            const auto top = juce::jmax(0, static_cast<int>(std::floor(centre - half)));
-            const auto bottom = juce::jmin(ph - 1, static_cast<int>(std::ceil(centre + half)));
-            for (int y = top; y <= bottom; ++y)
-            {
-                const auto distance = std::abs(static_cast<float>(y) + 0.5f - centre);
-                pixels.setPixelColour(x, y, distance <= body ? colour : peakColour);
-            }
+            fillColumn(x, std::floor(centre - half), std::ceil(centre + half), body, bandColour(bin));
+        }
+
+        if (drawLine)
+        {
+            juce::Graphics g(image);
+            drawSampleLines(g, mapping, centre, maxHalf);
         }
     }
 
     juce::Graphics g(image);
     g.addTransform(juce::AffineTransform::scale(scale));
     drawGrid(g, layout, static_cast<float>(getHeight()));
+}
+
+void OverviewStrip::drawSampleLines(juce::Graphics& g, const OverviewSampleMapping& mapping, float centre,
+                                    float maxHalf) const
+{
+    const auto first = mapping.firstSampleAt(0.0) - 1;
+    const auto last = mapping.firstSampleAt(static_cast<double>(image.getWidth())) + 1;
+    const auto detailStartSeconds = static_cast<double>(detail->startSample) / mapping.sampleRate;
+    const auto thickness = juce::jmax(1.0f, imageScale * 0.75f);
+    const auto yOf = [&](float v) { return centre - juce::jlimit(-1.0f, 1.0f, v) * maxHalf; };
+    const auto xOf = [&](juce::int64 s) { return static_cast<float>(mapping.sampleToX(s)); };
+    const auto colourAt = [&](juce::int64 s)
+    {
+        return bandColour(OverviewSampleMapping::bandsAt(detail->bands, static_cast<double>(s) / mapping.sampleRate -
+                                                                            detailStartSeconds));
+    };
+
+    // Right first, then left over it: where the channels differ both lines show; where they agree
+    // they are one line. Each segment joins two samples at their exact positions, nothing smoothed.
+    for (const int channel : {1, 0})
+    {
+        const auto* data = detail->audio.getReadPointer(channel);
+        const auto value = [&](juce::int64 s) { return data[s - detail->startSample]; };
+        const auto brightness = channel == 1 ? theme::overviewRightLineBrightness : 1.0f;
+        for (auto s = first; s < last; ++s)
+        {
+            g.setColour(colourAt(s).withMultipliedBrightness(brightness));
+            g.drawLine(xOf(s), yOf(value(s)), xOf(s + 1), yOf(value(s + 1)), thickness);
+        }
+        if (mapping.showsSampleDots())
+        {
+            const auto r = thickness * 1.6f;
+            for (auto s = first; s <= last; ++s)
+            {
+                g.setColour(colourAt(s).withMultipliedBrightness(brightness));
+                g.fillEllipse(xOf(s) - r, yOf(value(s)) - r, 2.0f * r, 2.0f * r);
+            }
+        }
+    }
 }
 
 void OverviewStrip::drawGrid(juce::Graphics& g, const OverviewLayout& layout, float height) const
@@ -303,14 +504,38 @@ void OverviewStrip::setFollowsView(bool shouldFollow)
     followsView = shouldFollow;
     rebuildImage();
     repaint();
+    requestDetail(false);
 }
 
 void OverviewStrip::paint(juce::Graphics& g)
 {
+    // Build the image for the physical pixels this is drawn to (e.g. 2 per point on Retina) and draw
+    // it 1:1, never resampled, so the columns stay crisp.
+    const auto physicalScale = juce::jmax(1.0f, g.getInternalContext().getPhysicalPixelScaleFactor());
+    if (std::abs(physicalScale - imageScale) > 0.01f)
+    {
+        imageScale = physicalScale;
+        fadingOut = {};
+        rebuildImage();
+        requestDetail(false);
+    }
+
+    g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
     if (image.isValid())
         g.drawImage(image, getLocalBounds().toFloat());
     else
         g.fillAll(theme::overviewBackground);
+
+    if (fadingOut.isValid())
+    {
+        const auto progress = (juce::Time::getMillisecondCounterHiRes() - fadeStartMs) / fadeMs;
+        if (progress < 1.0)
+        {
+            g.setOpacity(static_cast<float>(1.0 - progress));
+            g.drawImage(fadingOut, getLocalBounds().toFloat());
+            g.setOpacity(1.0f);
+        }
+    }
 
     const auto layout = getLayout();
     if (current != nullptr && current->waveform.bins.empty() && !isRendering())
@@ -338,13 +563,25 @@ void OverviewStrip::paint(juce::Graphics& g)
     }
 }
 
-void OverviewStrip::resized() { rebuildImage(); }
+void OverviewStrip::resized()
+{
+    fadingOut = {};
+    rebuildImage();
+    requestDetail(false);
+}
 
 // --- state polling ---------------------------------------------------------------------------
 void OverviewStrip::timerCallback()
 {
     // The arrangement normally tells us through viewChanged(); this catches anything else.
     viewChanged();
+
+    if (fadingOut.isValid())
+    {
+        if (juce::Time::getMillisecondCounterHiRes() - fadeStartMs >= fadeMs)
+            fadingOut = {};
+        repaint();
+    }
 
     const auto layout = getLayout();
     const auto position = engine.getPositionBeats();
@@ -367,8 +604,10 @@ void OverviewStrip::viewChanged()
     visibleRange = range;
     if (followsView)
     {
+        fadingOut = {}; // a fade only covers new samples arriving, not scrolling
         rebuildImage();
         repaint();
+        requestDetail(false);
     }
     else
     {
