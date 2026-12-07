@@ -32,9 +32,27 @@ namespace gedit::model
 namespace
 {
 constexpr double eps = Edit::epsilon;
-constexpr double minClipBeats = 1.0 / 64.0;
+constexpr double minClipBeats = ClipTiming::minLengthBeats;
 
-double clipEnd(const Clip& c, double spb) { return c.timelineStartBeats + c.getSourceLengthSeconds() / spb; }
+/** A file's own beat length and bar 1, as used to lay out its first clip. A file of unknown tempo
+    counts its beats at the project tempo; the primary one also takes the project grid's bar 1 (see
+    Edit::getSourceGrid). */
+struct FileBeats
+{
+    double secondsPerBeat = 0.5;
+    double firstBeatSeconds = 0.0;
+    /** The beat length that tells an untouched first clip from an edited one (see isUntouched). */
+    double untouchedSecondsPerBeat = 0.5;
+};
+
+FileBeats fileBeatsOf(const Source& source, bool isPrimary, const BeatGrid& project)
+{
+    if (source.bpm > 0.0)
+        return {60.0 / source.bpm, source.firstBeatSeconds, 60.0 / source.bpm};
+    if (isPrimary)
+        return {project.secondsPerBeat(), project.getFirstBeatSeconds(), project.secondsPerBeat()};
+    return {project.secondsPerBeat(), source.firstBeatSeconds, 0.5};
+}
 
 /** Sound starting at most this long before bar 1 doesn't make a pickup beat: it is the first
     milliseconds of the downbeat itself (a kick's attack begins a little before the detected beat). */
@@ -48,11 +66,16 @@ constexpr double pickupToleranceSeconds = 0.03;
 
     A downbeat slightly before the file starts (tempo detection can put it a few ms early) keeps the
     audio from 0 and places it just after the bar line, rather than skipping the first beat. */
-Clip makeInitialClip(const Source& source, const BeatGrid& grid, std::optional<double> downbeatAt = std::nullopt)
+Clip makeInitialClip(const Source& source, const FileBeats& file, const BeatGrid& grid,
+                     std::optional<double> downbeatAt = std::nullopt)
 {
-    const auto spb = grid.secondsPerBeat();
-    const auto fileSpb = source.bpm > 0.0 ? 60.0 / source.bpm : spb;
-    const auto firstBeat = source.firstBeatSeconds;
+    const ClipTiming timing(grid);
+    Clip c;
+    c.sourceId = source.id;
+    c.name = source.file.getFileNameWithoutExtension();
+
+    const auto fileSpb = file.secondsPerBeat;
+    const auto firstBeat = file.firstBeatSeconds;
     auto beatsBeforeDownbeat = firstBeat < 0.0 ? 0.0 : std::floor(firstBeat / fileSpb + eps);
 
     // Only the beats before bar 1 that hold sound.
@@ -63,20 +86,17 @@ Clip makeInitialClip(const Source& source, const BeatGrid& grid, std::optional<d
     auto sourceStart = juce::jmax(0.0, firstBeat - beatsBeforeDownbeat * fileSpb);
 
     // Timeline beats from the clip's start to the file's bar 1 (the file plays at its own speed).
-    const auto toDownbeat = (firstBeat - sourceStart) / spb;
+    const auto toDownbeat = timing.sourceSecondsToBeats(c, firstBeat - sourceStart);
     const auto bpb = static_cast<double>(grid.getBeatsPerBar());
     const auto downbeat = downbeatAt ? *downbeatAt : bpb * std::ceil(toDownbeat / bpb - eps);
 
     auto start = downbeat - toDownbeat;
     if (start < 0.0)
     {
-        sourceStart += -start * spb;
+        sourceStart += timing.beatsToSourceSeconds(c, -start);
         start = 0.0;
     }
 
-    Clip c;
-    c.sourceId = source.id;
-    c.name = source.file.getFileNameWithoutExtension();
     c.sourceStartSeconds = juce::jmin(sourceStart, source.lengthSeconds);
     c.sourceEndSeconds = source.lengthSeconds;
     c.timelineStartBeats = start;
@@ -84,21 +104,22 @@ Clip makeInitialClip(const Source& source, const BeatGrid& grid, std::optional<d
 }
 
 /** True if the track holds exactly the clip a file was first given (nothing has been edited). */
-bool isUntouched(const Track& track, const Source& source)
+bool isUntouched(const Track& track, const Source& source, const FileBeats& file)
 {
     if (track.clips.size() != 1)
         return false;
     const auto& c = track.clips.front();
-    const auto fileSpb = source.bpm > 0.0 ? 60.0 / source.bpm : 0.5;
+    const auto fileSpb = file.untouchedSecondsPerBeat;
     return c.sourceId == source.id && std::abs(c.sourceEndSeconds - source.lengthSeconds) < 1.0e-6 &&
            c.sourceStartSeconds < juce::jmax(0.0, source.soundStartSeconds) + juce::jmax(fileSpb, 2.0) + eps;
 }
 
 /** Re-lay out a track's single untouched clip, keeping its identity and settings. */
-void relayout(Track& track, const Source& source, const BeatGrid& grid, std::optional<double> downbeatAt = {})
+void relayout(Track& track, const Source& source, const FileBeats& file, const BeatGrid& grid,
+              std::optional<double> downbeatAt = {})
 {
     auto& old = track.clips.front();
-    auto clip = makeInitialClip(source, grid, downbeatAt);
+    auto clip = makeInitialClip(source, file, grid, downbeatAt);
     clip.id = old.id;
     clip.name = old.name;
     clip.colour = old.colour;
@@ -201,10 +222,10 @@ void Edit::setSource(const juce::File& file, double lengthSeconds, double soundS
     state = {};
     if (lengthSeconds > 0.0)
     {
-        Source source{juce::Uuid(), file, lengthSeconds, state.grid.getBpm(), state.grid.getFirstBeatSeconds()};
-        source.soundStartSeconds = soundStartSeconds;
+        // The file's own tempo isn't known yet: it plays on the project grid until it is.
+        Source source{juce::Uuid(), file, lengthSeconds, 0.0, 0.0, soundStartSeconds};
         auto track = makeTrack(state, file.getFileNameWithoutExtension());
-        auto clip = makeInitialClip(source, state.grid);
+        auto clip = makeInitialClip(source, fileBeatsOf(source, true, state.grid), state.grid);
         clip.colour = track.colour;
         track.clips.push_back(clip);
         state.sources.push_back(source);
@@ -243,11 +264,33 @@ const Source* Edit::getPrimarySource() const noexcept
     return state.sources.empty() ? nullptr : &state.sources.front();
 }
 
+BeatGrid Edit::sourceGridIn(const State& s, const Source& source)
+{
+    if (source.bpm > 0.0)
+        return BeatGrid(source.bpm, source.firstBeatSeconds, s.grid.getBeatsPerBar());
+    const bool isPrimary = !s.sources.empty() && s.sources.front().id == source.id;
+    return BeatGrid(s.grid.getBpm(), isPrimary ? s.grid.getFirstBeatSeconds() : source.firstBeatSeconds,
+                    s.grid.getBeatsPerBar());
+}
+
 void Edit::setSourceGrid(const juce::Uuid& sourceId, double bpm, double firstBeatSeconds)
 {
-    if (const auto* primary = getPrimarySource(); primary != nullptr && primary->id == sourceId)
+    const auto* primary = getPrimarySource();
+    const bool isPrimary = primary != nullptr && primary->id == sourceId;
+
+    // The project follows its first file while it still has that file's grid (or the file's tempo isn't
+    // known): the file's new grid becomes the project's too, in the same undo step.
+    if (isPrimary && sourceGridIn(state, *primary) == state.grid)
     {
-        setBeatGrid(BeatGrid(bpm, firstBeatSeconds, state.grid.getBeatsPerBar()));
+        modify("Change Grid",
+               [&](State& s)
+               {
+                   const bool relayoutSingle = isSingleUntouched(s);
+                   const BeatGrid grid(bpm, firstBeatSeconds, s.grid.getBeatsPerBar());
+                   s.sources.front().bpm = grid.getBpm();
+                   s.sources.front().firstBeatSeconds = grid.getFirstBeatSeconds();
+                   applyProjectGrid(s, grid, relayoutSingle);
+               });
         return;
     }
 
@@ -260,19 +303,21 @@ void Edit::setSourceGrid(const juce::Uuid& sourceId, double bpm, double firstBea
                    return;
 
                const auto old = *it;
+               const auto oldBeats = fileBeatsOf(old, isPrimary, s.grid);
                it->bpm = bpm;
                it->firstBeatSeconds = firstBeatSeconds;
+               const auto newBeats = fileBeatsOf(*it, isPrimary, s.grid);
 
                // Keep an untouched clip's bar 1 on the bar it was on.
-               const auto spb = s.grid.secondsPerBeat();
+               const ClipTiming timing(s.grid);
                const auto bpb = static_cast<double>(s.grid.getBeatsPerBar());
                for (auto& t : s.tracks)
                {
-                   if (!isUntouched(t, old))
+                   if (!isUntouched(t, old, oldBeats))
                        continue;
                    const auto& c = t.clips.front();
-                   const auto downbeat = c.timelineStartBeats + (old.firstBeatSeconds - c.sourceStartSeconds) / spb;
-                   relayout(t, *it, s.grid, juce::jmax(0.0, bpb * std::round(downbeat / bpb)));
+                   const auto downbeat = timing.sourceSecondsToBeat(c, oldBeats.firstBeatSeconds);
+                   relayout(t, *it, newBeats, s.grid, juce::jmax(0.0, bpb * std::round(downbeat / bpb)));
                }
            });
 }
@@ -349,23 +394,19 @@ juce::Uuid Edit::addTrackWithFile(const juce::File& file, double lengthSeconds, 
            [&](State& s)
            {
                Source source{juce::Uuid(), file, lengthSeconds, 0.0, 0.0, soundStartSeconds};
-               if (s.sources.empty())
-               {
-                   // The first file sets the project grid.
-                   if (fileGrid)
-                       s.grid = *fileGrid;
-                   source.bpm = s.grid.getBpm();
-                   source.firstBeatSeconds = s.grid.getFirstBeatSeconds();
-               }
-               else if (fileGrid)
+               const bool isFirst = s.sources.empty();
+               if (fileGrid)
                {
                    source.bpm = fileGrid->getBpm();
                    source.firstBeatSeconds = fileGrid->getFirstBeatSeconds();
+                   // A first file's known tempo and bar 1 become the project grid.
+                   if (isFirst)
+                       s.grid = *fileGrid;
                }
                s.sources.push_back(source);
 
                auto track = makeTrack(s, file.getFileNameWithoutExtension());
-               auto clip = makeInitialClip(source, s.grid, downbeatAtBeats);
+               auto clip = makeInitialClip(source, fileBeatsOf(source, isFirst, s.grid), s.grid, downbeatAtBeats);
                clip.colour = track.colour;
                track.clips.push_back(clip);
                trackId = track.id;
@@ -426,10 +467,10 @@ void Edit::mergeTrackInto(const juce::Uuid& fromId, const juce::Uuid& intoId)
                if (from == s.tracks.end() || into == s.tracks.end())
                    return;
 
-               const auto spb = s.grid.secondsPerBeat();
+               const ClipTiming timing(s.grid);
                for (auto c : from->clips)
                {
-                   removeRange(into->clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+                   removeRange(into->clips, {c.timelineStartBeats, timing.endBeats(c)}, timing);
                    c.colour = into->colour;
                    into->clips.push_back(c);
                }
@@ -516,35 +557,36 @@ bool Edit::isAudible(const Track& track, const std::vector<Track>& allTracks) no
 }
 
 // --- grid -----------------------------------------------------------------------------------
+bool Edit::isSingleUntouched(const State& s)
+{
+    return s.tracks.size() == 1 && !s.sources.empty() &&
+           isUntouched(s.tracks.front(), s.sources.front(), fileBeatsOf(s.sources.front(), true, s.grid));
+}
+
+void Edit::applyProjectGrid(State& s, const BeatGrid& grid, bool relayoutSingle)
+{
+    const auto ratio = s.grid.secondsPerBeat() / grid.secondsPerBeat();
+    s.grid = grid;
+
+    if (relayoutSingle)
+    {
+        const auto& primary = s.sources.front();
+        relayout(s.tracks.front(), primary, fileBeatsOf(primary, true, grid), grid);
+        return;
+    }
+
+    // Keep clips at the same positions in seconds so nothing overlaps or opens gaps.
+    for (auto& t : s.tracks)
+        for (auto& c : t.clips)
+            c.timelineStartBeats *= ratio;
+    s.loop.range.start *= ratio;
+    s.loop.range.end *= ratio;
+}
+
 void Edit::setBeatGrid(const BeatGrid& grid)
 {
-    modify("Change Grid",
-           [&](State& s)
-           {
-               const bool relayoutSingle =
-                   s.tracks.size() == 1 && !s.sources.empty() && isUntouched(s.tracks.front(), s.sources.front());
-               const auto ratio = s.grid.secondsPerBeat() / grid.secondsPerBeat();
-               s.grid = grid;
-               if (!s.sources.empty())
-               {
-                   // The primary source's tempo and bar 1 are the project's.
-                   s.sources.front().bpm = grid.getBpm();
-                   s.sources.front().firstBeatSeconds = grid.getFirstBeatSeconds();
-               }
-
-               if (relayoutSingle)
-               {
-                   relayout(s.tracks.front(), s.sources.front(), grid);
-                   return;
-               }
-
-               // Keep clips at the same positions in seconds so nothing overlaps or opens gaps.
-               for (auto& t : s.tracks)
-                   for (auto& c : t.clips)
-                       c.timelineStartBeats *= ratio;
-               s.loop.range.start *= ratio;
-               s.loop.range.end *= ratio;
-           });
+    // Only the project grid changes: every source keeps its own tempo and bar 1.
+    modify("Change Grid", [&](State& s) { applyProjectGrid(s, grid, isSingleUntouched(s)); });
 }
 
 void Edit::setBpm(double bpm)
@@ -610,16 +652,16 @@ void Edit::sortClips(std::vector<Clip>& clips)
                      [](const Clip& a, const Clip& b) { return a.timelineStartBeats < b.timelineStartBeats; });
 }
 
-std::optional<size_t> Edit::splitClipsAt(std::vector<Clip>& clips, double beat, double spb)
+std::optional<size_t> Edit::splitClipsAt(std::vector<Clip>& clips, double beat, const ClipTiming& timing)
 {
     for (size_t i = 0; i < clips.size(); ++i)
     {
         auto& c = clips[i];
-        if (beat > c.timelineStartBeats + eps && beat < clipEnd(c, spb) - eps)
+        if (beat > c.timelineStartBeats + eps && beat < timing.endBeats(c) - eps)
         {
             auto right = c;
             right.id = juce::Uuid();
-            right.sourceStartSeconds = c.sourceStartSeconds + (beat - c.timelineStartBeats) * spb;
+            right.sourceStartSeconds = timing.beatToSourceSeconds(c, beat);
             right.timelineStartBeats = beat;
             c.sourceEndSeconds = right.sourceStartSeconds;
             // The cut is a new edge inside continuous audio: no fades there (the clip's own fade-in
@@ -633,15 +675,15 @@ std::optional<size_t> Edit::splitClipsAt(std::vector<Clip>& clips, double beat, 
     return std::nullopt;
 }
 
-void Edit::removeRange(std::vector<Clip>& clips, BeatRange r, double spb)
+void Edit::removeRange(std::vector<Clip>& clips, BeatRange r, const ClipTiming& timing)
 {
     if (r.isEmpty())
         return;
 
-    splitClipsAt(clips, r.start, spb);
-    splitClipsAt(clips, r.end, spb);
+    splitClipsAt(clips, r.start, timing);
+    splitClipsAt(clips, r.end, timing);
     std::erase_if(clips, [&](const Clip& c)
-                  { return c.timelineStartBeats >= r.start - eps && clipEnd(c, spb) <= r.end + eps; });
+                  { return c.timelineStartBeats >= r.start - eps && timing.endBeats(c) <= r.end + eps; });
 }
 
 void Edit::shiftFrom(std::vector<Clip>& clips, double fromBeat, double delta)
@@ -651,16 +693,16 @@ void Edit::shiftFrom(std::vector<Clip>& clips, double fromBeat, double delta)
             c.timelineStartBeats += delta;
 }
 
-std::vector<Clip> Edit::copyRange(const std::vector<Clip>& clips, BeatRange r, double spb)
+std::vector<Clip> Edit::copyRange(const std::vector<Clip>& clips, BeatRange r, const ClipTiming& timing)
 {
     auto copy = clips;
-    splitClipsAt(copy, r.start, spb);
-    splitClipsAt(copy, r.end, spb);
+    splitClipsAt(copy, r.start, timing);
+    splitClipsAt(copy, r.end, timing);
 
     std::vector<Clip> result;
     for (auto c : copy)
     {
-        if (c.timelineStartBeats >= r.start - eps && clipEnd(c, spb) <= r.end + eps)
+        if (c.timelineStartBeats >= r.start - eps && timing.endBeats(c) <= r.end + eps)
         {
             c.id = juce::Uuid();
             result.push_back(c);
@@ -677,7 +719,7 @@ ClipboardContent Edit::copyTime(BeatRange range) const
         return content;
 
     for (size_t ti = 0; ti < state.tracks.size(); ++ti)
-        for (auto& c : copyRange(state.tracks[ti].clips, range, secondsPerBeat()))
+        for (auto& c : copyRange(state.tracks[ti].clips, range, getClipTiming()))
         {
             c.timelineStartBeats -= range.start;
             content.clips.push_back({static_cast<int>(ti), c});
@@ -692,7 +734,7 @@ ClipboardContent Edit::copyTime(BeatRange range) const
 ClipboardContent Edit::copySelectedClips(const juce::Array<juce::Uuid>& ids) const
 {
     ClipboardContent content;
-    const auto spb = secondsPerBeat();
+    const auto timing = getClipTiming();
     double start = std::numeric_limits<double>::max(), end = 0.0;
     int firstTrack = std::numeric_limits<int>::max(), lastTrack = 0;
 
@@ -703,7 +745,7 @@ ClipboardContent Edit::copySelectedClips(const juce::Array<juce::Uuid>& ids) con
                 continue;
             content.clips.push_back({static_cast<int>(ti), c});
             start = juce::jmin(start, c.timelineStartBeats);
-            end = juce::jmax(end, clipEnd(c, spb));
+            end = juce::jmax(end, timing.endBeats(c));
             firstTrack = juce::jmin(firstTrack, static_cast<int>(ti));
             lastTrack = juce::jmax(lastTrack, static_cast<int>(ti));
         }
@@ -733,10 +775,11 @@ juce::Array<juce::Uuid> Edit::paste(const ClipboardContent& content, double atBe
            [&](State& s)
            {
                const auto numTracks = static_cast<int>(s.tracks.size());
-               const auto spb = s.grid.secondsPerBeat();
+               const ClipTiming timing(s.grid);
                for (int k = 0; k < content.trackSpan; ++k)
                    if (base + k < numTracks)
-                       removeRange(s.tracks[static_cast<size_t>(base + k)].clips, {at, at + content.lengthBeats}, spb);
+                       removeRange(s.tracks[static_cast<size_t>(base + k)].clips, {at, at + content.lengthBeats},
+                                   timing);
 
                for (const auto& item : content.clips)
                {
@@ -770,7 +813,7 @@ juce::Array<juce::Uuid> Edit::splitAt(double beat, const juce::Array<juce::Uuid>
            {
                for (auto& t : s.tracks)
                    if (trackIds.contains(t.id))
-                       if (auto i = splitClipsAt(t.clips, beat, s.grid.secondsPerBeat()))
+                       if (auto i = splitClipsAt(t.clips, beat, ClipTiming(s.grid)))
                            newIds.add(t.clips[*i].id);
            });
     return newIds;
@@ -793,8 +836,8 @@ void Edit::splitRange(BeatRange range, const juce::Array<juce::Uuid>& trackIds)
                {
                    if (!trackIds.contains(t.id))
                        continue;
-                   splitClipsAt(t.clips, range.start, s.grid.secondsPerBeat());
-                   splitClipsAt(t.clips, range.end, s.grid.secondsPerBeat());
+                   splitClipsAt(t.clips, range.start, ClipTiming(s.grid));
+                   splitClipsAt(t.clips, range.end, ClipTiming(s.grid));
                }
            });
 }
@@ -815,7 +858,7 @@ void Edit::clearRange(BeatRange range)
            [&](State& s)
            {
                for (auto& t : s.tracks)
-                   removeRange(t.clips, range, s.grid.secondsPerBeat());
+                   removeRange(t.clips, range, ClipTiming(s.grid));
            });
 }
 
@@ -829,7 +872,7 @@ void Edit::deleteTime(BeatRange range)
            {
                for (auto& t : s.tracks)
                {
-                   removeRange(t.clips, range, s.grid.secondsPerBeat());
+                   removeRange(t.clips, range, ClipTiming(s.grid));
                    shiftFrom(t.clips, range.end, -range.length());
                }
            });
@@ -843,11 +886,11 @@ void Edit::duplicateTime(BeatRange range)
     modify("Duplicate Time",
            [&](State& s)
            {
-               const auto spb = s.grid.secondsPerBeat();
+               const ClipTiming timing(s.grid);
                for (auto& t : s.tracks)
                {
-                   auto pieces = copyRange(t.clips, range, spb);
-                   splitClipsAt(t.clips, range.end, spb);
+                   auto pieces = copyRange(t.clips, range, timing);
+                   splitClipsAt(t.clips, range.end, timing);
                    shiftFrom(t.clips, range.end, range.length());
 
                    for (auto& p : pieces)
@@ -868,15 +911,15 @@ juce::Array<juce::Uuid> Edit::duplicateRange(BeatRange range, const juce::Array<
     modify("Duplicate",
            [&](State& s)
            {
-               const auto spb = s.grid.secondsPerBeat();
+               const ClipTiming timing(s.grid);
                const BeatRange target{range.end, range.end + range.length()};
                for (auto& t : s.tracks)
                {
                    if (!trackIds.contains(t.id))
                        continue;
 
-                   auto pieces = copyRange(t.clips, range, spb);
-                   removeRange(t.clips, target, spb);
+                   auto pieces = copyRange(t.clips, range, timing);
+                   removeRange(t.clips, target, timing);
                    for (auto& p : pieces)
                    {
                        p.timelineStartBeats += range.length();
@@ -898,7 +941,7 @@ void Edit::insertSilence(BeatRange range)
            {
                for (auto& t : s.tracks)
                {
-                   splitClipsAt(t.clips, range.start, s.grid.secondsPerBeat());
+                   splitClipsAt(t.clips, range.start, ClipTiming(s.grid));
                    shiftFrom(t.clips, range.start, range.length());
                }
            });
@@ -917,12 +960,12 @@ namespace
 /** For PlaceMode::crossfade: how far (in beats) `placed` overlaps the end of a clip that starts before
     it and ends inside it ({.start}), and the start of a clip that starts inside it and ends after it
     ({.end}). A clip it lands in the middle of, or covers entirely, gives no crossfade. */
-BeatRange crossfadeOverlaps(const std::vector<Clip>& clips, BeatRange placed, double spb)
+BeatRange crossfadeOverlaps(const std::vector<Clip>& clips, BeatRange placed, const ClipTiming& timing)
 {
     double head = 0.0, tail = 0.0;
     for (const auto& c : clips)
     {
-        const BeatRange other{c.timelineStartBeats, clipEnd(c, spb)};
+        const BeatRange other{c.timelineStartBeats, timing.endBeats(c)};
         if (other.start < placed.start - eps && other.end > placed.start + eps && other.end <= placed.end + eps)
             head = juce::jmax(head, other.end - placed.start);
         if (other.start > placed.start + eps && other.start < placed.end - eps && other.end >= placed.end - eps)
@@ -946,7 +989,7 @@ void extendFadeForCrossfade(ClipFade& fade, double seconds)
 juce::Array<juce::Uuid> Edit::placeClips(State& s, const juce::Array<juce::Uuid>& ids, double deltaBeats,
                                          int trackDelta, bool keepOriginals, PlaceMode mode)
 {
-    const auto spb = s.grid.secondsPerBeat();
+    const ClipTiming timing(s.grid);
     std::vector<std::pair<int, Clip>> placed;
     for (size_t ti = 0; ti < s.tracks.size(); ++ti)
         for (const auto& c : s.tracks[ti].clips)
@@ -980,17 +1023,17 @@ juce::Array<juce::Uuid> Edit::placeClips(State& s, const juce::Array<juce::Uuid>
         c.timelineStartBeats += delta;
         ti += td;
         auto& target = s.tracks[static_cast<size_t>(ti)].clips;
-        const BeatRange range{c.timelineStartBeats, clipEnd(c, spb)};
+        const BeatRange range{c.timelineStartBeats, timing.endBeats(c)};
         if (mode == PlaceMode::crossfade)
         {
             // The overlapped audio is still in the neighbours' sources after the overwrite below,
             // so they can play on under the new fades.
-            const auto overlaps = crossfadeOverlaps(target, range, spb);
-            extendFadeForCrossfade(c.fadeIn, overlaps.start * spb);
-            extendFadeForCrossfade(c.fadeOut, overlaps.end * spb);
+            const auto overlaps = crossfadeOverlaps(target, range, timing);
+            extendFadeForCrossfade(c.fadeIn, timing.beatsToSourceSeconds(c, overlaps.start));
+            extendFadeForCrossfade(c.fadeOut, timing.beatsToSourceSeconds(c, overlaps.end));
             c.clampFades();
         }
-        removeRange(target, range, spb);
+        removeRange(target, range, timing);
         placedIds.add(c.id);
     }
 
@@ -1045,21 +1088,16 @@ void Edit::trimClipStart(const juce::Uuid& id, double newStartBeats)
     modify("Trim Clip",
            [&](State& s)
            {
-               const auto spb = s.grid.secondsPerBeat();
+               const ClipTiming timing(s.grid);
                Clip c;
                const auto ti = takeClip(s.tracks, id, c);
                if (ti < 0)
                    return;
 
-               const auto earliest = juce::jmax(0.0, c.timelineStartBeats - c.sourceStartSeconds / spb);
-               const auto latest = clipEnd(c, spb) - minClipBeats;
-               const auto start = juce::jlimit(earliest, latest, newStartBeats);
-
-               c.sourceStartSeconds = juce::jmax(0.0, c.sourceStartSeconds + (start - c.timelineStartBeats) * spb);
-               c.timelineStartBeats = start;
+               c = timing.withStartTrimmed(c, newStartBeats);
 
                auto& clips = s.tracks[static_cast<size_t>(ti)].clips;
-               removeRange(clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+               removeRange(clips, {c.timelineStartBeats, timing.endBeats(c)}, timing);
                clips.push_back(c);
            });
 }
@@ -1069,20 +1107,16 @@ void Edit::trimClipEnd(const juce::Uuid& id, double newEndBeats)
     modify("Trim Clip",
            [&](State& s)
            {
-               const auto spb = s.grid.secondsPerBeat();
+               const ClipTiming timing(s.grid);
                Clip c;
                const auto ti = takeClip(s.tracks, id, c);
                if (ti < 0)
                    return;
 
-               const auto earliest = c.timelineStartBeats + minClipBeats;
-               const auto latest = c.timelineStartBeats + (sourceLength(s.sources, c) - c.sourceStartSeconds) / spb;
-               const auto end = juce::jlimit(earliest, juce::jmax(earliest, latest), newEndBeats);
-
-               c.sourceEndSeconds = c.sourceStartSeconds + (end - c.timelineStartBeats) * spb;
+               c = timing.withEndTrimmed(c, newEndBeats, sourceLength(s.sources, c));
 
                auto& clips = s.tracks[static_cast<size_t>(ti)].clips;
-               removeRange(clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+               removeRange(clips, {c.timelineStartBeats, timing.endBeats(c)}, timing);
                clips.push_back(c);
            });
 }
@@ -1092,21 +1126,21 @@ void Edit::setClipSourceRange(const juce::Uuid& id, double sourceStartSeconds, d
     modify("Change Clip Region",
            [&](State& s)
            {
-               const auto spb = s.grid.secondsPerBeat();
+               const ClipTiming timing(s.grid);
                Clip c;
                const auto ti = takeClip(s.tracks, id, c);
                if (ti < 0)
                    return;
 
                const auto length = sourceLength(s.sources, c);
-               const auto minSeconds = minClipBeats * spb;
+               const auto minSeconds = timing.beatsToSourceSeconds(c, minClipBeats);
                c.sourceStartSeconds = juce::jlimit(0.0, juce::jmax(0.0, length - minSeconds), sourceStartSeconds);
                c.sourceEndSeconds =
                    juce::jlimit(c.sourceStartSeconds + minSeconds,
                                 juce::jmax(c.sourceStartSeconds + minSeconds, length), sourceEndSeconds);
 
                auto& clips = s.tracks[static_cast<size_t>(ti)].clips;
-               removeRange(clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+               removeRange(clips, {c.timelineStartBeats, timing.endBeats(c)}, timing);
                clips.push_back(c);
            });
 }

@@ -30,8 +30,10 @@ namespace gedit::model
 /** An audio file used by the edit. Clips refer to it by id.
 
     `bpm` and `firstBeatSeconds` describe the file itself (its own tempo and where its bar 1 is), as
-    detected or set by the user. They place the file's clips on the grid. Until clips are
-    time-stretched, a source whose bpm differs from the project tempo plays at its own speed. */
+    detected or set by the user. They are stored apart from the project grid, which never overwrites
+    them (see Edit::getSourceGrid for the grid a file of unknown tempo uses). They place the file's
+    clips on the grid. Until clips are time-stretched, a source whose bpm differs from the project tempo
+    plays at its own speed (see ClipTiming). */
 struct Source
 {
     juce::Uuid id;

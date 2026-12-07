@@ -253,14 +253,15 @@ void SampleBox::setSourceGrid(std::optional<double> bpm, std::optional<double> f
         return;
     // A source of unknown tempo starts from the project's.
     const auto currentBpm = source->bpm > 0.0 ? source->bpm : edit.getBeatGrid().getBpm();
-    edit.setSourceGrid(source->id, bpm.value_or(currentBpm), firstBeatSeconds.value_or(source->firstBeatSeconds));
+    edit.setSourceGrid(source->id, bpm.value_or(currentBpm),
+                       firstBeatSeconds.value_or(edit.getSourceGrid(*source).getFirstBeatSeconds()));
 }
 
 void SampleBox::nudgeFirstBeat(double direction)
 {
     const auto step = juce::ModifierKeys::currentModifiers.isShiftDown() ? fineNudgeSeconds : nudgeSeconds;
     if (const auto* source = getSource())
-        setSourceGrid(std::nullopt, source->firstBeatSeconds + direction * step);
+        setSourceGrid(std::nullopt, edit.getSourceGrid(*source).getFirstBeatSeconds() + direction * step);
 }
 
 void SampleBox::update(const model::Clip& clip, const SourceInfo& info)

@@ -62,7 +62,8 @@ enum class FadeEdge
 
     Source times are seconds into the source file. The timeline position is in beats
     (beat 0 = bar 1, beat 1) so clips stay on the grid. Playback is at the source's own
-    tempo, so a clip's length in beats is its source length divided by seconds-per-beat.
+    tempo, so a clip's length in beats is its source length divided by seconds-per-beat. That
+    mapping lives in ClipTiming only.
 
     Each clip has a fade-in and a fade-out that together never exceed the clip's length (Edit
     keeps this with clampFades() after every change). Where a clip starts exactly where the

@@ -32,9 +32,9 @@ namespace gedit::ui
 
 namespace
 {
-constexpr float edgeGrabPx = 5.0f;          // trim handle reach either side of a clip edge
-constexpr int dragThresholdPx = 3;          // movement before a click becomes a drag
-constexpr double minClipBeats = 1.0 / 64.0; // mirrors Edit's own minimum clip length
+constexpr float edgeGrabPx = 5.0f; // trim handle reach either side of a clip edge
+constexpr int dragThresholdPx = 3; // movement before a click becomes a drag
+constexpr double minClipBeats = model::ClipTiming::minLengthBeats;
 
 bool nearlyMultiple(double value, double step)
 {
@@ -284,8 +284,11 @@ void ClipLane::paintGrid(juce::Graphics& g, juce::Rectangle<int> area) const
 void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double displayStart, bool selected,
                          juce::Rectangle<int> trackArea, const model::Clip* previous, const model::Clip* next) const
 {
-    const auto spb = edit.secondsPerBeat();
-    const auto displayEnd = displayStart + c.getSourceLengthSeconds() / spb;
+    // The clip as shown: at displayStart, which differs from its own start while it is being dragged.
+    auto shown = c;
+    shown.timelineStartBeats = displayStart;
+    const auto timing = edit.getClipTiming();
+    const auto displayEnd = timing.endBeats(shown);
     const auto clipBounds = g.getClipBounds();
 
     const auto x1 = zoom.beatToX(displayStart);
@@ -326,8 +329,8 @@ void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double display
         {
             const auto ix1 = static_cast<int>(std::floor(wx1));
             const auto ix2 = static_cast<int>(std::ceil(wx2));
-            const auto s1 = c.sourceStartSeconds + (zoom.xToBeat(ix1) - displayStart) * spb;
-            const auto s2 = c.sourceStartSeconds + (zoom.xToBeat(ix2) - displayStart) * spb;
+            const auto s1 = timing.beatToSourceSeconds(shown, zoom.xToBeat(ix1));
+            const auto s2 = timing.beatToSourceSeconds(shown, zoom.xToBeat(ix2));
             const auto gain =
                 juce::jlimit(0.05f, 64.0f, juce::Decibels::decibelsToGain(c.gainDb) * editorState.getWaveformZoom());
 
@@ -883,7 +886,7 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
     autoScroll(e);
 
     const auto rawDelta = zoom.xToBeat(e.position.x) - beatAtDown;
-    const auto spb = edit.secondsPerBeat();
+    const auto timing = edit.getClipTiming();
 
     switch (drag)
     {
@@ -926,15 +929,8 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
             const auto* c = edit.findClip(dragClipId);
             if (c == nullptr)
                 break;
-            // Same limits as Edit::trimClipStart, so the preview matches the result.
-            const auto earliest = juce::jmax(0.0, c->timelineStartBeats - c->sourceStartSeconds / spb);
-            const auto latest = edit.getClipEndBeats(*c) - minClipBeats;
-            const auto start = juce::jlimit(earliest, latest, snapUnlessCmd(c->timelineStartBeats + rawDelta, e.mods));
-
-            trimPreview = *c;
-            trimPreview.sourceStartSeconds =
-                juce::jmax(0.0, c->sourceStartSeconds + (start - c->timelineStartBeats) * spb);
-            trimPreview.timelineStartBeats = start;
+            // The same trim as Edit::trimClipStart, so the preview matches the result.
+            trimPreview = timing.withStartTrimmed(*c, snapUnlessCmd(c->timelineStartBeats + rawDelta, e.mods));
             repaint();
             break;
         }
@@ -944,13 +940,9 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
             const auto* c = edit.findClip(dragClipId);
             if (c == nullptr)
                 break;
-            const auto earliest = c->timelineStartBeats + minClipBeats;
-            const auto latest = c->timelineStartBeats + (clipSourceLength(*c) - c->sourceStartSeconds) / spb;
-            const auto end = juce::jlimit(earliest, juce::jmax(earliest, latest),
-                                          snapUnlessCmd(edit.getClipEndBeats(*c) + rawDelta, e.mods));
-
-            trimPreview = *c;
-            trimPreview.sourceEndSeconds = c->sourceStartSeconds + (end - c->timelineStartBeats) * spb;
+            // The same trim as Edit::trimClipEnd, so the preview matches the result.
+            trimPreview = timing.withEndTrimmed(*c, snapUnlessCmd(edit.getClipEndBeats(*c) + rawDelta, e.mods),
+                                                clipSourceLength(*c));
             repaint();
             break;
         }
@@ -972,7 +964,7 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
                 edit.beginGesture(edge == model::FadeEdge::in ? "Fade In" : "Fade Out");
                 fadeGestureOpen = true;
             }
-            edit.setClipFade(dragClipId, edge, juce::jmax(0.0, lengthBeats) * spb);
+            edit.setClipFade(dragClipId, edge, timing.beatsToSourceSeconds(*c, juce::jmax(0.0, lengthBeats)));
             break;
         }
 

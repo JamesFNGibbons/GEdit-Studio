@@ -138,6 +138,7 @@ ArrangementSnapshot::create(const std::vector<model::Source>& sources, const std
     };
     const auto sourceLengthOf = [&](int index) { return sources[static_cast<size_t>(index)].lengthSeconds; };
 
+    [[maybe_unused]] const model::ClipTiming timing(grid);
     s->tracks.reserve(tracks.size());
     for (const auto& t : tracks)
     {
@@ -155,6 +156,10 @@ ArrangementSnapshot::create(const std::vector<model::Source>& sources, const std
             const auto index = sourceIndex(c.sourceId);
             if (c.getSourceLengthSeconds() <= 0.0 || index < 0)
                 continue;
+
+            // A region plays its source at the source's own speed, so a second of source audio is a second
+            // of timeline (the region and crossfade maths below rely on it). Time-stretching changes this.
+            jassert(juce::approximatelyEqual(timing.playbackRate(c), 1.0));
 
             Region r;
             r.sourceIndex = index;
