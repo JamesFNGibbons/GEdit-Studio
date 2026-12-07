@@ -69,6 +69,14 @@ struct ClipboardContent
     bool isEmpty() const noexcept { return clips.empty() || lengthBeats <= 0.0; }
 };
 
+/** One separated stem to put on a track of its own (see Edit::addTracksMirroring). */
+struct StemFile
+{
+    juce::String name;          ///< the new track's name, e.g. "Vocals"
+    juce::File file;            ///< the stem's audio: the original's rate and length, sample-aligned
+    double lengthSeconds = 0.0; ///< the stem file's decoded length
+};
+
 /** What a moved, copied or dropped clip does to the clips it lands on. */
 enum class PlaceMode
 {
@@ -194,6 +202,13 @@ public:
         has its automatic name ("Track 2") it takes `fromId`'s name. Used to put a dropped file on an
         empty track: add it on a new track, then merge that into the empty one. */
     void mergeTrackInto(const juce::Uuid& fromId, const juce::Uuid& intoId);
+    /** Put stems of a track's audio on new tracks straight below it, one per stem, as one undo step.
+        Each stem becomes a new Source with the bpm, bar 1 and sound start of the source the track's
+        clips play, and its track gets a copy of every clip of the original track: the same positions,
+        source ranges, gain and fades, playing the stem instead. So the stems line up with the original
+        to the sample. Stems with no length are skipped. Returns the new tracks' ids, in order (empty
+        if the track doesn't exist). */
+    std::vector<juce::Uuid> addTracksMirroring(const juce::Uuid& trackId, const std::vector<StemFile>& stems);
     /** True for the names addTrack gives tracks it isn't given a name for ("Track 3"). */
     static bool isAutomaticTrackName(const juce::String& name);
 

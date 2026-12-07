@@ -166,6 +166,14 @@ MainComponent::MainComponent()
     // Sections: Studio is today's whole layout; the rest show placeholders until they're built.
     // The last section shown comes back on the next launch.
     sections.setPanel(ui::Section::studio, *studioPanel);
+    sections.setPanel(ui::Section::stems, stemsPanel);
+    stemsPanel.onSeparate = [this](const ui::StemSeparationRequest& r) { separateStems(r); };
+    stemsPanel.onCancel = [this]
+    {
+        jobQueue.cancel(stemJob);
+        stemImporter.cancelAll();
+    };
+    updateStemsPanel();
     sections.onSectionRequested = [this](ui::Section s) { showSection(s); };
     controlBar.onSectionChosen = [this](ui::Section s) { showSection(s); };
     {
@@ -220,6 +228,7 @@ MainComponent::~MainComponent()
     jobQueue.cancelAll();
     decodeQueue.removeListener(this);
     trackLoader.cancelAll();
+    stemImporter.cancelAll();
 #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu(nullptr);
 #endif
@@ -452,6 +461,130 @@ void MainComponent::filesDroppedOnArrangement(const juce::Array<juce::File>& fil
     // Until a file sets the tempo, beats don't mean much: the first file goes on the first bar line.
     // The beat was snapped to a bar by the arrangement when quantise is on.
     addAudioTracks(files, insertIndex, edit.hasSource() ? std::optional<double>(beat) : std::nullopt, intoTrack);
+}
+
+// --- stems ----------------------------------------------------------------------------------
+void MainComponent::updateStemsPanel()
+{
+    const model::Track* track = nullptr;
+    if (const auto selected = editorState.getSelectedTrack())
+        track = edit.findTrack(*selected);
+    // An empty track has nothing to separate: fall back to the first track with audio.
+    if (track == nullptr || track->clips.empty())
+    {
+        track = nullptr;
+        for (const auto& t : edit.getTracks())
+            if (!t.clips.empty())
+            {
+                track = &t;
+                break;
+            }
+    }
+    const auto* source = track != nullptr ? edit.findSource(track->clips.front().sourceId) : nullptr;
+    if (track == nullptr || source == nullptr)
+    {
+        stemsPanel.setTrack(std::nullopt);
+        return;
+    }
+    stemsPanel.setTrack(ui::StemsPanel::TrackInfo{track->id, track->name, source->file, track->colour});
+}
+
+void MainComponent::separateStems(const ui::StemSeparationRequest& request)
+{
+    const auto& track = stemsPanel.getTrack();
+    if (!track || request.stems.empty() || stemsPanel.isBusy())
+        return;
+    stemTrack = track->id;
+    stemsPanel.setBusy(true);
+    stemsPanel.setStatus("Separating " + track->file.getFileName() + "...");
+
+    // TODO(stems): start engine::StemSeparationJob here, on the job queue. Once the engine lands, uncomment
+    // this block, delete everything after it in this function, include "Engine/StemSeparationJob.h" and make
+    // ui::StemSeparationRequest an alias of engine::StemSeparationRequest (UI/Stems/StemsPanel.h).
+    // stemJob = jobQueue.add(
+    //     std::make_unique<engine::StemSeparationJob>(
+    //         request,
+    //         [safe = juce::Component::SafePointer<MainComponent>(this)](engine::StemSeparationResult result)
+    //         {
+    //             juce::MessageManager::callAsync(
+    //                 [safe, result = std::move(result)]
+    //                 {
+    //                     if (safe == nullptr)
+    //                         return;
+    //                     safe->stemJob = 0;
+    //                     if (result.result.failed())
+    //                     {
+    //                         safe->stemsPanel.setBusy(false);
+    //                         if (!core::Job::isCancelledResult(result.result))
+    //                             safe->stemsPanel.setStatus(result.result.getErrorMessage(), true);
+    //                         else
+    //                             safe->stemsPanel.setStatus("Cancelled.");
+    //                         return;
+    //                     }
+    //                     std::vector<std::pair<juce::String, juce::File>> files;
+    //                     for (const auto& stem : result.stems)
+    //                         files.emplace_back(ai::getStemName(stem.stem), stem.file);
+    //                     safe->importStems(safe->stemTrack, std::move(files));
+    //                 });
+    //         }),
+    //     {}, [this](double progress, const juce::String&) { stemsPanel.setProgress(static_cast<float>(progress)); });
+    // Until then, a dev aid to try the import: GEDIT_STEMS_DEV_FILES="/path/vocals.wav;/path/inst.wav" stands in
+    // for the separator's output, one file per ticked stem, in order.
+    const auto devFiles =
+        juce::StringArray::fromTokens(juce::SystemStats::getEnvironmentVariable("GEDIT_STEMS_DEV_FILES", {}), ";", {});
+    if (!devFiles.isEmpty())
+    {
+        std::vector<std::pair<juce::String, juce::File>> files;
+        for (size_t i = 0; i < request.stems.size() && i < static_cast<size_t>(devFiles.size()); ++i)
+            files.emplace_back(ai::getStemName(request.stems[i]), juce::File(devFiles[static_cast<int>(i)].trim()));
+        importStems(stemTrack, std::move(files));
+        return;
+    }
+    stemsPanel.setBusy(false);
+    stemsPanel.setStatus("Stem separation isn't available in this build yet.", true);
+}
+
+void MainComponent::importStems(const juce::Uuid& trackId, std::vector<std::pair<juce::String, juce::File>> stemFiles)
+{
+    const auto* track = edit.findTrack(trackId);
+    if (track == nullptr || stemFiles.empty())
+    {
+        stemsPanel.setBusy(false);
+        return;
+    }
+    engine.stopPreview();
+
+    std::vector<engine::StemImporter::StemFile> stems;
+    for (auto& [name, file] : stemFiles)
+        stems.push_back({name, std::move(file)});
+
+    stemsPanel.setBusy(true);
+    stemsPanel.setProgress(-1.0f);
+    stemsPanel.setStatus("Adding stems to the arrangement...");
+    statusBar.setMessage("Adding stems below " + track->name + "...");
+    stemImporter.importStems(trackId, std::move(stems),
+                             [this](const engine::StemImporter::Outcome& outcome)
+                             {
+                                 stemsPanel.setBusy(false);
+                                 if (outcome.cancelled)
+                                 {
+                                     stemsPanel.setStatus("Cancelled.");
+                                     statusBar.setMessage({});
+                                     return;
+                                 }
+                                 if (!outcome.errors.isEmpty())
+                                 {
+                                     stemsPanel.setStatus(outcome.errors.joinIntoString(" "), true);
+                                     statusBar.setMessage(outcome.errors.joinIntoString(" "));
+                                 }
+                                 else
+                                 {
+                                     const auto added = juce::String(static_cast<int>(outcome.tracks.size()));
+                                     stemsPanel.setStatus("Added " + added +
+                                                          (outcome.tracks.size() == 1 ? " stem." : " stems."));
+                                     statusBar.setMessage({});
+                                 }
+                             });
 }
 
 void MainComponent::insertTrack()
@@ -1187,9 +1320,14 @@ void MainComponent::editChanged()
 
     commandManager.commandStatusChanged();
     updateTitle();
+    updateStemsPanel();
 }
 
-void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandManager.commandStatusChanged(); }
+void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*)
+{
+    commandManager.commandStatusChanged();
+    updateStemsPanel();
+}
 
 // --- commands -------------------------------------------------------------------------------
 void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)

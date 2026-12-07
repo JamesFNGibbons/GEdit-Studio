@@ -606,6 +606,11 @@ juce::Uuid AudioEngine::addDecodedTrack(const juce::File& file, const DecodedSou
     return impl->addDecodedTrack(file, decoded, downbeatAtBeats, insertIndex);
 }
 
+void AudioEngine::keepDecodedAudio(const juce::File& file, const DecodedSource& decoded)
+{
+    impl->storeDecoded(file, decoded);
+}
+
 juce::Result AudioEngine::prepareProject(model::Edit::ProjectState& project) { return impl->prepareProject(project); }
 
 void AudioEngine::play() { playing = true; }

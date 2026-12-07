@@ -26,6 +26,7 @@
 #include "DSP/Analysis/TrackAnalyser.h"
 #include "Engine/AnalysisJob.h"
 #include "Engine/AudioEngine.h"
+#include "Engine/StemImporter.h"
 #include "Engine/TrackLoader.h"
 #include "IO/AppSettings.h"
 #include "IO/AudioFormats.h"
@@ -47,6 +48,7 @@
 #include "UI/Settings/SettingsWindow.h"
 #include "UI/SourceThumbnails.h"
 #include "UI/StatusBar.h"
+#include "UI/Stems/StemsPanel.h"
 
 namespace gedit::app
 {
@@ -185,6 +187,14 @@ private:
     void filesDroppedOnArrangement(const juce::Array<juce::File>& files, int insertIndex,
                                    std::optional<juce::Uuid> intoTrack, double beat);
     void insertTrack();
+    /** Put separated stems below `trackId`, lined up with its clips (one undo step): the files are
+        decoded in the background, then added with model::Edit::addTracksMirroring. Each pair is the
+        stem's track name and its file. */
+    void importStems(const juce::Uuid& trackId, std::vector<std::pair<juce::String, juce::File>> stemFiles);
+    /** The Stems panel asked for a separation of the track it shows. */
+    void separateStems(const ui::StemSeparationRequest& request);
+    /** Show the selected track (or the first) in the Stems panel. */
+    void updateStemsPanel();
     /** Name for the title bar and prompts: the first source's file name. */
     juce::String getEditName() const;
     void openProject(const juce::File& file);
@@ -250,6 +260,7 @@ private:
     ui::OverviewStrip overview{edit, editorState, engine};
     ui::OverviewHeader overviewHeader{edit, engine};
     ui::StatusBar statusBar;
+    ui::StemsPanel stemsPanel;
 
     /** The Studio section: holds the browser, overview, arrangement, clip detail and mixer, laid
         out by layoutStudio(). */
@@ -305,7 +316,11 @@ private:
     /** Decoding of dropped and opened audio files has its own queue, so a long analysis on the one
         above never holds up a drop, and several dropped files decode side by side. */
     core::JobQueue decodeQueue{2};
-    engine::TrackLoader trackLoader{engine, edit, decodeQueue}; // destroyed before decodeQueue
+    engine::TrackLoader trackLoader{engine, edit, decodeQueue};   // destroyed before decodeQueue
+    engine::StemImporter stemImporter{engine, edit, decodeQueue}; // destroyed before decodeQueue
+    /** The separation running for the Stems panel (0: none), and the track it is for. */
+    core::JobQueue::JobId stemJob = 0;
+    juce::Uuid stemTrack;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };
