@@ -80,6 +80,8 @@ public:
     void zoomToFit();
     /** Scroll so `beat` sits near the left edge of the view (zoom unchanged). */
     void scrollToBeat(double beat);
+    /** The timeline range in view, in beats (e.g. for the overview's view box). Message thread. */
+    model::BeatRange getVisibleRange() const noexcept { return {zoom.getScrollBeats(), zoom.getEndBeats()}; }
 
     /** Set one track's height in px; 0 = the default (a single track fills the view). */
     void setTrackHeight(const juce::Uuid& trackId, int heightOrZeroForDefault);

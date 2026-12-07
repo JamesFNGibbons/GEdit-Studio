@@ -72,6 +72,16 @@ MainComponent::MainComponent()
         addAndMakeVisible(c);
     addChildComponent(mixer);
 
+    overviewVisible = settings.getBool(overviewVisibleKey, true);
+    overview.setVisible(overviewVisible);
+    addChildComponent(overview);
+    overview.getVisibleRange = [this] { return std::optional<model::BeatRange>(arrangement.getVisibleRange()); };
+    overview.onScrollRequested = [this](double startBeat)
+    {
+        // scrollToBeat leaves 5% of the view before the beat; the overview wants the view to start there.
+        arrangement.scrollToBeat(startBeat + arrangement.getVisibleRange().length() * 0.05);
+    };
+
     browserDivider = std::make_unique<Divider>(true);
     detailDivider = std::make_unique<Divider>(false);
     addAndMakeVisible(*browserDivider);
@@ -147,6 +157,14 @@ void MainComponent::resized()
     auto area = getLocalBounds();
     controlBar.setBounds(area.removeFromTop(ui::theme::controlBarHeight));
     statusBar.setBounds(area.removeFromBottom(ui::theme::statusBarHeight));
+
+    // The overview spans the whole width, above the browser and the arrangement.
+    overview.setVisible(overviewVisible);
+    if (overviewVisible)
+    {
+        area.removeFromTop(ui::theme::panelGap);
+        overview.setBounds(area.removeFromTop(ui::theme::overviewHeight).reduced(ui::theme::panelGap, 0));
+    }
     area.reduce(ui::theme::panelGap, ui::theme::panelGap);
 
     browser.setVisible(browserVisible);
@@ -954,7 +972,7 @@ void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
                        cmdRedo,          cmdZoomIn,        cmdZoomOut,         cmdZoomFit,        cmdToggleBrowser,
                        cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,         cmdWaveZoomIn,
                        cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise, cmdInsertTrack,
-                       cmdDeleteTrack,   cmdToggleMixer});
+                       cmdDeleteTrack,   cmdToggleMixer,   cmdToggleOverview});
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -1149,6 +1167,14 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             info.setTicked(mixerVisible);
             info.addDefaultKeypress('m', cmd | MK::altModifier);
             break;
+        case cmdToggleOverview:
+            info.setInfo("Show Overview",
+                         "Show the overview of the whole mix above the arrangement (coloured by frequency, "
+                         "with the bar grid, playhead and the part in view)",
+                         "View", 0);
+            info.setTicked(overviewVisible);
+            info.addDefaultKeypress('o', cmd | MK::altModifier); // as in Ableton Live
+            break;
         default: break;
     }
 }
@@ -1213,6 +1239,11 @@ bool MainComponent::perform(const InvocationInfo& info)
             break;
         case cmdToggleMixer:
             mixerVisible = !mixerVisible;
+            resized();
+            break;
+        case cmdToggleOverview:
+            overviewVisible = !overviewVisible;
+            settings.setBool(overviewVisibleKey, overviewVisible);
             resized();
             break;
         case cmdInsertTrack: insertTrack(); break;
@@ -1294,6 +1325,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             add(cmdToggleBrowser);
             add(cmdToggleDetail);
             add(cmdToggleMixer);
+            add(cmdToggleOverview);
             add(cmdSearch);
             m.addSeparator();
             add(cmdZoomIn);
