@@ -26,7 +26,7 @@ What works today:
 - **Automatic tempo, downbeat and key detection** when you load a track (shown in Camelot notation too),
   running in the background
 - **Project files** (`.gedit`) that find their audio again after a move, plus **autosave and crash recovery**
-- **Audio export** to WAV, AIFF or FLAC (16/24/32-bit float), for the whole arrangement, the loop or a selection
+- **Audio export** to WAV, AIFF, FLAC or MP3, for the whole arrangement, the loop or a selection
 - **Browser** with places, search and preview
 - **Playback engine** with sample-accurate looping, anti-click fades and a metronome
 
