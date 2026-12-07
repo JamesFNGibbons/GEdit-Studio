@@ -27,7 +27,8 @@
 namespace gedit::ui
 {
 
-/** Ableton-style value field: drag up/down to change (Shift for fine), double-click to type,
+/** Ableton-style value field: drag up/down to change (Shift for fine), double-click to type (or to
+    reset, see setDoubleClickResets),
     Backspace/Delete resets to default. Calls onValueChange as the value moves and
     onDragStart/onDragEnd around a drag so callers can group it into one undo step. */
 class NumberBox : public juce::Component, public juce::SettableTooltipClient
@@ -37,6 +38,8 @@ public:
 
     void setRange(double minimum, double maximum, double interval = 0.0);
     void setDefaultValue(double v) { defaultValue = v; }
+    /** Double-click resets to the default instead of opening the text editor (mixer values). */
+    void setDoubleClickResets(bool shouldReset) { doubleClickResets = shouldReset; }
     /** Value units per pixel of vertical drag. */
     void setDragSensitivity(double perPixel) { sensitivity = perPixel; }
     void setNumDecimalPlaces(int places) { decimals = places; }
@@ -78,6 +81,7 @@ private:
 
     double valueAtDragStart = 0.0;
     bool dragging = false;
+    bool doubleClickResets = false;
     std::unique_ptr<juce::TextEditor> editor;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(NumberBox)

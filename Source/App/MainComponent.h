@@ -38,15 +38,16 @@
 #include "UI/Detail/ClipDetailView.h"
 #include "UI/Export/ExportDialog.h"
 #include "UI/LookAndFeel.h"
-#include "UI/SourceThumbnail.h"
+#include "UI/Mixer/MixerView.h"
+#include "UI/SourceThumbnails.h"
 #include "UI/StatusBar.h"
 
 namespace gedit::app
 {
 
 /** The main window's content: control bar on top, browser on the left, arrangement in the
-    middle, clip detail view below it and the status bar at the bottom. Owns the model and
-    the engine, and routes every keyboard shortcut / menu command. */
+    middle, the clip detail view or the mixer below it and the status bar at the bottom. Owns the
+    model and the engine, and routes every keyboard shortcut / menu command. */
 class MainComponent : public juce::Component,
                       public juce::ApplicationCommandTarget,
                       public juce::MenuBarModel,
@@ -62,8 +63,12 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
 
-    /** Open a file: a .gedit project, or an audio file as a new edit. Asks to save unsaved changes first. */
+    /** Open a file: a .gedit project (asks to save unsaved changes first), or an audio file - as a
+        new edit into an empty arrangement, otherwise as a new track at the end. */
     void loadFile(const juce::File& file);
+
+    /** Dev aid for snapshots: run the commands with these short names (e.g. "Mixer"), in order. */
+    void invokeCommandsNamed(const juce::StringArray& names);
 
     /** Ask to save unsaved changes, then call `proceed` unless the user cancels. Message thread. */
     void confirmDiscardChanges(std::function<void()> proceed);
@@ -118,21 +123,36 @@ private:
         cmdWaveZoomReset,
         cmdTrackFill,
         cmdToggleQuantise,
+        cmdInsertTrack,
+        cmdDeleteTrack,
+        cmdToggleMixer,
     };
 
     void editChanged() override;
     void jobQueueChanged(core::JobQueue&) override;
     void showExportDialog();
 
-    /** Analyse the source in the background. With `applyGrid`, the detected tempo and bar 1 become the
-        beat grid (one undo step) unless the user changes the grid first. */
-    void analyseSource(bool applyGrid);
-    void analysisFinished(const juce::File& file, const dsp::analysis::TrackAnalysis& analysis, bool applyGrid,
+    /** Analyse a source in the background. With `applyGrid`, the detected tempo and bar 1 become the
+        source's grid (for the first source, the project grid; one undo step) unless the user changes
+        it first. */
+    void analyseSource(const juce::Uuid& sourceId, bool applyGrid);
+    void analysisFinished(const juce::Uuid& sourceId, const juce::File& file,
+                          const dsp::analysis::TrackAnalysis& analysis, bool applyGrid,
                           const model::BeatGrid& gridWhenStarted);
+    /** The source's own tempo and bar 1 (the project grid for the first source). */
+    model::BeatGrid getSourceGrid(const model::Source&) const;
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
 
     void openFileChooser();
     void loadAudioFile(const juce::File& file);
+    /** Add each file as a new track, the first at `insertIndex` (default: the end), bar 1 at
+        `downbeatAtBeats` if given. One undo step; the new tracks are selected and analysed. */
+    void addAudioTracks(const juce::Array<juce::File>& files, std::optional<int> insertIndex,
+                        std::optional<double> downbeatAtBeats);
+    void filesDroppedOnArrangement(const juce::Array<juce::File>& files, int insertIndex, double beat);
+    void insertTrack();
+    /** Name for the title bar and prompts: the first source's file name. */
+    juce::String getEditName() const;
     void openProject(const juce::File& file);
     void openLoadedProject(const juce::File& file, model::Edit::ProjectState project,
                            const io::ProjectLoadReport& report, bool markChanged);
@@ -175,7 +195,7 @@ private:
     io::AppSettings settings;
     io::AudioFormats audioFormats;
     engine::AudioEngine engine{edit, audioFormats};
-    ui::SourceThumbnail thumbnail{engine.getAudioFormats().getManager()};
+    ui::SourceThumbnails thumbnails{engine.getAudioFormats().getManager()};
 
     ui::GEditLookAndFeel lookAndFeel;
     juce::ApplicationCommandManager commandManager;
@@ -183,16 +203,20 @@ private:
 
     ui::ControlBar controlBar{edit, editorState, engine};
     ui::BrowserPanel browser{engine, settings};
-    ui::ArrangementView arrangement{edit, editorState, engine, thumbnail};
-    ui::ClipDetailView detail{edit, editorState, engine, thumbnail};
+    ui::ArrangementView arrangement{edit, editorState, engine, thumbnails};
+    ui::ClipDetailView detail{edit, editorState, engine, thumbnails};
+    ui::MixerView mixer{edit, editorState, engine};
     ui::StatusBar statusBar;
 
     /** Drag handles between panels. */
     class Divider;
     std::unique_ptr<Divider> browserDivider, detailDivider;
 
-    bool browserVisible = true, detailVisible = true;
-    int browserWidth = 260, detailHeight = 165, panelSizeAtDragStart = 0;
+    /** The bottom panel shows the mixer while mixerVisible, otherwise the clip detail view if
+        detailVisible. Each keeps its own height. */
+    bool browserVisible = true, detailVisible = true, mixerVisible = false;
+    int browserWidth = 260, detailHeight = 165, mixerHeight = ui::MixerView::preferredHeight;
+    int panelSizeAtDragStart = 0;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
 
@@ -208,7 +232,6 @@ private:
 
     static constexpr double minimumTempoConfidence = 0.2; ///< below this, detection doesn't touch the grid
     static constexpr double minimumKeyConfidence = 0.15;  ///< below this, the key isn't shown
-    std::optional<dsp::analysis::TrackAnalysis> sourceAnalysis;
 
     // Declared last so it's destroyed first: jobs may use anything above.
     core::JobQueue jobQueue{1};

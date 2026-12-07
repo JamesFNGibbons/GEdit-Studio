@@ -37,14 +37,15 @@ class AudioEngine;
 namespace gedit::ui
 {
 
-class SourceThumbnail;
+class SourceThumbnails;
 
-/** The Clip View's sample editor: the whole source waveform, zoomable and scrollable, with
+/** The Clip View's sample editor: the focused clip's whole source waveform, zoomable and scrollable, with
 
-    - the edit's beat grid (bars numbered along a thin ruler),
+    - the source's own beat grid (bars numbered along a thin ruler),
     - the focused clip's source region highlighted, with draggable start/end handles
       (snapping to the grid while quantise is on, unless Cmd is held),
-    - a draggable first-downbeat marker ("1.1.1") that moves the grid,
+    - a draggable first-downbeat marker ("1.1.1") that moves the source's grid (the project grid
+      for the first source),
     - the playhead, mapped into source time, while the focused clip is the one playing.
 
     Every drag is folded into a single undo step via Edit::beginGesture/endGesture.
@@ -53,7 +54,7 @@ class SourceThumbnail;
 class SampleEditor : public juce::Component, private juce::Timer
 {
 public:
-    SampleEditor(model::Edit&, model::EditorState&, engine::AudioEngine&, SourceThumbnail&);
+    SampleEditor(model::Edit&, model::EditorState&, engine::AudioEngine&, SourceThumbnails&);
     ~SampleEditor() override;
 
     /** Show this clip's region (nullopt: none). Call whenever the edit or selection changes. */
@@ -89,7 +90,12 @@ private:
     void timerCallback() override;
 
     const model::Clip* getClip() const;
-    double getSourceLength() const { return edit.getSourceLengthSeconds(); }
+    /** The focused clip's source, or nullptr. */
+    const model::Source* getSource() const;
+    juce::File getSourceFile() const;
+    double getSourceLength() const;
+    /** The source's own tempo and bar 1 (the project grid for the first source). */
+    model::BeatGrid getSourceGrid() const;
 
     juce::Rectangle<int> getRulerArea() const { return getLocalBounds().removeFromTop(rulerHeight); }
     juce::Rectangle<int> getWaveArea() const { return getLocalBounds().withTrimmedTop(rulerHeight); }
@@ -113,7 +119,7 @@ private:
     model::Edit& edit;
     model::EditorState& editorState;
     engine::AudioEngine& engine;
-    SourceThumbnail& thumbnail;
+    SourceThumbnails& thumbnails;
 
     std::optional<juce::Uuid> clipId;
     juce::File shownSource;

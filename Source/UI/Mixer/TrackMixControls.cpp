@@ -1,0 +1,207 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "TrackMixControls.h"
+
+#include "Engine/AudioEngine.h"
+#include "UI/Theme.h"
+
+namespace gedit::ui
+{
+
+TrackMixControls::TrackMixControls(model::Edit& e) : edit(e)
+{
+    activator.setOnColour(theme::trackOn);
+    activator.setTooltip("Track activator: click to mute or unmute the track");
+    activator.onClick = [this]
+    {
+        if (const auto* t = edit.findTrack(trackId))
+            edit.setTrackMuted(trackId, !t->mix.muted);
+    };
+
+    solo.setOnColour(theme::solo);
+    solo.setTooltip("Solo the track (Cmd-click solos only this track)");
+    solo.onClick = [this]
+    {
+        if (const auto* t = edit.findTrack(trackId))
+            edit.setTrackSoloed(trackId, !t->mix.soloed, juce::ModifierKeys::currentModifiers.isCommandDown());
+    };
+
+    volume.setRange(static_cast<double>(model::TrackMix::minVolumeDb),
+                    static_cast<double>(model::TrackMix::maxVolumeDb), 0.1);
+    volume.setDefaultValue(0.0);
+    volume.setDragSensitivity(0.25);
+    volume.setNumDecimalPlaces(1);
+    volume.setDoubleClickResets(true);
+    volume.formatValue = formatVolume;
+    volume.setTooltip("Track volume: drag to change (Shift for fine), double-click for 0 dB");
+    volume.onValueChange = [this](double v) { edit.setTrackVolume(trackId, static_cast<float>(v)); };
+    volume.onDragStart = [this] { edit.beginGesture("Track Volume"); };
+    volume.onDragEnd = [this] { edit.endGesture(); };
+
+    pan.setRange(-1.0, 1.0, 0.01);
+    pan.setDefaultValue(0.0);
+    pan.setDragSensitivity(0.01);
+    pan.setDoubleClickResets(true);
+    pan.formatValue = formatPan;
+    pan.parseText = parsePan;
+    pan.setTooltip("Track pan: drag to change, double-click to centre");
+    pan.onValueChange = [this](double v) { edit.setTrackPan(trackId, static_cast<float>(v)); };
+    pan.onDragStart = [this] { edit.beginGesture("Track Pan"); };
+    pan.onDragEnd = [this] { edit.endGesture(); };
+
+    meter.setTooltip("Track output level");
+}
+
+void TrackMixControls::addTo(juce::Component& parent, bool withPanBox, bool withMeter)
+{
+    for (auto* c : std::initializer_list<juce::Component*>{&activator, &solo, &volume})
+        parent.addAndMakeVisible(c);
+    if (withPanBox)
+        parent.addAndMakeVisible(pan);
+    if (withMeter)
+        parent.addAndMakeVisible(meter);
+}
+
+void TrackMixControls::setTrack(const model::Track& track, int index)
+{
+    trackId = track.id;
+    activator.setButtonText(juce::String(index + 1));
+    activator.setToggleState(!track.mix.muted, juce::dontSendNotification);
+    solo.setToggleState(track.mix.soloed, juce::dontSendNotification);
+    volume.setValue(static_cast<double>(track.mix.volumeDb), juce::dontSendNotification);
+    pan.setValue(static_cast<double>(track.mix.pan), juce::dontSendNotification);
+}
+
+void TrackMixControls::updateMeter(const engine::AudioEngine& engine)
+{
+    meter.setLevels(engine.getTrackLevel(trackId, 0), engine.getTrackLevel(trackId, 1));
+}
+
+juce::String TrackMixControls::formatVolume(double db)
+{
+    if (db <= static_cast<double>(model::TrackMix::minVolumeDb) + 0.05)
+        return "-inf dB";
+    return juce::String(db, 1) + " dB";
+}
+
+juce::String TrackMixControls::formatPan(double p)
+{
+    const auto amount = juce::roundToInt(std::abs(p) * 50.0);
+    if (amount == 0)
+        return "C";
+    return juce::String(amount) + (p < 0.0 ? "L" : "R");
+}
+
+double TrackMixControls::parsePan(const juce::String& text)
+{
+    const auto t = text.trim().toUpperCase();
+    if (t.isEmpty() || t == "C")
+        return 0.0;
+    const auto amount = juce::jlimit(0.0, 50.0, t.getDoubleValue()) / 50.0;
+    return t.endsWithChar('L') || t.startsWithChar('-') ? -std::abs(amount) : amount;
+}
+
+// =============================================================================================
+namespace
+{
+enum TrackMenuIds
+{
+    menuRename = 1,
+    menuInsertTrack,
+    menuDeleteTrack,
+    menuColourBase = 100
+};
+} // namespace
+
+bool deleteSelectedTracks(model::Edit& edit, model::EditorState& editorState)
+{
+    const auto ids = editorState.getSelectedTracks();
+    bool any = false;
+    edit.beginGesture(ids.size() == 1 ? "Delete Track" : "Delete Tracks");
+    for (const auto& id : ids)
+    {
+        if (edit.findTrack(id) != nullptr)
+        {
+            edit.removeTrack(id);
+            any = true;
+        }
+    }
+    edit.endGesture();
+    editorState.clearTrackSelection();
+    return any;
+}
+
+void showTrackMenu(model::Edit& edit, model::EditorState& editorState, const juce::Uuid& trackId,
+                   juce::Component& target, std::function<void()> onRename)
+{
+    const auto* track = edit.findTrack(trackId);
+    if (track == nullptr)
+        return;
+
+    if (!editorState.isTrackSelected(trackId))
+        editorState.selectTrack(trackId);
+
+    juce::PopupMenu colours;
+    for (int i = 0; i < 8; ++i)
+    {
+        const auto col = model::clipColourForIndex(i);
+        colours.addColouredItem(menuColourBase + i, "Colour " + juce::String(i + 1), col, true, col == track->colour);
+    }
+
+    const auto numSelected = editorState.getSelectedTracks().size();
+    juce::PopupMenu m;
+    m.addItem(menuRename, "Rename");
+    m.addSubMenu("Colour", colours);
+    m.addSeparator();
+    m.addItem(menuInsertTrack, "Insert Audio Track");
+    m.addItem(menuDeleteTrack, numSelected > 1 ? "Delete Tracks" : "Delete Track");
+
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&target).withMousePosition(),
+                    [&edit, &editorState, trackId, rename = std::move(onRename)](int result)
+                    {
+                        if (result == 0 || edit.findTrack(trackId) == nullptr)
+                            return;
+                        if (result >= menuColourBase)
+                        {
+                            edit.setTrackColour(trackId, model::clipColourForIndex(result - menuColourBase));
+                            return;
+                        }
+                        switch (result)
+                        {
+                            case menuRename:
+                                if (rename)
+                                    rename();
+                                break;
+                            case menuInsertTrack:
+                            {
+                                const auto index = edit.indexOfTrack(trackId).value_or(0) + 1;
+                                editorState.selectTrack(edit.addTrack({}, index));
+                                break;
+                            }
+                            case menuDeleteTrack: deleteSelectedTracks(edit, editorState); break;
+                            default: break;
+                        }
+                    });
+}
+
+} // namespace gedit::ui

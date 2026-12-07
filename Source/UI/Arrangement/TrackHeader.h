@@ -23,23 +23,62 @@
 #pragma once
 
 #include "Model/Edit.h"
+#include "Model/EditorState.h"
+#include "UI/Mixer/TrackMixControls.h"
+#include "UI/Widgets/ColourSwatch.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
+
+namespace gedit::engine
+{
+class AudioEngine;
+}
 
 namespace gedit::ui
 {
 
-/** Track header on the right of the lane (Ableton keeps them there): track name (source
-    file name), clip count, tempo and length. Purely informational. */
+/** One track's header on the right of its lane (Ableton keeps them there): a title bar in the
+    track colour with a colour swatch and the name (double-click to rename), then the track
+    activator, Solo, volume and pan, and a small meter.
+
+    Click selects the track (Shift/Cmd adds to the selection), right-click opens the track menu,
+    and dragging the header up or down reorders tracks (reported through onReorderDrag /
+    onReorderEnd; the arrangement does the move). Everything else goes through model::Edit.
+    Message thread. */
 class TrackHeader : public juce::Component
 {
 public:
-    explicit TrackHeader(model::Edit&);
+    TrackHeader(model::Edit&, model::EditorState&);
+
+    /** Show a track's values. Call on every edit or selection change. */
+    void setTrack(const model::Track&, int index);
+    const juce::Uuid& getTrackId() const noexcept { return mix.getTrackId(); }
+
+    void updateMeter(const engine::AudioEngine& engine) { mix.updateMeter(engine); }
+    /** Start editing the name. */
+    void startRename() { name.showEditor(); }
+
+    /** While dragging the header: the pointer's y in the parent. */
+    std::function<void(int parentY)> onReorderDrag;
+    /** The reorder drag finished (commit = false if it was cancelled). */
+    std::function<void(bool commit)> onReorderEnd;
 
     void paint(juce::Graphics&) override;
+    void resized() override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseDrag(const juce::MouseEvent&) override;
+    void mouseUp(const juce::MouseEvent&) override;
 
 private:
     model::Edit& edit;
+    model::EditorState& editorState;
+
+    TrackMixControls mix;
+    ColourSwatch swatch;
+    juce::Label name;
+    juce::Colour colour;
+    bool selected = false;
+    bool reordering = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackHeader)
 };

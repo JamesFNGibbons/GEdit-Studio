@@ -43,79 +43,6 @@ juce::String formatTime(double seconds)
 
 juce::String utf8(const char* s) { return juce::String::fromUTF8(s); }
 
-/** One-line popup grid of the clip palette. Dismisses its CallOutBox when a colour is picked. */
-class ColourGrid : public juce::Component
-{
-public:
-    static constexpr int columns = 4, rows = 2, cell = 18, gap = 3;
-
-    ColourGrid(juce::Colour current, std::function<void(juce::Colour)> chosen)
-        : currentColour(current),
-          onChosen(std::move(chosen))
-    {
-        setSize(columns * cell + (columns + 1) * gap, rows * cell + (rows + 1) * gap);
-    }
-
-    void paint(juce::Graphics& g) override
-    {
-        for (int i = 0; i < columns * rows; ++i)
-        {
-            const auto r = cellBounds(i).toFloat();
-            const auto c = model::clipColourForIndex(i);
-            g.setColour(c);
-            g.fillRoundedRectangle(r, theme::cornerRadius);
-
-            if (c == currentColour || i == hovered)
-            {
-                g.setColour(c == currentColour ? theme::text : theme::text.withAlpha(0.5f));
-                g.drawRoundedRectangle(r.reduced(0.5f), theme::cornerRadius, 1.5f);
-            }
-        }
-    }
-
-    void mouseMove(const juce::MouseEvent& e) override { setHovered(indexAt(e.getPosition())); }
-    void mouseExit(const juce::MouseEvent&) override { setHovered(-1); }
-
-    void mouseUp(const juce::MouseEvent& e) override
-    {
-        const auto i = indexAt(e.getPosition());
-        if (i < 0)
-            return;
-
-        if (onChosen)
-            onChosen(model::clipColourForIndex(i));
-        if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
-            box->dismiss();
-    }
-
-private:
-    juce::Rectangle<int> cellBounds(int i) const
-    {
-        const auto col = i % columns, row = i / columns;
-        return {gap + col * (cell + gap), gap + row * (cell + gap), cell, cell};
-    }
-
-    int indexAt(juce::Point<int> p) const
-    {
-        for (int i = 0; i < columns * rows; ++i)
-            if (cellBounds(i).contains(p))
-                return i;
-        return -1;
-    }
-
-    void setHovered(int i)
-    {
-        if (i != hovered)
-        {
-            hovered = i;
-            repaint();
-        }
-    }
-
-    juce::Colour currentColour;
-    std::function<void(juce::Colour)> onChosen;
-    int hovered = -1;
-};
 } // namespace
 
 //==============================================================================================
@@ -158,47 +85,9 @@ void PropertyBox::styleButton(juce::TextButton& b)
 }
 
 //==============================================================================================
-ColourSwatch::ColourSwatch()
-{
-    setMouseCursor(juce::MouseCursor::PointingHandCursor);
-    setTooltip("Clip colour");
-}
-
-void ColourSwatch::setSwatchColour(juce::Colour c)
-{
-    if (c != colour)
-    {
-        colour = c;
-        repaint();
-    }
-}
-
-void ColourSwatch::paint(juce::Graphics& g)
-{
-    const auto r = getLocalBounds().toFloat().reduced(0.5f);
-    g.setColour(colour);
-    g.fillRoundedRectangle(r, theme::cornerRadius);
-    g.setColour(isMouseOver() ? theme::text : theme::outline);
-    g.drawRoundedRectangle(r, theme::cornerRadius, 1.0f);
-}
-
-void ColourSwatch::mouseUp(const juce::MouseEvent& e)
-{
-    if (!e.mouseWasClicked())
-        return;
-
-    auto grid = std::make_unique<ColourGrid>(colour,
-                                             [safe = juce::Component::SafePointer<ColourSwatch>(this)](juce::Colour c)
-                                             {
-                                                 if (safe != nullptr && safe->onColourChosen)
-                                                     safe->onColourChosen(c);
-                                             });
-    juce::CallOutBox::launchAsynchronously(std::move(grid), getScreenBounds(), nullptr);
-}
-
-//==============================================================================================
 ClipBox::ClipBox(model::Edit& e) : PropertyBox("Clip"), edit(e)
 {
+    swatch.setTooltip("Clip colour");
     swatch.onColourChosen = [this](juce::Colour c)
     {
         if (clipId)
@@ -280,18 +169,18 @@ SampleBox::SampleBox(model::Edit& e) : PropertyBox("Sample"), edit(e)
     bpmBox.setDragSensitivity(0.05);
     bpmBox.setNumDecimalPlaces(2);
     bpmBox.setTooltip("Source tempo: moves the beat grid");
-    bpmBox.onValueChange = [this](double v) { edit.setBpm(v); };
+    bpmBox.onValueChange = [this](double v) { setSourceGrid(v, std::nullopt); };
     wrapInGesture(bpmBox, "Change Tempo");
     addAndMakeVisible(bpmBox);
 
     halveButton.setButtonText(utf8("\xc3\xb7"
                                    "2"));
     halveButton.setTooltip("Halve the tempo");
-    halveButton.onClick = [this] { edit.setBpm(edit.getBeatGrid().getBpm() * 0.5); };
+    halveButton.onClick = [this] { setSourceGrid(bpmBox.getValue() * 0.5, std::nullopt); };
     doubleButton.setButtonText(utf8("\xc3\x97"
                                     "2"));
     doubleButton.setTooltip("Double the tempo");
-    doubleButton.onClick = [this] { edit.setBpm(edit.getBeatGrid().getBpm() * 2.0); };
+    doubleButton.onClick = [this] { setSourceGrid(bpmBox.getValue() * 2.0, std::nullopt); };
 
     // --- clip region --------------------------------------------------------------------------
     for (auto* box : {&startBox, &endBox})
@@ -323,7 +212,7 @@ SampleBox::SampleBox(model::Edit& e) : PropertyBox("Sample"), edit(e)
     setFirstBeatButton.onClick = [this]
     {
         if (const auto* c = getClip())
-            edit.setFirstBeatSeconds(c->sourceStartSeconds);
+            setSourceGrid(std::nullopt, c->sourceStartSeconds);
     };
     nudgeLeftButton.setButtonText(utf8("\xe2\x97\x80"));
     nudgeLeftButton.setTooltip("Nudge the grid earlier by 10 ms (Shift: 1 ms)");
@@ -351,18 +240,36 @@ void SampleBox::wrapInGesture(NumberBox& box, const juce::String& name)
 
 const model::Clip* SampleBox::getClip() const { return clipId ? edit.findClip(*clipId) : nullptr; }
 
+const model::Source* SampleBox::getSource() const
+{
+    const auto* clip = getClip();
+    return clip != nullptr ? edit.findSourceOfClip(*clip) : nullptr;
+}
+
+void SampleBox::setSourceGrid(std::optional<double> bpm, std::optional<double> firstBeatSeconds)
+{
+    const auto* source = getSource();
+    if (source == nullptr)
+        return;
+    // A source of unknown tempo starts from the project's.
+    const auto currentBpm = source->bpm > 0.0 ? source->bpm : edit.getBeatGrid().getBpm();
+    edit.setSourceGrid(source->id, bpm.value_or(currentBpm), firstBeatSeconds.value_or(source->firstBeatSeconds));
+}
+
 void SampleBox::nudgeFirstBeat(double direction)
 {
     const auto step = juce::ModifierKeys::currentModifiers.isShiftDown() ? fineNudgeSeconds : nudgeSeconds;
-    edit.setFirstBeatSeconds(edit.getBeatGrid().getFirstBeatSeconds() + direction * step);
+    if (const auto* source = getSource())
+        setSourceGrid(std::nullopt, source->firstBeatSeconds + direction * step);
 }
 
 void SampleBox::update(const model::Clip& clip, const SourceInfo& info)
 {
     clipId = clip.id;
 
-    const auto length = edit.getSourceLengthSeconds();
-    fileName = edit.getSourceFile().getFileName();
+    const auto* source = edit.findSourceOfClip(clip);
+    const auto length = source != nullptr ? source->lengthSeconds : 0.0;
+    fileName = source != nullptr ? source->file.getFileName() : juce::String();
 
     juce::StringArray facts;
     if (info.sampleRate > 0.0)
@@ -374,7 +281,8 @@ void SampleBox::update(const model::Clip& clip, const SourceInfo& info)
     facts.add(core::timeformat::formatMinSec(length));
     infoText = facts.joinIntoString(utf8("  \xc2\xb7  "));
 
-    bpmBox.setValue(edit.getBeatGrid().getBpm(), juce::dontSendNotification);
+    const auto bpm = source != nullptr && source->bpm > 0.0 ? source->bpm : edit.getBeatGrid().getBpm();
+    bpmBox.setValue(bpm, juce::dontSendNotification);
 
     startBox.setRange(0.0, length);
     endBox.setRange(0.0, length);

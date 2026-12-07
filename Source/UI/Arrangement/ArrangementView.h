@@ -27,11 +27,14 @@
 #include "TimelineZoom.h"
 #include "TimeRuler.h"
 #include "TrackHeader.h"
+#include "TrackLayout.h"
 
 #include "Model/Edit.h"
 #include "Model/EditorState.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
+
+#include <map>
 
 namespace gedit::engine
 {
@@ -41,14 +44,22 @@ class AudioEngine;
 namespace gedit::ui
 {
 
-class SourceThumbnail;
+class SourceThumbnails;
 
-/** Ableton-style arrangement: bar ruler + loop brace on top, the audio track lane with its
-    header on the right, a min:sec ruler and a horizontal scrollbar at the bottom.
+/** Ableton-style arrangement: bar ruler + loop brace on top, the stacked track lanes with their
+    headers on the right (scrolling vertically when they don't fit), a min:sec ruler and a
+    horizontal scrollbar at the bottom.
 
-    Accepts browser drags (description "file:<absolute path>") and OS file drops of audio files
-    and reports them through onFileDropped. Wheel / trackpad scrolls horizontally; Cmd+wheel or
-    pinch zooms around the mouse. Keyboard shortcuts are left to the main window. */
+    Each track has its own height (drag its bottom edge, Alt+scroll over it; double-click the edge
+    to reset). A single track fills the view until it is sized. Track heights are view state, not
+    part of the edit.
+
+    Accepts browser drags (description "file:<absolute path>") and OS file drops of audio files and
+    reports them through onFilesDropped with where they should go: dropped onto a track, the new
+    track goes below it; dropped under the last track, it goes at the end. A line shows the spot
+    while dragging. Wheel / trackpad scrolls (vertically through the tracks when they overflow,
+    Shift or a sideways swipe for time); Cmd+wheel or pinch zooms around the mouse. Keyboard
+    shortcuts are left to the main window. Message thread. */
 class ArrangementView : public juce::Component,
                         public juce::DragAndDropTarget,
                         public juce::FileDragAndDropTarget,
@@ -58,7 +69,7 @@ class ArrangementView : public juce::Component,
                         private juce::Timer
 {
 public:
-    ArrangementView(model::Edit&, model::EditorState&, engine::AudioEngine&, SourceThumbnail&);
+    ArrangementView(model::Edit&, model::EditorState&, engine::AudioEngine&, SourceThumbnails&);
     ~ArrangementView() override;
 
     /** Zoom by a factor of two around the time selection, the playhead (while playing) or the
@@ -70,12 +81,14 @@ public:
     /** Scroll so `beat` sits near the left edge of the view (zoom unchanged). */
     void scrollToBeat(double beat);
 
-    /** Track height in px; 0 = fill the available height (the default). Clamped to what fits. */
-    void setTrackHeight(int heightOrZeroToFill);
-    int getTrackHeight() const noexcept { return lane.getTrackHeight(); }
+    /** Set one track's height in px; 0 = the default (a single track fills the view). */
+    void setTrackHeight(const juce::Uuid& trackId, int heightOrZeroForDefault);
+    /** Fit the tracks into the view: a single track fills it, several share it evenly. */
+    void fitTrackHeights();
 
-    /** External file drop or browser drag of an audio file. */
-    std::function<void(const juce::File&)> onFileDropped;
+    /** Audio files dropped from the browser or the OS: where the first new track goes (track index)
+        and the beat its bar 1 should land on (snapped to a bar while quantise is on). */
+    std::function<void(const juce::Array<juce::File>& files, int insertIndex, double beat)> onFilesDropped;
 
     // juce::Component
     void paint(juce::Graphics&) override;
@@ -86,17 +99,18 @@ public:
     // juce::DragAndDropTarget (browser)
     bool isInterestedInDragSource(const SourceDetails&) override;
     void itemDragEnter(const SourceDetails&) override;
+    void itemDragMove(const SourceDetails&) override;
     void itemDragExit(const SourceDetails&) override;
     void itemDropped(const SourceDetails&) override;
 
     // juce::FileDragAndDropTarget (OS)
     bool isInterestedInFileDrag(const juce::StringArray& files) override;
-    void fileDragEnter(const juce::StringArray&, int, int) override;
+    void fileDragEnter(const juce::StringArray&, int x, int y) override;
+    void fileDragMove(const juce::StringArray&, int x, int y) override;
     void fileDragExit(const juce::StringArray&) override;
     void filesDropped(const juce::StringArray& files, int x, int y) override;
 
     static constexpr int minLaneHeight = 120;
-    static constexpr int minTrackHeight = 40;
     static constexpr int scrollBarHeight = 10;
     /** Smallest size the view lays out sensibly at. */
     static constexpr int minimumHeight = 2 * theme::rulerHeight + minLaneHeight + scrollBarHeight;
@@ -115,27 +129,57 @@ private:
     double zoomAnchorBeat() const;
     void repaintTimeline();
 
+    /** Match the headers to the edit's tracks and refresh their values, then lay out. */
+    void updateTracks();
+    void layoutTracks();
+    void setScrollY(int y);
+    juce::Rectangle<int> getTracksArea() const;
+
+    /** Where a drop at (x, y) in this component would put a new track, and at which beat. */
+    struct DropTarget
+    {
+        int insertIndex = 0;
+        double beat = 0.0;
+    };
+    DropTarget getDropTarget(juce::Point<int>) const;
+    void showDropIndicator(juce::Point<int>);
+    void hideDropIndicator();
+    void dropFiles(const juce::Array<juce::File>&, juce::Point<int>);
+
+    void reorderDrag(const juce::Uuid& trackId, int headerColumnY);
+    void reorderEnd(const juce::Uuid& trackId, bool commit);
+
     bool isAudioFile(const juce::File&) const;
     static std::optional<juce::File> fileFromDescription(const juce::var& description);
 
     model::Edit& edit;
     model::EditorState& editorState;
     engine::AudioEngine& engine;
-    SourceThumbnail& thumbnail;
+    SourceThumbnails& thumbnails;
 
     TimelineZoom zoom;
     BarRuler barRuler;
     ClipLane lane;
     TimeRuler timeRuler;
-    TrackHeader trackHeader;
     juce::ScrollBar scrollBar{false};
+    juce::ScrollBar verticalScrollBar{true};
 
-    /** Drag handle on the track's bottom edge (Ableton: drag to resize, double-click to reset). */
+    /** The column of track headers right of the lanes, clipped to the track area. */
+    class HeaderColumn;
+    std::unique_ptr<HeaderColumn> headerColumn;
+    std::vector<std::unique_ptr<TrackHeader>> headers; ///< one per track, in track order
+
+    /** Drag handle on a track's bottom edge (Ableton: drag to resize, double-click to reset). */
     class TrackResizer;
-    std::unique_ptr<TrackResizer> trackResizer;
-    int userTrackHeight = 0; ///< 0 = fill
+    std::vector<std::unique_ptr<TrackResizer>> resizers;
 
-    juce::File lastSource;
+    std::map<juce::Uuid, int> userHeights; ///< heights the user gave tracks; absent = default
+    TrackLayout layout;
+    int scrollY = 0;
+    std::optional<int> reorderIndex;
+    int meterTick = 0;
+
+    juce::Uuid lastPrimarySource;
     bool needsFit = true; ///< zoom to fit once the view has a size / a new source arrives
     bool updatingScrollBar = false;
 

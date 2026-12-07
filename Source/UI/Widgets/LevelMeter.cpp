@@ -91,9 +91,14 @@ void LevelMeter::drawBar(juce::Graphics& g, juce::Rectangle<float> area, const C
     g.setColour(theme::background);
     g.fillRect(area);
 
-    // Filled part, split into the three colour zones.
-    const auto w = area.getWidth();
+    // Filled part, split into the three colour zones. Vertical bars fill from the bottom.
+    const auto w = vertical ? area.getHeight() : area.getWidth();
     const auto fillTo = ch.level * w;
+    const auto segment = [&](float from, float to)
+    {
+        return vertical ? juce::Rectangle<float>(area.getX(), area.getBottom() - to, area.getWidth(), to - from)
+                        : juce::Rectangle<float>(area.getX() + from, area.getY(), to - from, area.getHeight());
+    };
     const std::array<std::pair<float, float>, 3> zones{{{0.0f, midZone}, {midZone, highZone}, {highZone, 1.0f}}};
     const std::array<juce::Colour, 3> colours{theme::meterLow, theme::meterMid, theme::meterHigh};
 
@@ -104,16 +109,16 @@ void LevelMeter::drawBar(juce::Graphics& g, juce::Rectangle<float> area, const C
         if (x1 > x0)
         {
             g.setColour(colours[z]);
-            g.fillRect(area.getX() + x0, area.getY(), x1 - x0, area.getHeight());
+            g.fillRect(segment(x0, x1));
         }
     }
 
     // Peak-hold tick.
     if (ch.peak > 0.0f)
     {
-        const auto x = area.getX() + juce::jmax(0.0f, ch.peak * w - 1.5f);
+        const auto x = juce::jmax(0.0f, ch.peak * w - 1.5f);
         g.setColour(zoneColour(ch.peak));
-        g.fillRect(x, area.getY(), 1.5f, area.getHeight());
+        g.fillRect(segment(x, x + 1.5f));
     }
 }
 
@@ -125,6 +130,14 @@ void LevelMeter::paint(juce::Graphics& g)
     g.fillRoundedRectangle(r, theme::cornerRadius);
 
     r = r.reduced(1.0f);
+    if (vertical)
+    {
+        const auto barWidth = (r.getWidth() - 1.0f) * 0.5f;
+        drawBar(g, r.removeFromLeft(barWidth), channels[0]);
+        r.removeFromLeft(1.0f);
+        drawBar(g, r, channels[1]);
+        return;
+    }
     const auto barHeight = (r.getHeight() - 1.0f) * 0.5f;
     drawBar(g, r.removeFromTop(barHeight), channels[0]);
     r.removeFromTop(1.0f);

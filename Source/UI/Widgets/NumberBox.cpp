@@ -121,7 +121,13 @@ void NumberBox::mouseUp(const juce::MouseEvent&)
     }
 }
 
-void NumberBox::mouseDoubleClick(const juce::MouseEvent&) { showEditor(); }
+void NumberBox::mouseDoubleClick(const juce::MouseEvent&)
+{
+    if (doubleClickResets)
+        setValue(defaultValue);
+    else
+        showEditor();
+}
 
 void NumberBox::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
