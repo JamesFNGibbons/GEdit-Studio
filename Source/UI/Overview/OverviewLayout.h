@@ -29,7 +29,8 @@
 namespace gedit::ui
 {
 
-/** The overview strip's geometry: maps timeline beats to x across the strip's whole width, and
+/** The overview strip's geometry: maps timeline beats to x across the strip's width (the whole
+    timeline, or the zoomed-in part of it given by viewStart and viewLength), and
     decides which beat, bar and phrase lines to draw so the grid never gets denser than the strip
     can show. Pure maths, header-only so it is unit-tested without a window. A plain value; any
     thread. */
@@ -46,16 +47,26 @@ struct OverviewLayout
         phrase16
     };
 
-    double totalBeats = 0.0; ///< the timeline shown, from beat 0 (bar 1) to here
+    double totalBeats = 0.0; ///< the whole timeline, from beat 0 (bar 1) to here
     double width = 0.0;      ///< px
     int beatsPerBar = 4;
+    double viewStart = 0.0;  ///< first beat shown at x = 0 when zoomed in
+    double viewLength = 0.0; ///< beats across the width; 0 (or more than totalBeats) shows everything
 
     bool isEmpty() const noexcept { return totalBeats <= 0.0 || width <= 0.0; }
-    double getPixelsPerBeat() const noexcept { return isEmpty() ? 0.0 : width / totalBeats; }
-    double beatToX(double beat) const noexcept { return beat * getPixelsPerBeat(); }
+    /** The beats across the width, after limiting the zoom to the timeline. */
+    double getShownBeats() const noexcept { return viewLength > 0.0 ? juce::jmin(viewLength, totalBeats) : totalBeats; }
+    /** The first beat at x = 0, kept so the view never runs off either end of the timeline. */
+    double getShownStart() const noexcept
+    {
+        return juce::jlimit(0.0, juce::jmax(0.0, totalBeats - getShownBeats()), viewStart);
+    }
+    bool isZoomed() const noexcept { return getShownBeats() < totalBeats; }
+    double getPixelsPerBeat() const noexcept { return isEmpty() ? 0.0 : width / getShownBeats(); }
+    double beatToX(double beat) const noexcept { return (beat - getShownStart()) * getPixelsPerBeat(); }
     double xToBeat(double x) const noexcept
     {
-        return isEmpty() ? 0.0 : juce::jlimit(0.0, totalBeats, x / getPixelsPerBeat());
+        return isEmpty() ? 0.0 : juce::jlimit(0.0, totalBeats, getShownStart() + x / getPixelsPerBeat());
     }
 
     /** Lines closer than this (px) are thinned out. */

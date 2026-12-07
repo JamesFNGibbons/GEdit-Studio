@@ -97,6 +97,35 @@ public:
             expectEquals(OverviewLayout::totalBeatsFor(16.0000000001, 4), 16.0);
             expectEquals(OverviewLayout::totalBeatsFor(7.0, 3), 9.0);
         }
+
+        beginTest("Zoomed in: the view maps its own range across the width and stays on the timeline");
+        {
+            OverviewLayout layout;
+            layout.totalBeats = 256.0;
+            layout.width = 800.0;
+            expect(!layout.isZoomed());
+
+            layout.viewStart = 64.0;
+            layout.viewLength = 32.0;
+            expect(layout.isZoomed());
+            expectEquals(layout.getPixelsPerBeat(), 25.0);
+            expectEquals(layout.beatToX(64.0), 0.0);
+            expectEquals(layout.beatToX(96.0), 800.0);
+            expectEquals(layout.xToBeat(400.0), 80.0);
+            expect(layout.showsBeats());
+
+            // Past the end: the view is pulled back so it ends at the last beat.
+            layout.viewStart = 250.0;
+            expectEquals(layout.getShownStart(), 224.0);
+            expectEquals(layout.beatToX(256.0), 800.0);
+
+            // Zoomed out further than the timeline: everything is shown.
+            layout.viewStart = 10.0;
+            layout.viewLength = 1000.0;
+            expect(!layout.isZoomed());
+            expectEquals(layout.getShownStart(), 0.0);
+            expectEquals(layout.beatToX(256.0), 800.0);
+        }
     }
 };
 

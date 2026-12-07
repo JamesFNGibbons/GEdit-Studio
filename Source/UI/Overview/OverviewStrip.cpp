@@ -80,7 +80,8 @@ OverviewStrip::OverviewStrip(model::Edit& e, model::EditorState& state, engine::
     setOpaque(true);
     setTooltip("Overview of the whole mix, coloured by frequency: red lows, green mids, blue highs. "
                "Click or drag to move the playhead (Cmd: off the grid), drag the box to scroll the "
-               "arrangement. Drag the bar below it to change its height. Show or hide it from the View menu.");
+               "arrangement, scroll or pinch to zoom, double-click to see it all. Drag the bar below it to change "
+               "its height. Show or hide it from the View menu.");
     edit.addListener(this);
     scheduleRender();
     startTimerHz(30);
@@ -173,6 +174,8 @@ OverviewLayout OverviewStrip::getLayout() const
         layout.beatsPerBar = edit.getBeatGrid().getBeatsPerBar();
         layout.totalBeats = OverviewLayout::totalBeatsFor(edit.getLengthBeats(), layout.beatsPerBar);
     }
+    layout.viewStart = zoomStart;
+    layout.viewLength = zoomLength;
     return layout;
 }
 
@@ -202,13 +205,15 @@ void OverviewStrip::rebuildImage()
     {
         const auto& wave = current->waveform;
         waveformGain = 1.0f / juce::jmax(1.0e-4f, wave.getPeak());
-        const auto secondsPerPixel = layout.totalBeats * getSecondsPerBeat() / pw;
+        const auto secondsPerPixel = layout.getShownBeats() * getSecondsPerBeat() / pw;
+        const auto startSeconds = layout.getShownStart() * getSecondsPerBeat();
         const auto maxHalf = centre - scale;
 
         juce::Image::BitmapData pixels(image, juce::Image::BitmapData::writeOnly);
         for (int x = 0; x < pw; ++x)
         {
-            const auto bin = wave.summarise(x * secondsPerPixel, (x + 1) * secondsPerPixel);
+            const auto bin =
+                wave.summarise(startSeconds + x * secondsPerPixel, startSeconds + (x + 1) * secondsPerPixel);
             const auto half = juce::jmin(1.0f, bin.peak * waveformGain) * maxHalf;
             if (half <= 0.0f)
                 continue;
@@ -242,13 +247,17 @@ void OverviewStrip::drawGrid(juce::Graphics& g, const OverviewLayout& layout, fl
     const auto step = layout.showsBeats() ? 1 : juce::jmax(1, layout.getBarStep()) * beatsPerBar;
     const auto total = static_cast<juce::int64>(std::floor(layout.totalBeats + 1.0e-9));
 
-    // Bar numbers on phrase lines, as far apart as needed to fit.
-    int barsPerLabel = 16;
+    // Bar numbers: on phrase lines when showing everything, on any bar when zoomed in; as far
+    // apart as needed to fit.
+    int barsPerLabel = layout.isZoomed() ? 1 : 16;
     while (layout.getPixelsPerBeat() * beatsPerBar * barsPerLabel < 30.0 && barsPerLabel < (1 << 24))
         barsPerLabel *= 2;
 
     g.setFont(theme::font(10.0f));
-    for (juce::int64 beat = 0; beat <= total; beat += step)
+    const auto first = static_cast<juce::int64>(std::floor(layout.getShownStart() / step)) * step;
+    const auto last =
+        juce::jmin(total, static_cast<juce::int64>(std::ceil(layout.getShownStart() + layout.getShownBeats())) + step);
+    for (auto beat = first; beat <= last; beat += step)
     {
         const auto line = layout.visibleLineAt(beat);
         if (line == OverviewLayout::Line::none)
@@ -323,6 +332,14 @@ void OverviewStrip::timerCallback()
     const auto layout = getLayout();
 
     const auto position = engine.getPositionBeats();
+    if (layout.isZoomed() && engine.isPlaying() &&
+        (position < layout.getShownStart() || position > layout.getShownStart() + layout.getShownBeats()))
+    {
+        // Page along so the playhead stays in sight, with a little lead-in.
+        playheadBeats = position;
+        setZoom(position - layout.getShownBeats() * 0.05, layout.getShownBeats());
+        return;
+    }
     const auto oldX = static_cast<float>(layout.beatToX(playheadBeats));
     const auto newX = static_cast<float>(layout.beatToX(position));
     playheadBeats = position;
@@ -379,6 +396,61 @@ void OverviewStrip::mouseDrag(const juce::MouseEvent& e)
 }
 
 void OverviewStrip::mouseUp(const juce::MouseEvent&) { drag = Drag::none; }
+
+void OverviewStrip::mouseDoubleClick(const juce::MouseEvent&) { setZoom(0.0, 0.0); }
+
+void OverviewStrip::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
+{
+    const auto layout = getLayout();
+    if (layout.isEmpty())
+        return;
+
+    // A sideways swipe or Shift-scroll pans a zoomed view; anything else zooms.
+    const auto sideways = std::abs(wheel.deltaX) > std::abs(wheel.deltaY);
+    if (sideways || e.mods.isShiftDown())
+    {
+        if (!layout.isZoomed())
+            return;
+        const auto delta = sideways ? wheel.deltaX : wheel.deltaY;
+        setZoom(layout.getShownStart() - delta * layout.getShownBeats() * 0.5, layout.getShownBeats());
+        return;
+    }
+    zoomAround(e.position.x, std::exp(static_cast<double>(wheel.deltaY) * 2.0));
+}
+
+void OverviewStrip::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)
+{
+    zoomAround(e.position.x, static_cast<double>(scaleFactor));
+}
+
+void OverviewStrip::zoomAround(float x, double factor)
+{
+    const auto layout = getLayout();
+    if (layout.isEmpty() || factor <= 0.0)
+        return;
+    // Never closer than one bar across the width.
+    const auto minimum = static_cast<double>(juce::jmax(1, layout.beatsPerBar));
+    const auto length =
+        juce::jlimit(juce::jmin(minimum, layout.totalBeats), layout.totalBeats, layout.getShownBeats() / factor);
+    const auto anchor = layout.xToBeat(x);
+    const auto fraction = juce::jlimit(0.0, 1.0, static_cast<double>(x) / layout.width);
+    setZoom(anchor - fraction * length, length >= layout.totalBeats ? 0.0 : length);
+}
+
+void OverviewStrip::setZoom(double start, double length)
+{
+    OverviewLayout layout = getLayout();
+    layout.viewStart = juce::jmax(0.0, start);
+    layout.viewLength = length;
+    const auto newStart = layout.isZoomed() ? layout.getShownStart() : 0.0;
+    const auto newLength = layout.isZoomed() ? layout.getShownBeats() : 0.0;
+    if (juce::approximatelyEqual(newStart, zoomStart) && juce::approximatelyEqual(newLength, zoomLength))
+        return;
+    zoomStart = newStart;
+    zoomLength = newLength;
+    rebuildImage();
+    repaint();
+}
 
 void OverviewStrip::seekTo(float x, const juce::ModifierKeys& mods)
 {

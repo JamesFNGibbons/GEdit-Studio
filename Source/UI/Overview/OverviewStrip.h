@@ -54,7 +54,9 @@ namespace gedit::ui
     doesn't render; it catches up when shown again.
 
     Mouse: click or drag to move the playhead and insert marker (snapped to the grid unless Cmd is
-    held); drag the box to scroll the arrangement.
+    held); drag the box to scroll the arrangement. Scroll or pinch to zoom in around the pointer,
+    swipe sideways (or Shift-scroll) to pan while zoomed, double-click to see the whole mix again;
+    while playing, a zoomed view pages along to keep the playhead in sight.
 
     Owned by the main component; message thread only. */
 class OverviewStrip : public juce::Component,
@@ -85,6 +87,9 @@ public:
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
+    void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
+    void mouseMagnify(const juce::MouseEvent&, float scaleFactor) override;
 
 private:
     void editChanged() override;
@@ -104,6 +109,10 @@ private:
     void drawGrid(juce::Graphics&, const OverviewLayout&, float height) const;
     juce::Rectangle<float> getViewBox() const;
     void seekTo(float x, const juce::ModifierKeys&);
+    /** Zoom by `factor` (> 1 shows fewer beats) keeping the beat under `x` where it is. */
+    void zoomAround(float x, double factor);
+    /** Show beats from `start` across the width (0 length = everything), then redraw. */
+    void setZoom(double start, double length);
 
     model::Edit& edit;
     model::EditorState& editorState;
@@ -115,6 +124,7 @@ private:
 
     double playheadBeats = 0.0;
     std::optional<model::BeatRange> visibleRange;
+    double zoomStart = 0.0, zoomLength = 0.0; // see OverviewLayout::viewStart / viewLength
 
     enum class Drag
     {
