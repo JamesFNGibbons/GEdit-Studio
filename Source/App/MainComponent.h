@@ -246,7 +246,7 @@ private:
     ui::ClipDetailView detail{edit, editorState, engine, thumbnails};
     ui::MixerView mixer{edit, editorState, engine};
     ui::OverviewStrip overview{edit, editorState, engine};
-    ui::OverviewHeader overviewHeader;
+    ui::OverviewHeader overviewHeader{edit, engine};
     ui::StatusBar statusBar;
 
     /** The Studio section: holds the browser, overview, arrangement, clip detail and mixer, laid
