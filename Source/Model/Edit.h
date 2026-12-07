@@ -24,6 +24,7 @@
 
 #include "BeatGrid.h"
 #include "Clip.h"
+#include "ClipTiming.h"
 #include "Source.h"
 #include "Track.h"
 
@@ -99,9 +100,12 @@ struct LoopRegion
     operations apply to the clips given. Split can also be limited to some tracks, and duplicateRange
     overwrites rather than inserts, so it can be too.
 
-    The project grid (getBeatGrid) is the tempo of the timeline. Its bar 1 is the first source's
-    bar 1, so for a single track the grid is simply the track's tempo and downbeat. Timeline positions
-    are in beats; clips play at their source's own speed (no time-stretching yet).
+    The project grid (getBeatGrid) is the tempo of the timeline. It is stored apart from the sources:
+    each Source keeps only its own detected or set tempo and bar 1 (see getSourceGrid). A first file's
+    tempo becomes the project's in explicit steps (adding the first file with a known grid, or setting
+    the grid of a first file the project still follows), never by sharing storage. Timeline positions
+    are in beats; how a clip's audio maps onto them is ClipTiming's job (clips play at their source's
+    own speed: no time-stretching yet).
 
     By default each operation is its own undo step. Wrap a mouse drag in beginGesture()/endGesture()
     to fold every change made during it into one undo step. Message thread only. */
@@ -151,9 +155,15 @@ public:
     const Source* getPrimarySource() const noexcept;
     bool hasSource() const noexcept { return !state.sources.empty(); }
 
-    /** Set a source's own tempo and bar 1. For the primary source this sets the project grid (see
-        setBeatGrid). A track holding one untouched clip of the source is laid out again. */
+    /** Set a source's own tempo and bar 1. If it is the primary source and the project grid is still
+        that source's grid (getSourceGrid), the project grid follows it as well, as with setBeatGrid.
+        Otherwise the project grid is left alone and a track holding one untouched clip of the source is
+        laid out again with the clip's bar 1 kept on its bar. */
     void setSourceGrid(const juce::Uuid& sourceId, double bpm, double firstBeatSeconds);
+    /** A source's grid: its own tempo and bar 1 if its tempo is known (bpm > 0). A source of unknown
+        tempo uses the project tempo; the primary one also takes the project grid's bar 1, which is
+        where bar 1 is in the first source. */
+    BeatGrid getSourceGrid(const Source& source) const { return sourceGridIn(state, source); }
 
     // --- tracks -------------------------------------------------------------------------------
     const std::vector<Track>& getTracks() const noexcept { return state.tracks; }
@@ -203,8 +213,9 @@ public:
 
     // --- grid ---------------------------------------------------------------------------------
     const BeatGrid& getBeatGrid() const noexcept { return state.grid; }
-    /** Set the project tempo, time signature and (primary source's) bar 1. A single untouched clip is
-        laid out again; otherwise clips keep their positions in seconds. */
+    /** Set the project tempo, time signature and bar 1. Sources keep their own tempo and bar 1. A single
+        untouched clip is laid out again (from its source's grid, see getSourceGrid); otherwise clips keep
+        their positions in seconds. */
     void setBeatGrid(const BeatGrid& grid);
     void setBpm(double bpm);
     void setFirstBeatSeconds(double seconds);
@@ -218,11 +229,29 @@ public:
     /** The source a clip plays, or nullptr. */
     const Source* findSourceOfClip(const Clip& clip) const { return findSource(clip.sourceId); }
 
-    double getClipLengthBeats(const Clip& c) const noexcept { return c.getSourceLengthSeconds() / secondsPerBeat(); }
-    double getClipEndBeats(const Clip& c) const noexcept { return c.timelineStartBeats + getClipLengthBeats(c); }
+    // Clip timing: every mapping between a clip's source seconds and timeline beats goes through
+    // ClipTiming (these are shortcuts to it).
+    ClipTiming getClipTiming() const noexcept { return ClipTiming(state.grid); }
+    double getClipLengthBeats(const Clip& c) const noexcept { return getClipTiming().lengthBeats(c); }
+    double getClipEndBeats(const Clip& c) const noexcept { return getClipTiming().endBeats(c); }
     BeatRange getClipRange(const Clip& c) const noexcept { return {c.timelineStartBeats, getClipEndBeats(c)}; }
     /** A fade's length in timeline beats. */
-    double getFadeBeats(const Clip& c, FadeEdge edge) const noexcept { return c.fade(edge).seconds / secondsPerBeat(); }
+    double getFadeBeats(const Clip& c, FadeEdge edge) const noexcept
+    {
+        return getClipTiming().sourceSecondsToBeats(c, c.fade(edge).seconds);
+    }
+    /** Seconds of the clip's source audio played per timeline beat. */
+    double clipSourceSecondsPerBeat(const Clip& c) const noexcept { return getClipTiming().sourceSecondsPerBeat(c); }
+    /** The position in the clip's source (seconds) that plays at a timeline beat. */
+    double clipBeatToSourceSeconds(const Clip& c, double beat) const noexcept
+    {
+        return getClipTiming().beatToSourceSeconds(c, beat);
+    }
+    /** The timeline beat at which a position in the clip's source would play. */
+    double sourceSecondsToClipBeat(const Clip& c, double sourceSeconds) const noexcept
+    {
+        return getClipTiming().sourceSecondsToBeat(c, sourceSeconds);
+    }
     /** End of the last clip on any track, in beats. */
     double getLengthBeats() const noexcept;
 
@@ -329,16 +358,21 @@ private:
 
     // Pure helpers operating on a clip list.
     static void sortClips(std::vector<Clip>&);
-    static std::optional<size_t> splitClipsAt(std::vector<Clip>&, double beat, double spb);
-    static void removeRange(std::vector<Clip>&, BeatRange, double spb);
+    static std::optional<size_t> splitClipsAt(std::vector<Clip>&, double beat, const ClipTiming&);
+    static void removeRange(std::vector<Clip>&, BeatRange, const ClipTiming&);
     static void shiftFrom(std::vector<Clip>&, double fromBeat, double delta);
-    static std::vector<Clip> copyRange(const std::vector<Clip>&, BeatRange, double spb);
+    static std::vector<Clip> copyRange(const std::vector<Clip>&, BeatRange, const ClipTiming&);
 
     // Helpers operating on a whole state.
     static Clip* findClipIn(State&, const juce::Uuid& id, int* trackIndex = nullptr);
     static juce::Array<juce::Uuid> placeClips(State&, const juce::Array<juce::Uuid>& ids, double deltaBeats,
                                               int trackDelta, bool keepOriginals, PlaceMode mode);
     static void removeUnusedSources(State&);
+    static BeatGrid sourceGridIn(const State&, const Source&);
+    /** True if the edit is one track holding its primary source's untouched first clip. */
+    static bool isSingleUntouched(const State&);
+    /** Set the project grid; see setBeatGrid. `relayoutSingle` is isSingleUntouched() before the change. */
+    static void applyProjectGrid(State&, const BeatGrid& grid, bool relayoutSingle);
     static Track makeTrack(const State&, const juce::String& name);
 
     State state;

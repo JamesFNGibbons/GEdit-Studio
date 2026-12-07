@@ -531,7 +531,7 @@ std::optional<double> SampleEditor::computePlayheadSeconds() const
     if (clip == nullptr || clip->id != *clipId)
         return std::nullopt;
 
-    return clip->sourceStartSeconds + (beat - clip->timelineStartBeats) * edit.secondsPerBeat();
+    return edit.clipBeatToSourceSeconds(*clip, beat);
 }
 
 void SampleEditor::timerCallback()

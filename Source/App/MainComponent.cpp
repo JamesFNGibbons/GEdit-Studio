@@ -930,8 +930,7 @@ model::BeatGrid MainComponent::getSourceGrid(const model::Source& source) const
     const auto& project = edit.getBeatGrid();
     if (const auto* primary = edit.getPrimarySource(); primary != nullptr && primary->id == source.id)
         return project;
-    return model::BeatGrid(source.bpm > 0.0 ? source.bpm : project.getBpm(), source.firstBeatSeconds,
-                           project.getBeatsPerBar());
+    return edit.getSourceGrid(source);
 }
 
 void MainComponent::analyseSource(const juce::Uuid& sourceId, bool applyGrid)
@@ -993,11 +992,12 @@ void MainComponent::analysisFinished(const juce::Uuid& sourceId, const juce::Fil
     {
         const bool wasSaved = !hasUnsavedChanges();
         edit.beginGesture("Detect Tempo");
+        // The file's own tempo and bar 1; a first file's detected tempo also becomes the project's
+        // (setSourceGrid already does that while the project follows it, which makes this a no-op).
+        edit.setSourceGrid(sourceId, analysis.bpm, analysis.firstBeatSeconds);
         if (isPrimary)
             edit.setBeatGrid(
                 model::BeatGrid(analysis.bpm, analysis.firstBeatSeconds, edit.getBeatGrid().getBeatsPerBar()));
-        else
-            edit.setSourceGrid(sourceId, analysis.bpm, analysis.firstBeatSeconds);
         edit.endGesture();
         if (wasSaved && isPrimary)
             savedState = edit.getProjectState(); // detection on load isn't an unsaved change
