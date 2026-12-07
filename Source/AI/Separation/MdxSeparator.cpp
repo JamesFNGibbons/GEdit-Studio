@@ -249,38 +249,82 @@ std::vector<Stem> MdxSeparator::getStems() const
 juce::Result MdxSeparator::separate(const juce::AudioBuffer<float>& mix, std::vector<juce::AudioBuffer<float>>& stems,
                                     const std::atomic<bool>* cancel, const Progress& progress)
 {
-    const auto isCancelled = [cancel] { return cancel != nullptr && cancel->load(); };
-
     if (mix.getNumChannels() != 2)
         return juce::Result::fail("Stem separation needs a stereo mix.");
+
+    const int numSamples = mix.getNumSamples();
+    stems.assign(2, juce::AudioBuffer<float>(2, numSamples));
+
+    int readPosition = 0, writePosition = 0;
+    const auto readMix = [&mix, &readPosition, numSamples](juce::AudioBuffer<float>& dest, int destStart, int count)
+    {
+        const auto available = juce::jlimit(0, count, numSamples - readPosition);
+        for (int c = 0; c < 2; ++c)
+        {
+            if (available > 0)
+                dest.copyFrom(c, destStart, mix, c, readPosition, available);
+            if (available < count)
+                dest.clear(c, destStart + available, count - available);
+        }
+        readPosition += available;
+        return juce::Result::ok();
+    };
+    const auto writeStems =
+        [&stems, &writePosition, numSamples](const std::vector<juce::AudioBuffer<float>>& blocks, int start, int count)
+    {
+        if (count > numSamples - writePosition)
+            return juce::Result::fail("The separation produced too much audio.");
+        for (size_t s = 0; s < stems.size(); ++s)
+            for (int c = 0; c < 2; ++c)
+                stems[s].copyFrom(c, writePosition, blocks[s], c, start, count);
+        writePosition += count;
+        return juce::Result::ok();
+    };
+
+    return separateStream(numSamples, readMix, writeStems, cancel, progress);
+}
+
+juce::Result MdxSeparator::separateStream(int numSamples, const MixReader& readMix, const StemWriter& writeStems,
+                                          const std::atomic<bool>* cancel, const Progress& progress)
+{
+    const auto isCancelled = [cancel] { return cancel != nullptr && cancel->load(); };
+
+    if (numSamples < 0 || !readMix || !writeStems)
+        return juce::Result::fail("The separation was set up wrongly.");
 
     MdxSpectral spectral(params.fftSize, params.hopSize);
     if (!spectral.isValid())
         return juce::Result::fail("This separation model's FFT size isn't supported.");
 
-    // The chunking of python-audio-separator's MDXSeparator.demix(), with batch size 1.
-    const int numSamples = mix.getNumSamples();
+    // The chunking of python-audio-separator's MDXSeparator.demix(), with batch size 1, over the mix
+    // with `trim` zeros before it and `pad` after (padded positions [0, total)).
     const int trim = params.fftSize / 2;
     const int chunkSize = params.hopSize * (params.dimT - 1);
     const int genSize = chunkSize - 2 * trim;
+    if (chunkSize <= 0 || genSize <= 0)
+        return juce::Result::fail("This separation model's chunk settings aren't supported.");
     const int pad = genSize + trim - numSamples % genSize;
     const int total = trim + numSamples + pad;
-    const int step = std::max(1, static_cast<int>((1.0 - params.overlap) * chunkSize));
+    // Chunks never leave gaps (an overlap below 0 would), so a step's samples are final once its
+    // chunk is in.
+    const int step = std::clamp(static_cast<int>((1.0 - params.overlap) * chunkSize), 1, chunkSize);
 
-    // The mix with `trim` zeros before it and `pad` after.
-    juce::AudioBuffer<float> padded(2, total);
-    padded.clear();
-    for (int c = 0; c < 2; ++c)
-        padded.copyFrom(c, trim, mix, c, 0, numSamples);
-
-    juce::AudioBuffer<float> result(2, total);
-    result.clear();
-    std::vector<float> divider(static_cast<size_t>(total), 0.0f);
+    // Sliding windows over padded positions [start, start + chunkSize), where `start` is the current
+    // chunk's: the padded mix, the overlap-added network output and the sum of the windows applied.
+    // Everything before `start` has been finished and handed to writeStems.
+    juce::AudioBuffer<float> input(2, chunkSize), summed(2, chunkSize);
+    input.clear();
+    summed.clear();
+    std::vector<float> divider(static_cast<size_t>(chunkSize), 0.0f);
+    std::vector<juce::AudioBuffer<float>> finished(2, juce::AudioBuffer<float>(2, step));
+    int filled = 0; // window samples of `input` already loaded
 
     const auto plane = static_cast<size_t>(params.dimF) * static_cast<size_t>(params.dimT);
-    std::vector<float> spec(4 * plane), predicted(4 * plane), chunk(static_cast<size_t>(chunkSize)),
-        wave(static_cast<size_t>(chunkSize));
+    std::vector<float> spec(4 * plane), predicted(4 * plane), wave(static_cast<size_t>(chunkSize));
+    const auto fullWindow = makeSymmetricHann(chunkSize);
+    std::vector<float> partialWindow;
 
+    const int mixBegin = trim, mixEnd = trim + numSamples; // where the mix sits in the padded signal
     const int numChunks = (total + step - 1) / step;
     int chunkIndex = 0;
     for (int start = 0; start < total; start += step, ++chunkIndex)
@@ -288,18 +332,29 @@ juce::Result MdxSeparator::separate(const juce::AudioBuffer<float>& mix, std::ve
         if (isCancelled())
             return core::Job::cancelledResult();
 
-        const int end = std::min(start + chunkSize, total);
-        const int actual = end - start;
-        const auto window = makeSymmetricHann(actual);
-
-        // [1, 4, dimF, dimT]: left real, left imag, right real, right imag.
-        for (int c = 0; c < 2; ++c)
+        // Load the rest of this chunk's window: the mix where it lies, zeros elsewhere. Successive
+        // loads cover consecutive positions, so the mix is read once, in order.
         {
-            std::fill(chunk.begin(), chunk.end(), 0.0f);
-            std::copy_n(padded.getReadPointer(c, start), actual, chunk.begin());
-            spectral.stft(chunk.data(), chunkSize, params.dimF, spec.data() + static_cast<size_t>(2 * c) * plane,
-                          spec.data() + static_cast<size_t>(2 * c + 1) * plane, static_cast<size_t>(params.dimT));
+            const int from = std::clamp(start + filled, mixBegin, mixEnd);
+            const int to = std::clamp(start + chunkSize, mixBegin, mixEnd);
+            input.clear(filled, chunkSize - filled);
+            if (to > from)
+                if (const auto loaded = readMix(input, from - start, to - from); loaded.failed())
+                    return loaded;
+            filled = chunkSize;
         }
+
+        const int actual = std::min(chunkSize, total - start);
+        if (actual != chunkSize)
+            partialWindow = makeSymmetricHann(actual);
+        const auto& window = actual == chunkSize ? fullWindow : partialWindow;
+
+        // [1, 4, dimF, dimT]: left real, left imag, right real, right imag. Past `total` the window
+        // holds zeros, as the reference's zero-filled last chunk does.
+        for (int c = 0; c < 2; ++c)
+            spectral.stft(input.getReadPointer(c), chunkSize, params.dimF,
+                          spec.data() + static_cast<size_t>(2 * c) * plane,
+                          spec.data() + static_cast<size_t>(2 * c + 1) * plane, static_cast<size_t>(params.dimT));
         // The reference zeroes the lowest three bins before running the network.
         for (size_t p = 0; p < 4; ++p)
             std::fill_n(spec.begin() + static_cast<std::ptrdiff_t>(p * plane), 3 * params.dimT, 0.0f);
@@ -314,31 +369,57 @@ juce::Result MdxSeparator::separate(const juce::AudioBuffer<float>& mix, std::ve
             spectral.istft(predicted.data() + static_cast<size_t>(2 * c) * plane,
                            predicted.data() + static_cast<size_t>(2 * c + 1) * plane, params.dimF,
                            static_cast<size_t>(params.dimT), params.dimT, wave.data());
-            auto* out = result.getWritePointer(c, start);
+            auto* out = summed.getWritePointer(c);
             for (int i = 0; i < actual; ++i)
                 out[i] += wave[static_cast<size_t>(i)] * window[static_cast<size_t>(i)];
         }
         for (int i = 0; i < actual; ++i)
-            divider[static_cast<size_t>(start + i)] += window[static_cast<size_t>(i)];
+            divider[static_cast<size_t>(i)] += window[static_cast<size_t>(i)];
+
+        // No later chunk reaches before start + step: those positions are final. Primary stem =
+        // network output x compensate; the other stem = mix - primary, so they null exactly.
+        const bool isLast = start + step >= total;
+        const int finalEnd = isLast ? total : start + step;
+        const int emitFrom = std::max(start, mixBegin), emitTo = std::min(finalEnd, mixEnd);
+        if (emitTo > emitFrom)
+        {
+            const int offset = emitFrom - start, count = emitTo - emitFrom;
+            for (int c = 0; c < 2; ++c)
+            {
+                const auto* sum = summed.getReadPointer(c, offset);
+                const auto* in = input.getReadPointer(c, offset);
+                auto* primary = finished[0].getWritePointer(c);
+                auto* rest = finished[1].getWritePointer(c);
+                for (int i = 0; i < count; ++i)
+                {
+                    const auto d = divider[static_cast<size_t>(offset + i)];
+                    primary[i] = d > 1.0e-8f ? sum[i] / d * params.compensate : 0.0f;
+                    rest[i] = in[i] - primary[i];
+                }
+            }
+            if (const auto written = writeStems(finished, 0, count); written.failed())
+                return written;
+        }
+
+        // Slide the windows on by a step.
+        if (!isLast)
+        {
+            const int keep = chunkSize - step;
+            for (int c = 0; c < 2; ++c)
+            {
+                auto* in = input.getWritePointer(c);
+                std::copy(in + step, in + chunkSize, in);
+                auto* out = summed.getWritePointer(c);
+                std::copy(out + step, out + chunkSize, out);
+                std::fill(out + keep, out + chunkSize, 0.0f);
+            }
+            std::copy(divider.begin() + step, divider.end(), divider.begin());
+            std::fill(divider.begin() + keep, divider.end(), 0.0f);
+            filled = keep;
+        }
 
         if (progress)
             progress(static_cast<double>(chunkIndex + 1) / numChunks);
-    }
-
-    // Primary stem = network output x compensate; the other stem = mix - primary, so they null exactly.
-    stems.assign(2, juce::AudioBuffer<float>(2, numSamples));
-    for (int c = 0; c < 2; ++c)
-    {
-        const auto* summed = result.getReadPointer(c, trim);
-        const auto* in = mix.getReadPointer(c);
-        auto* primary = stems[0].getWritePointer(c);
-        auto* rest = stems[1].getWritePointer(c);
-        for (int i = 0; i < numSamples; ++i)
-        {
-            const auto d = divider[static_cast<size_t>(trim + i)];
-            primary[i] = d > 1.0e-8f ? summed[i] / d * params.compensate : 0.0f;
-            rest[i] = in[i] - primary[i];
-        }
     }
 
     if (progress)
