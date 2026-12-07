@@ -79,8 +79,14 @@ public:
     /** Renders and analyses. Worker thread. */
     juce::Result run(core::JobContext& context) override;
 
-    /** The result once run() has succeeded, otherwise null. Message thread after completion. */
-    std::shared_ptr<const OverviewResult> getResult() const { return result; }
+    /** Where run() puts its result (null until run() succeeds). Shared, so it outlives the job: a
+        core::JobQueue deletes the job before its completion callback runs, so take the slot when
+        adding the job and read it in the callback. Any thread (read it after the job completes). */
+    using ResultSlot = std::shared_ptr<std::shared_ptr<const OverviewResult>>;
+    ResultSlot getResultSlot() const { return result; }
+
+    /** The result once run() has succeeded, otherwise null. Any thread, after run() returns. */
+    std::shared_ptr<const OverviewResult> getResult() const { return *result; }
 
     /** Does the work of run(): renders `request` and fills `out`. Returns core::Job::cancelledResult()
         once `cancel` is set. `progress` (optional) gets 0..1. Any thread except the audio thread. */
@@ -93,7 +99,7 @@ public:
 
 private:
     OverviewRequest request;
-    std::shared_ptr<const OverviewResult> result;
+    ResultSlot result = std::make_shared<std::shared_ptr<const OverviewResult>>();
 };
 
 } // namespace gedit::engine

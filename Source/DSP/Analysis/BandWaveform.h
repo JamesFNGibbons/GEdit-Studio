@@ -27,6 +27,7 @@
 #include <juce_core/juce_core.h>
 
 #include <array>
+#include <cmath>
 #include <vector>
 
 namespace gedit::dsp::analysis
@@ -45,6 +46,10 @@ struct BandWaveform
     {
         float peak = 0.0f;                         ///< largest |sample| on either channel
         float low = 0.0f, mid = 0.0f, high = 0.0f; ///< mean square of each band of the mono mix
+
+        /** RMS level of the mono mix, from the band energies (the bands split the spectrum, so
+            their energies add up to about the whole signal's). Any thread. */
+        float getRms() const noexcept { return std::sqrt(juce::jmax(0.0f, low + mid + high)); }
     };
 
     /** How band energies become colour weights. The weights compensate for music's falling

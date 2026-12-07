@@ -34,7 +34,7 @@ juce::Result OverviewRenderJob::run(core::JobContext& context)
     auto out = std::make_shared<OverviewResult>();
     auto outcome = render(request, *out, &context.getCancelFlag(), [&](double p) { context.setProgress(p); });
     if (outcome.wasOk())
-        result = std::move(out);
+        *result = std::move(out);
     return outcome;
 }
 

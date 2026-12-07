@@ -170,6 +170,8 @@ public:
                         expectLessThan(mix[c], 0.2f);
                 }
                 expectWithinAbsoluteError(wave.getPeak(), 0.7f, 0.01f);
+                // A sine's RMS is its peak / sqrt(2), whichever band it falls in.
+                expectWithinAbsoluteError(wave.summarise(0.5, 1.0).getRms(), 0.7f / std::sqrt(2.0f), 0.05f);
             }
         }
     }
