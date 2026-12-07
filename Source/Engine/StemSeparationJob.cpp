@@ -50,18 +50,10 @@ juce::Result loadCatalogueModel(const ai::ModelInfo& model, const io::ModelStore
     if (!ai::ModelCatalogue::isInstalled(model, store))
         return juce::Result::fail("The " + model.displayName + " model isn't installed yet.");
 
-    const auto parameters = ai::ModelCatalogue::getMdxParameters(model.id);
-    if (!parameters.has_value())
-        return juce::Result::fail("The " + model.displayName + " model can't be run yet.");
-
-    juce::MemoryBlock bytes;
-    if (const auto read = store.read(model.fileName, bytes); read.failed())
-        return read;
-
-    std::unique_ptr<ai::MdxSeparator> mdx;
-    if (const auto created = ai::MdxSeparator::create(bytes, *parameters, {}, mdx); created.failed())
-        return created;
-    separator = std::move(mdx);
+    auto error = juce::Result::ok();
+    separator = ai::ModelCatalogue::createSeparator(model, store, {}, &error);
+    if (separator == nullptr)
+        return error.failed() ? error : juce::Result::fail("The " + model.displayName + " model couldn't be loaded.");
     return juce::Result::ok();
 }
 } // namespace

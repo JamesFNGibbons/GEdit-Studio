@@ -213,10 +213,18 @@ std::vector<ModelCatalogue::PipelineMember> ModelCatalogue::getPipelineFor(StemQ
 {
     switch (quality)
     {
-        case StemQuality::fast: return {PipelineMember{getKimVocal2(), false, {}}};
+        case StemQuality::fast: return {PipelineMember{getSixStemModel(), false, {}}};
         case StemQuality::ultra:
-            // More members go here, e.g. a 4-stem model with {{Stem::vocals, 0.0f}} to leave its vocals out.
-            return {PipelineMember{getKimVocal2(), true, {}}};
+        {
+            // BS-RoFormer SW gives drums, bass, guitar, piano and other; its own vocals are left out so the
+            // vocal stem (and the instrumental) come from the anvuew + Kim vocal ensemble. Test-time
+            // augmentation is off for now: it would triple the time of three large models.
+            std::vector<PipelineMember> members{PipelineMember{getSixStemModel(), false, {{Stem::vocals, 0.0f}}}};
+            for (const auto& vocal : getUltraVocalMembers())
+                members.push_back(PipelineMember{
+                    vocal.model, false, {{Stem::vocals, vocal.weight}, {Stem::instrumental, vocal.weight}}});
+            return members;
+        }
     }
     return {};
 }

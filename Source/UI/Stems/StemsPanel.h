@@ -107,7 +107,8 @@ private:
         emptyArea;
 
     juce::TextButton ultraButton{"Ultra"}, fastButton{"Fast"};
-    juce::ToggleButton vocalsToggle{"Vocals"}, instrumentalToggle{"Instrumental"};
+    juce::OwnedArray<juce::ToggleButton> stemToggles; // one per entry of selectableStems, in order
+    static const std::vector<ai::Stem> selectableStems;
     juce::TextButton separateButton{"Separate"};
     juce::ProgressBar progressBar{progress};
     juce::TextButton cancelButton{"Cancel"};
