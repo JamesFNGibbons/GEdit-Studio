@@ -406,37 +406,52 @@ void Edit::moveClip(const juce::Uuid& id, double newStartBeats)
         moveClips(ids, newStartBeats - c->timelineStartBeats);
 }
 
+juce::Array<juce::Uuid> Edit::placeClips(State& s, const juce::Array<juce::Uuid>& ids, double deltaBeats,
+                                         bool keepOriginals)
+{
+    const auto spb = s.grid.secondsPerBeat();
+    std::vector<Clip> placed;
+    for (const auto& c : s.clips)
+        if (ids.contains(c.id))
+            placed.push_back(c);
+
+    if (placed.empty())
+        return {};
+
+    // Don't let anything move before the start of the timeline.
+    double earliest = placed.front().timelineStartBeats;
+    for (const auto& c : placed)
+        earliest = juce::jmin(earliest, c.timelineStartBeats);
+    const auto delta = juce::jmax(deltaBeats, -earliest);
+
+    if (!keepOriginals)
+        std::erase_if(s.clips, [&](const Clip& c) { return ids.contains(c.id); });
+
+    juce::Array<juce::Uuid> placedIds;
+    for (auto& c : placed)
+    {
+        if (keepOriginals)
+            c.id = juce::Uuid();
+        c.timelineStartBeats += delta;
+        removeRange(s.clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+        placedIds.add(c.id);
+    }
+
+    for (auto& c : placed)
+        s.clips.push_back(c);
+    return placedIds;
+}
+
 void Edit::moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats)
 {
-    modify("Move",
-           [&](State& s)
-           {
-               const auto spb = s.grid.secondsPerBeat();
-               std::vector<Clip> moving;
-               for (const auto& c : s.clips)
-                   if (ids.contains(c.id))
-                       moving.push_back(c);
+    modify("Move", [&](State& s) { placeClips(s, ids, deltaBeats, false); });
+}
 
-               if (moving.empty())
-                   return;
-
-               // Don't let anything move before the start of the timeline.
-               double earliest = moving.front().timelineStartBeats;
-               for (const auto& c : moving)
-                   earliest = juce::jmin(earliest, c.timelineStartBeats);
-               const auto delta = juce::jmax(deltaBeats, -earliest);
-
-               std::erase_if(s.clips, [&](const Clip& c) { return ids.contains(c.id); });
-
-               for (auto& c : moving)
-               {
-                   c.timelineStartBeats += delta;
-                   removeRange(s.clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
-               }
-
-               for (auto& c : moving)
-                   s.clips.push_back(c);
-           });
+juce::Array<juce::Uuid> Edit::copyClips(const juce::Array<juce::Uuid>& ids, double deltaBeats)
+{
+    juce::Array<juce::Uuid> copies;
+    modify("Copy", [&](State& s) { copies = placeClips(s, ids, deltaBeats, true); });
+    return copies;
 }
 
 void Edit::trimClipStart(const juce::Uuid& id, double newStartBeats)

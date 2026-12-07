@@ -105,7 +105,7 @@ void ClipLane::paint(juce::Graphics& g)
     // Clips that aren't being dragged.
     for (const auto& c : clips)
     {
-        if (moving && movingIds.contains(c.id))
+        if (moving && movingIds.contains(c.id) && !copyDrag)
         {
             paintGhost(g, c);
             continue;
@@ -435,6 +435,7 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
             dragClipId = id;
             dragClipStartAtDown = hit.clip->timelineStartBeats;
             moveDelta = 0.0;
+            copyDrag = false;
             movingIds.clearQuick();
             for (const auto& sel : editorState.getSelectedClips())
                 if (edit.findClip(sel) != nullptr)
@@ -514,6 +515,13 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
     {
         case Drag::move:
         {
+            // Alt (Option) copies instead of moving, as in Ableton; it can be pressed mid-drag.
+            if (e.mods.isAltDown() != copyDrag)
+            {
+                copyDrag = e.mods.isAltDown();
+                repaint();
+            }
+
             // Snap the grabbed clip's start to the grid; the others follow with the same offset.
             const auto newStart = snapUnlessCmd(dragClipStartAtDown + rawDelta, e.mods);
             auto delta = newStart - dragClipStartAtDown;
@@ -606,12 +614,20 @@ void ClipLane::mouseUp(const juce::MouseEvent&)
     switch (finished)
     {
         case Drag::move:
-            if (!juce::approximatelyEqual(moveDelta, 0.0))
+            if (copyDrag)
+            {
+                edit.beginGesture("Copy Clips");
+                const auto copies = edit.copyClips(movingIds, moveDelta);
+                edit.endGesture();
+                editorState.setSelectedClips(copies); // like Ableton, the copies end up selected
+            }
+            else if (!juce::approximatelyEqual(moveDelta, 0.0))
             {
                 edit.beginGesture("Move Clips");
                 edit.moveClips(movingIds, moveDelta);
                 edit.endGesture();
             }
+            copyDrag = false;
             break;
 
         case Drag::trimStart:

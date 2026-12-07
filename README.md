@@ -46,7 +46,7 @@ Early but usable. The layout follows Ableton Live's arrangement workflow:
 | Track height | Drag the track's bottom edge or ⌥+scroll; ⌘⌥H (or double-click the edge) fills the view |
 
 Clicking in a clip's body or the empty lane places the insert marker; dragging there selects time.
-Drag a clip by its title bar to move it, or drag its edges to trim. Cuts get 3 ms fades so they don't click.
+Drag a clip by its title bar to move it (hold ⌥ to copy it instead), or drag its edges to trim. Cuts get 3 ms fades so they don't click.
 
 ## Building
 

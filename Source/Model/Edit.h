@@ -151,6 +151,9 @@ public:
     void moveClip(const juce::Uuid& id, double newStartBeats);
     /** Move several clips by the same offset, keeping their spacing. */
     void moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats);
+    /** Copy several clips by the same offset (Alt-drag). Copies get new ids and overwrite what they
+        land on; the originals stay put unless a copy lands on them. Returns the copies' ids. */
+    juce::Array<juce::Uuid> copyClips(const juce::Array<juce::Uuid>& ids, double deltaBeats);
     /** Trim the left edge to a new timeline position (the audio under it stays put). */
     void trimClipStart(const juce::Uuid& id, double newStartBeats);
     /** Trim the right edge to a new timeline position. */
@@ -197,6 +200,8 @@ private:
     static std::optional<size_t> splitClipsAt(std::vector<Clip>&, double beat, double spb);
     static void removeRange(std::vector<Clip>&, BeatRange, double spb);
     static void shiftFrom(std::vector<Clip>&, double fromBeat, double delta);
+    static juce::Array<juce::Uuid> placeClips(State& s, const juce::Array<juce::Uuid>& ids, double deltaBeats,
+                                              bool keepOriginals);
     static std::vector<Clip> copyRange(const std::vector<Clip>&, BeatRange, double spb);
 
     juce::File sourceFile;

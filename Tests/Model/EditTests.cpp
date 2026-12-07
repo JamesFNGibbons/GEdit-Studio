@@ -60,6 +60,33 @@ public:
             expect(e.getProjectState() == saved);
         }
 
+        beginTest("Copying clips keeps the originals and overwrites the target");
+        {
+            Edit e;
+            load(e);         // one clip, beats 0..120
+            e.splitAt(16.0); // [0,16) [16,120)
+            e.deleteClips({e.getClips()[1].id});
+            const auto original = e.getClips().front();
+
+            const auto copies = e.copyClips({original.id}, 32.0);
+            expectEquals(copies.size(), 1);
+            expectEquals(e.getClips().size(), static_cast<size_t>(2));
+            expect(e.findClip(original.id) != nullptr);
+            const auto* copy = e.findClip(copies.getFirst());
+            expect(copy != nullptr && copy->id != original.id);
+            expectNear(copy->timelineStartBeats, 32.0);
+            expectNear(copy->sourceStartSeconds, original.sourceStartSeconds);
+
+            // Copy onto itself, half overlapping: the original is cut back, not lost.
+            e.copyClips({original.id}, 8.0);
+            expectEquals(e.getClips().size(), static_cast<size_t>(3));
+            expectNear(e.getClipLengthBeats(*e.findClip(original.id)), 8.0);
+
+            e.undo();
+            e.undo();
+            expectEquals(e.getClips().size(), static_cast<size_t>(1));
+        }
+
         beginTest("New source gives one full-length clip");
         {
             Edit e;

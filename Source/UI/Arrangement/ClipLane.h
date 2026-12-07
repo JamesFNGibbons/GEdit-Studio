@@ -117,6 +117,7 @@ private:
     double dragClipStartAtDown = 0.0;
     juce::Array<juce::Uuid> movingIds; ///< clips being moved
     double moveDelta = 0.0;            ///< previewed move offset, beats
+    bool copyDrag = false;             ///< Alt held: the drop copies instead of moving
     model::Clip trimPreview;           ///< previewed trimmed clip
     double selectionAnchor = 0.0;      ///< fixed end of the time selection being dragged
 
