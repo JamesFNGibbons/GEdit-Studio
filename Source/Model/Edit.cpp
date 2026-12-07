@@ -911,15 +911,15 @@ juce::Array<juce::Uuid> Edit::duplicateRange(BeatRange range, const juce::Array<
     modify("Duplicate",
            [&](State& s)
            {
-               const auto spb = s.grid.secondsPerBeat();
+               const ClipTiming timing(s.grid);
                const BeatRange target{range.end, range.end + range.length()};
                for (auto& t : s.tracks)
                {
                    if (!trackIds.contains(t.id))
                        continue;
 
-                   auto pieces = copyRange(t.clips, range, spb);
-                   removeRange(t.clips, target, spb);
+                   auto pieces = copyRange(t.clips, range, timing);
+                   removeRange(t.clips, target, timing);
                    for (auto& p : pieces)
                    {
                        p.timelineStartBeats += range.length();
