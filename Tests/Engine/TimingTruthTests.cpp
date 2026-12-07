@@ -27,6 +27,7 @@
 #include "Engine/ArrangementRenderer.h"
 #include "Engine/OfflineRenderer.h"
 #include "Engine/OverviewRenderJob.h"
+#include "IO/AudioDecoder.h"
 #include "Model/Edit.h"
 
 #include <juce_core/juce_core.h>
@@ -191,6 +192,48 @@ public:
             expectGreaterThan(stats.checked, 700);
             expectLessOrEqual(stats.worstPeak, 1);
             expectLessOrEqual(stats.worstLowVsReference, 1);
+        }
+
+        beginTest("After a silent bar, the music's bar 1 is the timeline's bar 1, so a drop lands on its phrase line");
+        {
+            // A bar of near-silence, then the music on bar 1, quiet for 8 bars and loud (the drop) from bar 9.
+            dsp::analysis::synthetic::DrumTrack song = spec;
+            song.leadInSeconds = 4.0 * 60.0 / bpm;
+            song.lengthSeconds = 60.0;
+            auto songAudio = std::make_shared<SourceAudio>();
+            songAudio->buffer = dsp::analysis::synthetic::makeDrumTrack(song);
+            songAudio->sampleRate = rate;
+            const auto dropSample = static_cast<int>((song.leadInSeconds + 32.0 * 60.0 / bpm - 0.05) * rate);
+            songAudio->buffer.applyGain(0, dropSample, 0.3f);
+
+            // As the app loads it: the sound start measured on decoding, the grid from detection.
+            const auto soundStart = io::DecodedAudio::findSoundStart(songAudio->buffer, rate);
+            dsp::analysis::TrackAnalysis analysis;
+            expect(dsp::analysis::analyseTrack(songAudio->buffer, rate, {}, analysis).wasOk());
+            expectWithinAbsoluteError(analysis.firstBeatSeconds, song.leadInSeconds, 0.0025);
+
+            const auto dropBeat = [&](double soundStartSeconds)
+            {
+                model::Edit edit;
+                edit.setSource(juce::File(), song.lengthSeconds, soundStartSeconds);
+                edit.setBeatGrid(model::BeatGrid(analysis.bpm, analysis.firstBeatSeconds));
+                OverviewRequest request;
+                request.snapshot = ArrangementSnapshot::fromEdit(edit);
+                request.audio = {songAudio};
+                OverviewResult result;
+                expect(OverviewRenderJob::render(request, result).wasOk());
+                const auto& wave = result.waveform;
+                for (size_t i = 0; i < wave.bins.size(); ++i)
+                    if (wave.bins[i].peak > 0.6f * wave.getPeak())
+                        return static_cast<double>(i) * wave.binSeconds / request.snapshot->secondsPerBeat;
+                return -1.0;
+            };
+
+            // The drop's first kick starts on bar 9's line (beat 32), within a bin...
+            const auto binBeats = 0.0025 * bpm / 60.0;
+            expectWithinAbsoluteError(dropBeat(soundStart), 32.0, binBeats);
+            // ...where keeping the silent bar put it on bar 10, a bar after the phrase line.
+            expectWithinAbsoluteError(dropBeat(0.0), 36.0, binBeats);
         }
     }
 

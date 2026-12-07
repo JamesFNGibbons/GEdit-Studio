@@ -44,6 +44,16 @@ struct DecodedAudio
     int sourceChannels = 0;
     /** Sample rate of the file itself. */
     double sourceSampleRate = 0.0;
+    /** Where the sound starts, in seconds: the first sample within soundThresholdDb of the loudest
+        one (0 for a silent file). Before it is silence, or dither and noise far below the music. */
+    double soundStartSeconds = 0.0;
+
+    /** How far below the file's peak a sample still counts as sound. */
+    static constexpr float soundThresholdDb = -60.0f;
+
+    /** The first sample of `buffer` (any channel) within soundThresholdDb of its peak, in seconds at
+        `sampleRate`; 0 if the buffer is silent. Any thread. */
+    static double findSoundStart(const juce::AudioBuffer<float>& buffer, double sampleRate) noexcept;
 };
 
 /** Decodes whole audio files into stereo buffers, optionally resampled to a target rate.

@@ -119,8 +119,9 @@ public:
 
     // --- project ------------------------------------------------------------------------------
     /** Start a new edit from one file: one track with one clip over the whole file, positioned so the
-        grid's first downbeat lands on a bar line. Clears undo history. */
-    void setSource(const juce::File& file, double lengthSeconds);
+        grid's first downbeat lands on a bar line. `soundStartSeconds` is where the file's sound starts
+        (see Source::soundStartSeconds). Clears undo history. */
+    void setSource(const juce::File& file, double lengthSeconds, double soundStartSeconds = 0.0);
 
     /** The current state, for saving. */
     ProjectState getProjectState() const { return state; }
@@ -150,11 +151,12 @@ public:
     /** Add a track playing `file` (one clip over the whole file). `fileGrid` is the file's own tempo
         and bar 1 if known. The clip's bar 1 lands on `downbeatAtBeats` if given, otherwise on the
         first bar line it fits. An empty edit starts from this file, like setSource but undoable.
+        `soundStartSeconds` is where the file's sound starts (see Source::soundStartSeconds).
         Returns the new track's id. */
     juce::Uuid addTrackWithFile(const juce::File& file, double lengthSeconds,
                                 std::optional<BeatGrid> fileGrid = std::nullopt,
                                 std::optional<double> downbeatAtBeats = std::nullopt,
-                                std::optional<int> insertIndex = std::nullopt);
+                                std::optional<int> insertIndex = std::nullopt, double soundStartSeconds = 0.0);
     /** Add an empty track. Returns its id. */
     juce::Uuid addTrack(const juce::String& name = {}, std::optional<int> insertIndex = std::nullopt);
     /** Remove a track and its clips. Sources no clip uses any more are removed too. */
