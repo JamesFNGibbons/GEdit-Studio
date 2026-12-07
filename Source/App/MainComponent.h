@@ -215,7 +215,7 @@ private:
 
     /** Drag handles between panels. */
     class Divider;
-    std::unique_ptr<Divider> browserDivider, detailDivider;
+    std::unique_ptr<Divider> browserDivider, detailDivider, overviewDivider;
 
     /** The bottom panel shows the mixer while mixerVisible, otherwise the clip detail view if
         detailVisible. Each keeps its own height. */
@@ -223,6 +223,10 @@ private:
     /** The overview strip across the top; saved in the settings. */
     bool overviewVisible = true;
     static constexpr const char* overviewVisibleKey = "view.overviewVisible";
+    /** The overview strip's height, dragged from the divider below it; saved in the settings. */
+    int overviewHeight = ui::theme::overviewHeight;
+    static constexpr const char* overviewHeightKey = "view.overviewHeight";
+    static constexpr int overviewMinimumHeight = 32;
     int browserWidth = 260, detailHeight = 165, mixerHeight = ui::MixerView::preferredHeight;
     int panelSizeAtDragStart = 0;
 

@@ -40,6 +40,7 @@ public:
 
     std::function<void()> onDragStart;
     std::function<void(int)> onDrag;
+    std::function<void()> onDragEnd, onDoubleClick;
 
     void paint(juce::Graphics& g) override
     {
@@ -57,6 +58,16 @@ public:
         if (onDrag)
             onDrag(vertical ? e.getDistanceFromDragStartX() : e.getDistanceFromDragStartY());
     }
+    void mouseUp(const juce::MouseEvent&) override
+    {
+        if (onDragEnd)
+            onDragEnd();
+    }
+    void mouseDoubleClick(const juce::MouseEvent&) override
+    {
+        if (onDoubleClick)
+            onDoubleClick();
+    }
 
 private:
     bool vertical;
@@ -73,6 +84,7 @@ MainComponent::MainComponent()
     addChildComponent(mixer);
 
     overviewVisible = settings.getBool(overviewVisibleKey, true);
+    overviewHeight = juce::jmax(overviewMinimumHeight, settings.getInt(overviewHeightKey, ui::theme::overviewHeight));
     overview.setVisible(overviewVisible);
     addChildComponent(overview);
     overview.getVisibleRange = [this] { return std::optional<model::BeatRange>(arrangement.getVisibleRange()); };
@@ -84,8 +96,26 @@ MainComponent::MainComponent()
 
     browserDivider = std::make_unique<Divider>(true);
     detailDivider = std::make_unique<Divider>(false);
+    overviewDivider = std::make_unique<Divider>(false);
     addAndMakeVisible(*browserDivider);
     addAndMakeVisible(*detailDivider);
+    addChildComponent(*overviewDivider);
+
+    // Drag the bar under the overview to resize it; double-click it for the default height.
+    overviewDivider->onDragStart = [this] { panelSizeAtDragStart = overviewHeight; };
+    overviewDivider->onDrag = [this](int dy)
+    {
+        overviewHeight = juce::jlimit(overviewMinimumHeight, juce::jmax(overviewMinimumHeight, getHeight() / 3),
+                                      panelSizeAtDragStart + dy);
+        resized();
+    };
+    overviewDivider->onDragEnd = [this] { settings.setInt(overviewHeightKey, overviewHeight); };
+    overviewDivider->onDoubleClick = [this]
+    {
+        overviewHeight = ui::theme::overviewHeight;
+        settings.setInt(overviewHeightKey, overviewHeight);
+        resized();
+    };
 
     browserDivider->onDragStart = [this] { panelSizeAtDragStart = browserWidth; };
     browserDivider->onDrag = [this](int dx)
@@ -161,12 +191,24 @@ void MainComponent::resized()
 
     // The overview spans the whole width, above the browser and the arrangement.
     overview.setVisible(overviewVisible);
+    overviewDivider->setVisible(overviewVisible);
     if (overviewVisible)
     {
         area.removeFromTop(ui::theme::panelGap);
-        overview.setBounds(area.removeFromTop(ui::theme::overviewHeight).reduced(ui::theme::panelGap, 0));
+        // Keep at least a third of the window for everything below.
+        const auto height =
+            juce::jlimit(overviewMinimumHeight, juce::jmax(overviewMinimumHeight, getHeight() / 3), overviewHeight);
+        overview.setBounds(area.removeFromTop(height).reduced(ui::theme::panelGap, 0));
+        overviewDivider->setBounds(area.removeFromTop(ui::theme::panelGap * 2));
+        // The divider stands in for the usual gap at the top.
+        area = area.withTrimmedLeft(ui::theme::panelGap)
+                   .withTrimmedRight(ui::theme::panelGap)
+                   .withTrimmedBottom(ui::theme::panelGap);
     }
-    area.reduce(ui::theme::panelGap, ui::theme::panelGap);
+    else
+    {
+        area.reduce(ui::theme::panelGap, ui::theme::panelGap);
+    }
 
     browser.setVisible(browserVisible);
     browserDivider->setVisible(browserVisible);

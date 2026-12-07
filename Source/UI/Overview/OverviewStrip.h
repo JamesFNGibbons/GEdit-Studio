@@ -54,8 +54,7 @@ namespace gedit::ui
     doesn't render; it catches up when shown again.
 
     Mouse: click or drag to move the playhead and insert marker (snapped to the grid unless Cmd is
-    held); drag the box to scroll the arrangement; hovering shows a magnified bar around the pointer
-    at full analysis resolution (a few ms per pixel), to check that kicks sit on the beat.
+    held); drag the box to scroll the arrangement.
 
     Owned by the main component; message thread only. */
 class OverviewStrip : public juce::Component,
@@ -83,7 +82,6 @@ public:
     void resized() override;
     void visibilityChanged() override;
     void mouseMove(const juce::MouseEvent&) override;
-    void mouseExit(const juce::MouseEvent&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
@@ -105,8 +103,6 @@ private:
     void rebuildImage();
     void drawGrid(juce::Graphics&, const OverviewLayout&, float height) const;
     juce::Rectangle<float> getViewBox() const;
-    juce::Rectangle<float> getLoupeBounds() const;
-    void paintLoupe(juce::Graphics&) const;
     void seekTo(float x, const juce::ModifierKeys&);
 
     model::Edit& edit;
@@ -119,7 +115,6 @@ private:
 
     double playheadBeats = 0.0;
     std::optional<model::BeatRange> visibleRange;
-    std::optional<float> hoverX;
 
     enum class Drag
     {

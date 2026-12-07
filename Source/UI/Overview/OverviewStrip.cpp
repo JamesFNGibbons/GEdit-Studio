@@ -80,7 +80,7 @@ OverviewStrip::OverviewStrip(model::Edit& e, model::EditorState& state, engine::
     setOpaque(true);
     setTooltip("Overview of the whole mix, coloured by frequency: red lows, green mids, blue highs. "
                "Click or drag to move the playhead (Cmd: off the grid), drag the box to scroll the "
-               "arrangement, hover to magnify a bar. Show or hide it from the View menu.");
+               "arrangement. Drag the bar below it to change its height. Show or hide it from the View menu.");
     edit.addListener(this);
     scheduleRender();
     startTimerHz(30);
@@ -281,15 +281,6 @@ juce::Rectangle<float> OverviewStrip::getViewBox() const
         .getIntersection(getLocalBounds().toFloat());
 }
 
-juce::Rectangle<float> OverviewStrip::getLoupeBounds() const
-{
-    if (!hoverX.has_value() || drag != Drag::none || current == nullptr || current->waveform.bins.empty())
-        return {};
-    const auto width = juce::jmin(static_cast<float>(theme::overviewLoupeWidth), getWidth() * 0.5f);
-    const auto left = juce::jlimit(0.0f, juce::jmax(0.0f, getWidth() - width), *hoverX - width * 0.5f);
-    return {left, 0.0f, width, static_cast<float>(getHeight())};
-}
-
 void OverviewStrip::paint(juce::Graphics& g)
 {
     if (image.isValid())
@@ -321,73 +312,6 @@ void OverviewStrip::paint(juce::Graphics& g)
         g.fillRect(static_cast<float>(layout.beatToX(playheadBeats)) - 0.5f, 0.0f, 1.5f,
                    static_cast<float>(getHeight()));
     }
-
-    paintLoupe(g);
-}
-
-void OverviewStrip::paintLoupe(juce::Graphics& g) const
-{
-    const auto bounds = getLoupeBounds();
-    if (bounds.isEmpty())
-        return;
-
-    const auto layout = getLayout();
-    const auto& wave = current->waveform;
-    const auto spb = getSecondsPerBeat();
-    const auto beatsPerBar = static_cast<double>(juce::jmax(1, layout.beatsPerBar));
-
-    // One bar centred on the pointer, at the analysis resolution.
-    const auto centreBeat = layout.xToBeat(*hoverX);
-    const auto startBeat = centreBeat - beatsPerBar * 0.5;
-    const auto beatsPerPixel = beatsPerBar / bounds.getWidth();
-    const auto toX = [&](double beat)
-    { return bounds.getX() + static_cast<float>((beat - startBeat) / beatsPerPixel); };
-
-    g.setColour(theme::overviewBackground);
-    g.fillRect(bounds);
-
-    const auto centre = bounds.getCentreY();
-    const auto maxHalf = bounds.getHeight() * 0.5f - 1.0f;
-    const auto columns = static_cast<int>(bounds.getWidth());
-    for (int i = 0; i < columns; ++i)
-    {
-        const auto beat = startBeat + i * beatsPerPixel;
-        if (beat < 0.0)
-            continue;
-        const auto bin = wave.summarise(beat * spb, (beat + beatsPerPixel) * spb);
-        const auto half = juce::jmin(1.0f, bin.peak * waveformGain) * maxHalf;
-        if (half <= 0.0f)
-            continue;
-        const auto body = juce::jmin(half, bin.getRms() * waveformGain * rmsScale * maxHalf);
-        const auto colour = bandColour(bin);
-        g.setColour(colour.withMultipliedBrightness(theme::overviewPeakBrightness));
-        g.fillRect(bounds.getX() + static_cast<float>(i), centre - half, 1.0f, half * 2.0f);
-        g.setColour(colour);
-        g.fillRect(bounds.getX() + static_cast<float>(i), centre - body, 1.0f, body * 2.0f);
-    }
-
-    // Sixteenths faint, beats clear, the bar line strong.
-    const auto sixteenthsPerBar = static_cast<juce::int64>(beatsPerBar) * 4;
-    const auto first = juce::jmax<juce::int64>(0, static_cast<juce::int64>(std::ceil(startBeat * 4.0)));
-    const auto last = static_cast<juce::int64>(std::floor((startBeat + beatsPerBar) * 4.0));
-    for (auto sixteenth = first; sixteenth <= last; ++sixteenth)
-    {
-        const auto beat = static_cast<double>(sixteenth) / 4.0;
-        const auto isBeat = sixteenth % 4 == 0;
-        const auto isBar = sixteenth % sixteenthsPerBar == 0;
-        g.setColour(isBar ? theme::overviewGridPhrase16
-                          : (isBeat ? theme::overviewGridPhrase4 : theme::overviewGridBeat));
-        g.fillRect(toX(beat), bounds.getY(), 1.0f, bounds.getHeight());
-    }
-
-    if (playheadBeats >= startBeat && playheadBeats <= startBeat + beatsPerBar)
-    {
-        g.setColour(theme::playhead);
-        g.fillRect(toX(playheadBeats) - 0.5f, bounds.getY(), 1.5f, bounds.getHeight());
-    }
-
-    g.setColour(theme::overviewLoupeOutline);
-    g.drawRect(bounds, 1.0f);
 }
 
 void OverviewStrip::resized() { rebuildImage(); }
@@ -405,8 +329,6 @@ void OverviewStrip::timerCallback()
     {
         repaint(juce::Rectangle<float>(oldX - 2.0f, 0.0f, 4.0f, static_cast<float>(getHeight())).toNearestIntEdges());
         repaint(juce::Rectangle<float>(newX - 2.0f, 0.0f, 4.0f, static_cast<float>(getHeight())).toNearestIntEdges());
-        if (!getLoupeBounds().isEmpty())
-            repaint(getLoupeBounds().toNearestIntEdges().expanded(1));
     }
 
     const auto range = getVisibleRange ? getVisibleRange() : std::nullopt;
@@ -421,26 +343,14 @@ void OverviewStrip::timerCallback()
 // --- mouse -----------------------------------------------------------------------------------
 void OverviewStrip::mouseMove(const juce::MouseEvent& e)
 {
-    const auto oldLoupe = getLoupeBounds();
-    hoverX = e.position.x;
-    repaint(oldLoupe.getUnion(getLoupeBounds()).toNearestIntEdges().expanded(2));
-
     const auto box = getViewBox();
     setMouseCursor(!box.isEmpty() && box.getWidth() < getWidth() - 1.0f && box.contains(e.position)
                        ? juce::MouseCursor::DraggingHandCursor
                        : juce::MouseCursor::NormalCursor);
 }
 
-void OverviewStrip::mouseExit(const juce::MouseEvent&)
-{
-    const auto oldLoupe = getLoupeBounds();
-    hoverX.reset();
-    repaint(oldLoupe.toNearestIntEdges().expanded(2));
-}
-
 void OverviewStrip::mouseDown(const juce::MouseEvent& e)
 {
-    const auto oldLoupe = getLoupeBounds();
     const auto box = getViewBox();
     if (!box.isEmpty() && box.getWidth() < getWidth() - 1.0f && box.contains(e.position) && visibleRange.has_value())
     {
@@ -452,12 +362,10 @@ void OverviewStrip::mouseDown(const juce::MouseEvent& e)
         drag = Drag::seek;
         seekTo(e.position.x, e.mods);
     }
-    repaint(oldLoupe.toNearestIntEdges().expanded(2));
 }
 
 void OverviewStrip::mouseDrag(const juce::MouseEvent& e)
 {
-    hoverX = e.position.x;
     if (drag == Drag::viewBox)
     {
         if (onScrollRequested)
@@ -469,12 +377,7 @@ void OverviewStrip::mouseDrag(const juce::MouseEvent& e)
     }
 }
 
-void OverviewStrip::mouseUp(const juce::MouseEvent& e)
-{
-    drag = Drag::none;
-    hoverX = e.position.x;
-    repaint(getLoupeBounds().toNearestIntEdges().expanded(2));
-}
+void OverviewStrip::mouseUp(const juce::MouseEvent&) { drag = Drag::none; }
 
 void OverviewStrip::seekTo(float x, const juce::ModifierKeys& mods)
 {
