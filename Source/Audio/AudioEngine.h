@@ -1,40 +1,62 @@
 #pragma once
 
+#include "Model/Edit.h"
+
 #include <juce_audio_utils/juce_audio_utils.h>
+
+#include <atomic>
 
 namespace gedit
 {
 
-/** Owns the audio device and plays the loaded source file.
-    For now this streams the whole source; rendering the Edit's clip arrangement
-    is the next step (see README roadmap). */
-class AudioEngine
+/** Plays the Edit's arrangement through the audio device, plus browser previews and a metronome.
+
+    Public API is the contract the UI relies on: all methods are called from the message thread
+    unless noted. Positions are timeline beats (0 = bar 1). */
+class AudioEngine : private Edit::Listener
 {
 public:
-    AudioEngine();
-    ~AudioEngine();
+    explicit AudioEngine(Edit& edit);
+    ~AudioEngine() override;
 
     juce::AudioFormatManager& getFormatManager() noexcept { return formatManager; }
     juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
 
-    /** Load a file for playback. Returns false if the format isn't supported. */
-    bool loadFile(const juce::File& file);
-
-    double getLengthSeconds() const;
+    /** Decode the whole file into memory and make it the edit's source (calls edit.setSource).
+        Returns false if the file can't be read. Stops playback and moves to beat 0. */
+    bool loadSource(const juce::File& file);
 
     void play();
     void stop();
-    bool isPlaying() const;
+    bool isPlaying() const noexcept;
 
-    double getPositionSeconds() const;
-    void setPositionSeconds(double seconds);
+    /** Current playhead. Safe to call from any thread. */
+    double getPositionBeats() const noexcept;
+    void setPositionBeats(double beats);
+
+    void setMetronomeEnabled(bool enabled);
+    bool isMetronomeEnabled() const noexcept;
+
+    /** Audition a file from the browser, mixed over the arrangement. */
+    void previewFile(const juce::File& file);
+    void stopPreview();
+    bool isPreviewing() const noexcept;
+
+    /** Output peak level for meters, 0..1 (linear), decaying. channel 0 = left, 1 = right. */
+    float getOutputLevel(int channel) const noexcept;
+    /** Audio callback CPU load, 0..1. */
+    double getCpuUsage() const;
 
 private:
+    void editChanged() override;
+
+    Edit& edit;
     juce::AudioFormatManager formatManager;
     juce::AudioDeviceManager deviceManager;
-    juce::AudioSourcePlayer sourcePlayer;
-    juce::AudioTransportSource transport;
-    std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
+
+    // Implementation detail; the engine implementation owns everything below.
+    std::atomic<double> positionBeats{0.0};
+    std::atomic<bool> playing{false}, metronome{false}, previewing{false};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AudioEngine)
 };

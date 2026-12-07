@@ -1,49 +1,40 @@
+// STUB: compiles and keeps state but makes no sound. Replaced by the real engine.
 #include "AudioEngine.h"
 
 namespace gedit
 {
 
-AudioEngine::AudioEngine()
+AudioEngine::AudioEngine(Edit& e) : edit(e)
 {
     formatManager.registerBasicFormats();
-
-    const auto error = deviceManager.initialiseWithDefaultDevices(0, 2);
-    if (error.isNotEmpty())
-        DBG("Audio device init failed: " << error);
-
-    sourcePlayer.setSource(&transport);
-    deviceManager.addAudioCallback(&sourcePlayer);
+    edit.addListener(this);
 }
 
-AudioEngine::~AudioEngine()
-{
-    deviceManager.removeAudioCallback(&sourcePlayer);
-    sourcePlayer.setSource(nullptr);
-    transport.setSource(nullptr);
-}
+AudioEngine::~AudioEngine() { edit.removeListener(this); }
 
-bool AudioEngine::loadFile(const juce::File& file)
+bool AudioEngine::loadSource(const juce::File& file)
 {
     std::unique_ptr<juce::AudioFormatReader> reader(formatManager.createReaderFor(file));
     if (reader == nullptr)
         return false;
-
-    const auto sampleRate = reader->sampleRate;
-    auto newSource = std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
-
-    transport.stop();
-    transport.setSource(newSource.get(), 0, nullptr, sampleRate);
-    readerSource = std::move(newSource);
+    stop();
+    positionBeats = 0.0;
+    edit.setSource(file, static_cast<double>(reader->lengthInSamples) / reader->sampleRate);
     return true;
 }
 
-double AudioEngine::getLengthSeconds() const { return transport.getLengthInSeconds(); }
-
-void AudioEngine::play() { transport.start(); }
-void AudioEngine::stop() { transport.stop(); }
-bool AudioEngine::isPlaying() const { return transport.isPlaying(); }
-
-double AudioEngine::getPositionSeconds() const { return transport.getCurrentPosition(); }
-void AudioEngine::setPositionSeconds(double seconds) { transport.setPosition(seconds); }
+void AudioEngine::play() { playing = true; }
+void AudioEngine::stop() { playing = false; }
+bool AudioEngine::isPlaying() const noexcept { return playing; }
+double AudioEngine::getPositionBeats() const noexcept { return positionBeats; }
+void AudioEngine::setPositionBeats(double b) { positionBeats = juce::jmax(0.0, b); }
+void AudioEngine::setMetronomeEnabled(bool b) { metronome = b; }
+bool AudioEngine::isMetronomeEnabled() const noexcept { return metronome; }
+void AudioEngine::previewFile(const juce::File&) { previewing = true; }
+void AudioEngine::stopPreview() { previewing = false; }
+bool AudioEngine::isPreviewing() const noexcept { return previewing; }
+float AudioEngine::getOutputLevel(int) const noexcept { return 0.0f; }
+double AudioEngine::getCpuUsage() const { return 0.0; }
+void AudioEngine::editChanged() {}
 
 } // namespace gedit
