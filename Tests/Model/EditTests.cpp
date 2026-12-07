@@ -200,6 +200,75 @@ public:
             expect(e.findTrackOfClip(id) == &e.getTracks()[1]);
         }
 
+        beginTest("Multitrack: split on some tracks only");
+        {
+            Edit e;
+            load(e); // track 0: beats 0..120
+            const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            e.addTrackWithFile(tmp.getChildFile("b.wav"), 30.0, BeatGrid(120.0, 0.0, 4)); // track 1: 0..60
+            const auto track0 = e.getTracks()[0].id;
+            const auto track1 = e.getTracks()[1].id;
+
+            const auto right = e.splitAt(8.0, {track1});
+            expectEquals(right.size(), 1);
+            expect(e.findTrackOfClip(right.getFirst()) == &e.getTracks()[1]);
+            expectEquals(e.getTracks()[0].clips.size(), static_cast<size_t>(1));
+            expectEquals(e.getTracks()[1].clips.size(), static_cast<size_t>(2));
+            expectNear(e.getTracks()[1].clips[1].timelineStartBeats, 8.0);
+
+            e.undo();
+            expectEquals(e.getTracks()[1].clips.size(), static_cast<size_t>(1));
+
+            e.splitRange({16.0, 24.0}, {track0});
+            expectEquals(e.getTracks()[0].clips.size(), static_cast<size_t>(3));
+            expectEquals(e.getTracks()[1].clips.size(), static_cast<size_t>(1));
+
+            // No tracks given: nothing splits; every track still splits with the plain overload.
+            expect(e.splitAt(40.0, {}).isEmpty());
+            expectEquals(e.splitAt(40.0).size(), 2);
+        }
+
+        beginTest("Multitrack: a file's track merged into an empty track");
+        {
+            Edit e;
+            const auto first = e.addTrack();
+            const auto named = e.addTrack("Vocals");
+            const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+
+            // A file added above the empty track, then merged into it: the track keeps its place, id
+            // and colour and takes the file's name.
+            const auto added =
+                e.addTrackWithFile(tmp.getChildFile("drums.wav"), 30.0, BeatGrid(120.0, 0.0, 4), std::nullopt, 0);
+            e.mergeTrackInto(added, first);
+            expectEquals(e.getTracks().size(), static_cast<size_t>(2));
+            const auto& t = e.getTracks()[0];
+            expect(t.id == first);
+            expectEquals(t.name, juce::String("drums"));
+            expectEquals(t.clips.size(), static_cast<size_t>(1));
+            expect(t.clips.front().colour == t.colour);
+            expectEquals(e.getSources().size(), static_cast<size_t>(1));
+
+            // A named track keeps its name; clips overwrite what they land on.
+            const auto second =
+                e.addTrackWithFile(tmp.getChildFile("vox.wav"), 10.0, BeatGrid(120.0, 0.0, 4), std::nullopt, 1);
+            e.mergeTrackInto(second, named);
+            expectEquals(e.getTracks()[1].name, juce::String("Vocals"));
+            const auto more = e.addTrackWithFile(tmp.getChildFile("vox2.wav"), 4.0, BeatGrid(120.0, 0.0, 4), 4.0);
+            e.mergeTrackInto(more, named);
+            expectEquals(e.getTracks().size(), static_cast<size_t>(2));
+            expectEquals(e.getTracks()[1].clips.size(), static_cast<size_t>(3)); // [0,4) [4,12) [12,20)
+
+            // Each merge is one undo step.
+            e.undo();
+            expectEquals(e.getTracks().size(), static_cast<size_t>(3));
+            expectEquals(e.getTracks()[1].clips.size(), static_cast<size_t>(1));
+
+            expect(Edit::isAutomaticTrackName("Track 12"));
+            expect(!Edit::isAutomaticTrackName("Track"));
+            expect(!Edit::isAutomaticTrackName("Track A"));
+            expect(!Edit::isAutomaticTrackName("Vocals"));
+        }
+
         beginTest("Multitrack: copy time across tracks and paste it back");
         {
             Edit e;

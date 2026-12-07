@@ -81,7 +81,7 @@ The layout follows Ableton Live's arrangement view:
 | Duplicate selection | ⌘D |
 | Cut / copy / paste (paste lands at the insert marker; paste again to append) | ⌘X / ⌘C / ⌘V |
 | Delete clips / clear selected time / delete selected tracks | Delete |
-| Insert audio track / delete track | ⌘T / Edit > Delete Track (or right-click a track header) |
+| Insert audio track / delete track | ⌘T (or right-click below the last track) / Edit > Delete Track (or right-click a track header) |
 | Delete time (close the gap) | ⌘⇧Delete |
 | Insert silence | ⌘I |
 | Loop selection / toggle loop | ⌘L / ⌘⇧L |
@@ -97,7 +97,8 @@ The layout follows Ableton Live's arrangement view:
 
 Clicking in a clip's body or the empty lane places the insert marker; dragging there selects time.
 Drag a clip by its title bar to move it, also onto another track (hold ⌥ to copy it instead), or drag its edges
-to trim. Time edits (split, delete/duplicate/insert time) apply to every track. Click a track header to select the
+to trim. Time edits (delete/duplicate/insert time) apply to every track; split (⌘E) applies to the selected
+tracks, and a clip's own Split menu item to its track only. Click a track header to select the
 track (paste goes there), drag headers to reorder tracks, double-click the name to rename. Cuts get 3 ms fades so they don't click.
 
 ## Building

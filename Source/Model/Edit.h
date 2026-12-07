@@ -82,7 +82,8 @@ struct LoopRegion
     synchronously on the message thread. On each track, clips are kept sorted by timeline start and
     never overlap: operations that would overlap overwrite the clips underneath, as in Ableton's
     arrangement view. Time operations (split at a position, delete/duplicate/insert time, clear a
-    range) apply to every track so they stay in sync; clip operations apply to the clips given.
+    range) apply to every track so they stay in sync; clip operations apply to the clips given. Split
+    can also be limited to some tracks.
 
     The project grid (getBeatGrid) is the tempo of the timeline. Its bar 1 is the first source's
     bar 1, so for a single track the grid is simply the track's tempo and downbeat. Timeline positions
@@ -159,6 +160,13 @@ public:
     /** Remove a track and its clips. Sources no clip uses any more are removed too. */
     void removeTrack(const juce::Uuid& id);
     void moveTrack(const juce::Uuid& id, int newIndex);
+    /** Move every clip of track `fromId` onto track `intoId` at the same timeline positions (they
+        overwrite what they land on), give them `intoId`'s colour and remove `fromId`. If `intoId` still
+        has its automatic name ("Track 2") it takes `fromId`'s name. Used to put a dropped file on an
+        empty track: add it on a new track, then merge that into the empty one. */
+    void mergeTrackInto(const juce::Uuid& fromId, const juce::Uuid& intoId);
+    /** True for the names addTrack gives tracks it isn't given a name for ("Track 3"). */
+    static bool isAutomaticTrackName(const juce::String& name);
 
     void setTrackName(const juce::Uuid& id, const juce::String& name);
     void setTrackColour(const juce::Uuid& id, juce::Colour colour);
@@ -202,8 +210,13 @@ public:
 
     /** Split clips on every track at `beat`. Returns the new right-hand clips' ids. */
     juce::Array<juce::Uuid> splitAt(double beat);
+    /** Split clips at `beat` on the given tracks only (e.g. a clip's own Split command). Returns the
+        new right-hand clips' ids. */
+    juce::Array<juce::Uuid> splitAt(double beat, const juce::Array<juce::Uuid>& trackIds);
     /** Split every clip that crosses either edge of the range (Ableton Cmd+E with a selection). */
     void splitRange(BeatRange range);
+    /** Split the clips crossing either edge of the range on the given tracks only. */
+    void splitRange(BeatRange range, const juce::Array<juce::Uuid>& trackIds);
 
     void deleteClips(const juce::Array<juce::Uuid>& ids);
     /** Clear audio inside the range on every track, leaving a gap. */

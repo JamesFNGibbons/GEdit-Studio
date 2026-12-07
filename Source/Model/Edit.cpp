@@ -385,6 +385,42 @@ void Edit::moveTrack(const juce::Uuid& id, int newIndex)
            });
 }
 
+void Edit::mergeTrackInto(const juce::Uuid& fromId, const juce::Uuid& intoId)
+{
+    if (fromId == intoId)
+        return;
+
+    modify("Merge Tracks",
+           [&](State& s)
+           {
+               const auto byId = [&](const juce::Uuid& id)
+               { return std::find_if(s.tracks.begin(), s.tracks.end(), [&](const Track& t) { return t.id == id; }); };
+               auto from = byId(fromId);
+               auto into = byId(intoId);
+               if (from == s.tracks.end() || into == s.tracks.end())
+                   return;
+
+               const auto spb = s.grid.secondsPerBeat();
+               for (auto c : from->clips)
+               {
+                   removeRange(into->clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+                   c.colour = into->colour;
+                   into->clips.push_back(c);
+               }
+               sortClips(into->clips);
+               if (isAutomaticTrackName(into->name))
+                   into->name = from->name;
+               s.tracks.erase(from);
+           });
+}
+
+bool Edit::isAutomaticTrackName(const juce::String& name)
+{
+    const juce::String prefix("Track ");
+    return name.startsWith(prefix) && name.length() > prefix.length() &&
+           name.substring(prefix.length()).containsOnly("0123456789");
+}
+
 namespace
 {
 template <typename Fn>
@@ -690,24 +726,43 @@ juce::Array<juce::Uuid> Edit::paste(const ClipboardContent& content, double atBe
 // --- editing --------------------------------------------------------------------------------
 juce::Array<juce::Uuid> Edit::splitAt(double beat)
 {
+    juce::Array<juce::Uuid> all;
+    for (const auto& t : state.tracks)
+        all.add(t.id);
+    return splitAt(beat, all);
+}
+
+juce::Array<juce::Uuid> Edit::splitAt(double beat, const juce::Array<juce::Uuid>& trackIds)
+{
     juce::Array<juce::Uuid> newIds;
     modify("Split",
            [&](State& s)
            {
                for (auto& t : s.tracks)
-                   if (auto i = splitClipsAt(t.clips, beat, s.grid.secondsPerBeat()))
-                       newIds.add(t.clips[*i].id);
+                   if (trackIds.contains(t.id))
+                       if (auto i = splitClipsAt(t.clips, beat, s.grid.secondsPerBeat()))
+                           newIds.add(t.clips[*i].id);
            });
     return newIds;
 }
 
 void Edit::splitRange(BeatRange range)
 {
+    juce::Array<juce::Uuid> all;
+    for (const auto& t : state.tracks)
+        all.add(t.id);
+    splitRange(range, all);
+}
+
+void Edit::splitRange(BeatRange range, const juce::Array<juce::Uuid>& trackIds)
+{
     modify("Split",
            [&](State& s)
            {
                for (auto& t : s.tracks)
                {
+                   if (!trackIds.contains(t.id))
+                       continue;
                    splitClipsAt(t.clips, range.start, s.grid.secondsPerBeat());
                    splitClipsAt(t.clips, range.end, s.grid.secondsPerBeat());
                }

@@ -69,13 +69,16 @@ void ClipLane::setLayout(const TrackLayout& newLayout, int newScrollY)
     repaint();
 }
 
-void ClipLane::setDropIndicator(std::optional<int> contentY, std::optional<double> beat)
+void ClipLane::setDropIndicator(std::optional<int> contentY, std::optional<double> beat, std::optional<int> intoTrack)
 {
-    if (contentY != dropLineY || beat.has_value() != dropBeat.has_value() ||
+    if (!contentY)
+        intoTrack.reset();
+    if (contentY != dropLineY || intoTrack != dropIntoTrack || beat.has_value() != dropBeat.has_value() ||
         (beat && dropBeat && !juce::approximatelyEqual(*beat, *dropBeat)))
     {
         dropLineY = contentY;
         dropBeat = beat;
+        dropIntoTrack = intoTrack;
         repaint();
     }
 }
@@ -164,8 +167,22 @@ void ClipLane::paint(juce::Graphics& g)
     const auto tracksBottom = static_cast<float>(numTracks > 0 ? layout.tracksHeight - scrollY : 0);
     drawPositionLine(g, 0.0f, juce::jmin(static_cast<float>(getHeight()), tracksBottom));
 
+    // The empty track a dragged file would go on.
+    if (dropLineY && dropIntoTrack && *dropIntoTrack < numTracks)
+    {
+        const auto area = getTrackBounds(*dropIntoTrack).toFloat();
+        g.setColour(theme::accent.withAlpha(0.12f));
+        g.fillRect(area);
+        g.setColour(theme::accent);
+        g.drawRect(area, 2.0f);
+        if (dropBeat)
+        {
+            const auto x = zoom.beatToXf(*dropBeat);
+            g.fillRect(juce::Rectangle<float>(x - 1.0f, area.getY(), 2.0f, area.getHeight()));
+        }
+    }
     // Where a dragged file would become a new track.
-    if (dropLineY)
+    else if (dropLineY)
     {
         const auto y = static_cast<float>(*dropLineY - scrollY);
         g.setColour(theme::accent.withAlpha(0.06f));
@@ -503,6 +520,10 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
                               if (safe != nullptr && safe->onRenameTrack)
                                   safe->onRenameTrack(trackId);
                           });
+        }
+        else if (onDropAreaMenu)
+        {
+            onDropAreaMenu();
         }
         return;
     }
@@ -866,12 +887,9 @@ void ClipLane::showClipMenu(const model::Clip& clip, double beat)
                         {
                             case menuSplit:
                             {
-                                // Splits every track at this position; focus the right half on this one.
-                                const auto* track = self.edit.findTrackOfClip(id);
-                                const auto trackId = track != nullptr ? track->id : juce::Uuid::null();
-                                for (const auto& right : self.edit.splitAt(beat))
-                                    if (const auto* t = self.edit.findTrackOfClip(right);
-                                        t != nullptr && t->id == trackId)
+                                // Only this clip's track; focus the right half.
+                                if (const auto* track = self.edit.findTrackOfClip(id))
+                                    for (const auto& right : self.edit.splitAt(beat, {track->id}))
                                         self.editorState.selectClip(right);
                                 break;
                             }

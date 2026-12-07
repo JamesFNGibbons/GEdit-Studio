@@ -53,7 +53,7 @@ class SourceThumbnails;
         clears the clip selection;
       - double-click a clip: select it;
       - right-click a clip: Split / Delete / Rename / Colour / Reset Gain menu; right-click empty
-        lane: the track menu.
+        lane: the track menu; right-click below the last track: onDropAreaMenu.
 
     Moves and trims are previewed while dragging and committed on mouse-up as one undo step,
     because Edit overwrites whatever a clip lands on: committing every mouse move would chew
@@ -72,12 +72,16 @@ public:
     /** Content y (track layout coordinates) of a y in this component. */
     int toContentY(float y) const noexcept { return static_cast<int>(std::floor(y)) + scrollY; }
 
-    /** Show where a dragged file would land: a line at content y and a marker at `beat`, or hide
-        it (nullopt). */
-    void setDropIndicator(std::optional<int> contentY, std::optional<double> beat = std::nullopt);
+    /** Show where a dragged file would land: a line at content y where a new track would go, or a
+        highlight over the empty track (index) it would fill, and a marker at `beat`; or hide it
+        (contentY nullopt). */
+    void setDropIndicator(std::optional<int> contentY, std::optional<double> beat = std::nullopt,
+                          std::optional<int> intoTrack = std::nullopt);
 
     /** Asked to scroll vertically by this many pixels while a drag runs off the top or bottom. */
     std::function<void(int)> onAutoScrollY;
+    /** Right-click in the empty area below the last track. */
+    std::function<void()> onDropAreaMenu;
     /** "Rename" was picked in the track menu. */
     std::function<void(const juce::Uuid&)> onRenameTrack;
 
@@ -137,6 +141,7 @@ private:
     int scrollY = 0;
     std::optional<int> dropLineY;
     std::optional<double> dropBeat;
+    std::optional<int> dropIntoTrack;
 
     // --- drag state -------------------------------------------------------------------------------
     Drag drag = Drag::none;
