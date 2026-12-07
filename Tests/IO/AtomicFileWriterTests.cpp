@@ -112,9 +112,16 @@ public:
             const auto target = folder.getChildFile("file.txt");
             expect(AtomicFileWriter::writeText(target, "original").wasOk());
 
-            expect(folder.setReadOnly(true));
+            // Windows ignores the read-only attribute on folders, so lock the file itself there; on
+            // POSIX a read-only file can still be replaced, so lock the folder.
+#if JUCE_WINDOWS
+            const auto locked = target;
+#else
+            const auto locked = folder;
+#endif
+            expect(locked.setReadOnly(true));
             const auto result = AtomicFileWriter::writeText(target, "replacement");
-            expect(folder.setReadOnly(false));
+            expect(locked.setReadOnly(false));
 
             expect(result.failed());
             expect(result.getErrorMessage().isNotEmpty());
