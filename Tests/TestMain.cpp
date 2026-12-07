@@ -20,6 +20,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 
+#include "Bench/BenchResults.h"
+
 #include <juce_events/juce_events.h>
 
 #include <iostream>
@@ -34,14 +36,21 @@ class ConsoleTestRunner final : public juce::UnitTestRunner
 };
 } // namespace
 
-int main()
+/** `GEditTests` runs the unit tests (category "GEdit").
+    `GEditTests --bench [--json <file>] [--budgets <file>]` runs the benchmarks instead (category
+    "GEditBench", see Bench/BenchResults.h): prints a table, optionally writes JSON and fails when a
+    budget is broken. Benchmarks are only meaningful in a Release build. */
+int main(int argc, char* argv[])
 {
+    const juce::StringArray args(argv + 1, argc - 1);
+    const bool bench = args.contains("--bench");
+
     // Message manager for components that post async messages (e.g. ChangeBroadcaster); torn down cleanly.
     juce::ScopedJuceInitialiser_GUI juce;
 
     ConsoleTestRunner runner;
     runner.setAssertOnFailure(false);
-    runner.runTestsInCategory("GEdit");
+    runner.runTestsInCategory(bench ? gedit::bench::benchCategory : "GEdit");
 
     int failures = 0;
     for (int i = 0; i < runner.getNumResults(); ++i)
@@ -53,5 +62,7 @@ int main()
                       << result->failures << ")" << std::endl;
     }
 
+    if (bench)
+        return gedit::bench::finishBenchmarks(args, failures, std::cout);
     return failures > 0 ? 1 : 0;
 }

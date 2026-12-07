@@ -88,3 +88,56 @@ jobs:
             build/test-results.xml
             build/Testing/Temporary/
           if-no-files-found: warn
+
+  # Performance budgets (issue #95): the GEditBench benchmarks in a Release build, checked against
+  # Tests/Bench/budgets.json. Fails when a budget is broken; the JSON results are uploaded.
+  bench:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfreetype-dev \
+            libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
+            libxrandr-dev libxrender-dev libxi-dev libglu1-mesa-dev mesa-common-dev
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      - name: Cache JUCE
+        uses: actions/cache@v4
+        with:
+          path: build-release/_deps
+          key: juce-release-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
+
+      - name: Build (Release)
+        run: |
+          cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-release --target GEditTests
+
+      - name: Run benchmarks
+        shell: bash
+        run: |
+          status=0
+          build-release/GEditTests_artefacts/Release/GEditTests --bench \
+            --budgets Tests/Bench/budgets.json --json "bench-$RUNNER_OS.json" > bench.txt 2>&1 || status=$?
+          cat bench.txt
+          { echo '```'; sed -n '/^GEdit Studio benchmarks/,$p' bench.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+
+      - name: Upload benchmark results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bench-${{ runner.os }}
+          path: bench-${{ runner.os }}.json
+          if-no-files-found: warn
