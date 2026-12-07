@@ -5,6 +5,7 @@
 #include <juce_audio_utils/juce_audio_utils.h>
 
 #include <atomic>
+#include <memory>
 
 namespace gedit
 {
@@ -57,6 +58,10 @@ private:
     // Implementation detail; the engine implementation owns everything below.
     std::atomic<double> positionBeats{0.0};
     std::atomic<bool> playing{false}, metronome{false}, previewing{false};
+
+    /** Audio callback, snapshot publishing, source decoding and preview playback (AudioEngine.cpp). */
+    class Impl;
+    std::unique_ptr<Impl> impl;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AudioEngine)
 };
