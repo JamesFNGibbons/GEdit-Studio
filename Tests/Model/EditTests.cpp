@@ -495,6 +495,50 @@ public:
             expectNear(e.getBeatGrid().getFirstBeatSeconds(), 0.0); // the project grid is untouched
         }
 
+        beginTest("A source's key is set undoably and touches nothing else");
+        {
+            Edit e;
+            load(e);
+            const auto sourceId = e.getSources()[0].id;
+            expect(!e.getSources()[0].key.has_value());
+            const auto before = e.getProjectState();
+
+            e.setSourceKey(sourceId, SourceKey{7, false}, 0.61234);
+            expect(e.getSources()[0].key == SourceKey{7, false});
+            expectNear(e.getSources()[0].keyConfidence, 0.612); // kept to three decimals
+            auto after = e.getProjectState();
+            after.sources[0].key.reset();
+            after.sources[0].keyConfidence = 0.0;
+            expect(after == before); // only the key changed
+
+            e.undo();
+            expect(e.getProjectState() == before);
+            e.redo();
+            expect(e.getSources()[0].key == SourceKey{7, false});
+
+            // Setting the same key again is no new undo step; clearing it is one.
+            e.setSourceKey(sourceId, SourceKey{7, false}, 0.61234);
+            e.undo();
+            expect(!e.getSources()[0].key.has_value());
+            e.redo();
+            e.setSourceKey(sourceId, std::nullopt, 0.9);
+            expect(!e.getSources()[0].key.has_value());
+            expectNear(e.getSources()[0].keyConfidence, 0.0);
+
+            // Detection sets the key in the same gesture as the grid: one undo step undoes both.
+            Edit g;
+            load(g);
+            const auto id = g.getSources()[0].id;
+            const auto start = g.getProjectState();
+            g.beginGesture("Detect Tempo and Key");
+            g.setSourceGrid(id, 124.0, 0.4);
+            g.setSourceKey(id, SourceKey{9, true}, 0.5);
+            g.endGesture();
+            expect(g.getSources()[0].key.has_value());
+            g.undo();
+            expect(g.getProjectState() == start);
+        }
+
         beginTest("New source gives one full-length clip");
         {
             Edit e;

@@ -164,6 +164,9 @@ public:
         tempo uses the project tempo; the primary one also takes the project grid's bar 1, which is
         where bar 1 is in the first source. */
     BeatGrid getSourceGrid(const Source& source) const { return sourceGridIn(state, source); }
+    /** Set a source's detected key and how sure the detection is (0..1); nullopt clears it. Undoable
+        ("Detect Key"); nothing else changes. */
+    void setSourceKey(const juce::Uuid& sourceId, std::optional<SourceKey> key, double confidence);
 
     // --- tracks -------------------------------------------------------------------------------
     const std::vector<Track>& getTracks() const noexcept { return state.tracks; }
