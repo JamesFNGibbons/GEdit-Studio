@@ -584,12 +584,22 @@ std::optional<model::BeatRange> MainComponent::getActionRange() const
 
 void MainComponent::split()
 {
+    // Like Ableton: only the selected tracks (and those holding selected clips) are split. With nothing
+    // selected every track is.
+    auto tracks = editorState.getSelectedTracks();
+    for (const auto& id : editorState.getSelectedClips())
+        if (const auto* track = edit.findTrackOfClip(id))
+            tracks.addIfNotAlreadyThere(track->id);
+    if (tracks.isEmpty())
+        for (const auto& track : edit.getTracks())
+            tracks.add(track.id);
+
     if (const auto& sel = editorState.getTimeSelection())
     {
-        edit.splitRange(*sel);
+        edit.splitRange(*sel, tracks);
         statusBar.setMessage("Split at selection");
     }
-    else if (!edit.splitAt(editorState.getInsertMarkerBeats()).isEmpty())
+    else if (!edit.splitAt(editorState.getInsertMarkerBeats(), tracks).isEmpty())
     {
         statusBar.setMessage("Split clip");
     }
@@ -1017,7 +1027,8 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             info.addDefaultKeypress(KP::spaceKey, MK::shiftModifier);
             break;
         case cmdSplit:
-            info.setInfo("Split", "Split the clip at the insert marker or selection edges", "Edit", 0);
+            info.setInfo("Split", "Split the selected tracks' clips at the insert marker or selection edges", "Edit",
+                         0);
             info.addDefaultKeypress('e', cmd);
             info.setActive(hasSource);
             break;

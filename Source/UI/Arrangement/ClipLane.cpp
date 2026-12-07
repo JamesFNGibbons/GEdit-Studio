@@ -866,12 +866,9 @@ void ClipLane::showClipMenu(const model::Clip& clip, double beat)
                         {
                             case menuSplit:
                             {
-                                // Splits every track at this position; focus the right half on this one.
-                                const auto* track = self.edit.findTrackOfClip(id);
-                                const auto trackId = track != nullptr ? track->id : juce::Uuid::null();
-                                for (const auto& right : self.edit.splitAt(beat))
-                                    if (const auto* t = self.edit.findTrackOfClip(right);
-                                        t != nullptr && t->id == trackId)
+                                // Only this clip's track; focus the right half.
+                                if (const auto* track = self.edit.findTrackOfClip(id))
+                                    for (const auto& right : self.edit.splitAt(beat, {track->id}))
                                         self.editorState.selectClip(right);
                                 break;
                             }
