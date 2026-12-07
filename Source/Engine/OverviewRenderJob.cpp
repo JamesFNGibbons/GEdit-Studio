@@ -24,6 +24,8 @@
 
 #include "Engine/OfflineRenderer.h"
 
+#include <utility>
+
 namespace gedit::engine
 {
 
@@ -32,7 +34,9 @@ OverviewRenderJob::OverviewRenderJob(OverviewRequest r) : core::Job("Overview"),
 juce::Result OverviewRenderJob::run(core::JobContext& context)
 {
     auto out = std::make_shared<OverviewResult>();
-    auto outcome = render(request, *out, &context.getCancelFlag(), [&](double p) { context.setProgress(p); });
+    auto outcome = render(
+        request, *out, &context.getCancelFlag(), [&](double p) { context.setProgress(p); },
+        [this](std::shared_ptr<const OverviewResult> soFar) { partial->publish(std::move(soFar)); });
     if (outcome.wasOk())
         *result = std::move(out);
     return outcome;
@@ -47,7 +51,8 @@ double OverviewRenderJob::getRenderRate(const OverviewRequest& request) noexcept
 }
 
 juce::Result OverviewRenderJob::render(const OverviewRequest& request, OverviewResult& out,
-                                       const std::atomic<bool>* cancel, const std::function<void(double)>& progress)
+                                       const std::atomic<bool>* cancel, const std::function<void(double)>& progress,
+                                       const PartialCallback& onPartial, double minPartialIntervalMs)
 {
     out = {};
     out.snapshot = request.snapshot;
@@ -82,6 +87,7 @@ juce::Result OverviewRenderJob::render(const OverviewRequest& request, OverviewR
     // Render piece by piece, each piece starting exactly on its sample in the timeline, so the
     // analysis sees one continuous mix without holding all of it in memory.
     juce::AudioBuffer<float> piece;
+    auto lastPartialMs = juce::Time::getMillisecondCounterHiRes();
     for (juce::int64 done = 0; done < totalSamples;)
     {
         if (cancel != nullptr && cancel->load())
@@ -105,6 +111,22 @@ juce::Result OverviewRenderJob::render(const OverviewRequest& request, OverviewR
         }
 
         done += n;
+
+        // The waveform so far, for the overview to show while the rest renders. Published before the
+        // progress, so a progress callback finds it; not after the last piece (the result follows).
+        const auto& soFar = analyser.getBinsSoFar();
+        const auto nowMs = juce::Time::getMillisecondCounterHiRes();
+        const auto intervalMs = minPartialIntervalMs + static_cast<double>(soFar.bins.size()) / partialBinsPerExtraMs;
+        if (onPartial && done < totalSamples && nowMs - lastPartialMs >= intervalMs)
+        {
+            lastPartialMs = nowMs;
+            auto copy = std::make_shared<OverviewResult>();
+            copy->snapshot = out.snapshot;
+            copy->sampleRate = out.sampleRate;
+            copy->waveform = soFar;
+            onPartial(std::move(copy));
+        }
+
         if (progress)
             progress(static_cast<double>(done) / static_cast<double>(totalSamples));
     }

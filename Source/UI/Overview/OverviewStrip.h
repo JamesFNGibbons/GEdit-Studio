@@ -132,7 +132,8 @@ private:
     void scheduleRender();
     /** Cancel any render in progress and start one from the engine's current playback state. */
     void startRender();
-    void setResult(std::shared_ptr<const engine::OverviewResult> result);
+    /** Show `result`. `partial`: the waveform so far of a render still running. */
+    void setResult(std::shared_ptr<const engine::OverviewResult> result, bool partial = false);
 
     /** The timeline seconds across the strip. */
     std::pair<double, double> getShownSeconds() const;
@@ -162,6 +163,10 @@ private:
     engine::AudioEngine& engine;
 
     std::shared_ptr<const engine::OverviewResult> current;
+    // `current` is the waveform so far of a render still running. Partial results are only shown while
+    // there's no finished picture (e.g. the first render of a new file), so an edit never blanks out
+    // the old picture before the new one is ready.
+    bool currentIsPartial = false;
     juce::Image image;       // waveform + grid, at the display's pixel scale
     float imageScale = 0.0f; // physical pixels per point that `image` was built for (0: not known yet)
     juce::Image fadingOut;   // the previous picture, fading out over a new deep-zoom one
