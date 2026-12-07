@@ -309,6 +309,103 @@ public:
             expect(!Edit::isAudible(e.getTracks()[0], e.getTracks()));
         }
 
+        beginTest("Multitrack: track operations undo and redo");
+        {
+            Edit e;
+            load(e);
+            const auto a = e.getTracks()[0].id;
+            const auto clipA = e.getTracks()[0].clips.front().id;
+            const auto ids = [&e]
+            {
+                std::vector<juce::Uuid> v;
+                for (const auto& t : e.getTracks())
+                    v.push_back(t.id);
+                return v;
+            };
+
+            // addTrack at an insert index
+            const auto b = e.addTrack("B");
+            const auto c = e.addTrack("C", 0);
+            expect((ids() == std::vector<juce::Uuid>{c, a, b}));
+            e.undo();
+            expect((ids() == std::vector<juce::Uuid>{a, b}));
+            e.redo();
+            expect((ids() == std::vector<juce::Uuid>{c, a, b}));
+            expectEquals(e.getTracks()[0].name, juce::String("C"));
+            expectEquals(e.getTracks()[1].clips.size(), static_cast<size_t>(1));
+
+            // moveTrack
+            e.moveTrack(c, 2);
+            expect((ids() == std::vector<juce::Uuid>{a, b, c}));
+            e.undo();
+            expect((ids() == std::vector<juce::Uuid>{c, a, b}));
+            e.redo();
+            expect((ids() == std::vector<juce::Uuid>{a, b, c}));
+            expectEquals(e.getTracks()[0].clips.size(), static_cast<size_t>(1)); // clips travel with their track
+            expect(e.getTracks()[0].clips.front().id == clipA);
+
+            // setTrackName
+            e.setTrackName(b, "Renamed");
+            expectEquals(e.getTracks()[1].name, juce::String("Renamed"));
+            e.undo();
+            expectEquals(e.getTracks()[1].name, juce::String("B"));
+            e.redo();
+            expectEquals(e.getTracks()[1].name, juce::String("Renamed"));
+
+            // setTrackColour
+            const auto oldColour = e.getTracks()[1].colour;
+            const auto newColour = oldColour == juce::Colours::red ? juce::Colours::blue : juce::Colours::red;
+            e.setTrackColour(b, newColour);
+            expect(e.getTracks()[1].colour == newColour);
+            e.undo();
+            expect(e.getTracks()[1].colour == oldColour);
+            e.redo();
+            expect(e.getTracks()[1].colour == newColour);
+
+            // Move a clip to another track (the clip keeps its id) ...
+            e.moveClips({clipA}, 0.0, 1);
+            expect(e.getTracks()[0].clips.empty());
+            expectEquals(e.getTracks()[1].clips.size(), static_cast<size_t>(1));
+            expect(e.getTracks()[1].clips.front().id == clipA);
+            e.undo();
+            expectEquals(e.getTracks()[0].clips.size(), static_cast<size_t>(1));
+            expect(e.getTracks()[0].clips.front().id == clipA);
+            expect(e.getTracks()[1].clips.empty());
+            e.redo();
+            expect(e.getTracks()[0].clips.empty());
+            expect(e.getTracks()[1].clips.front().id == clipA);
+            e.undo();
+
+            // ... and copy one to another track (alt-drag): the copy is new, the original stays.
+            const auto copies = e.copyClips({clipA}, 0.0, 2);
+            expectEquals(copies.size(), 1);
+            expect(!(copies.getFirst() == clipA));
+            expectEquals(e.getTracks()[0].clips.size(), static_cast<size_t>(1));
+            expect(e.getTracks()[0].clips.front().id == clipA);
+            expect(e.getTracks()[1].clips.empty());
+            expectEquals(e.getTracks()[2].clips.size(), static_cast<size_t>(1));
+            expect(e.getTracks()[2].clips.front().id == copies.getFirst());
+            e.undo();
+            expect(e.getTracks()[2].clips.empty());
+            expectEquals(e.getTracks()[0].clips.size(), static_cast<size_t>(1));
+            e.redo();
+            expect(e.getTracks()[2].clips.front().id == copies.getFirst());
+            expect(e.getTracks()[0].clips.front().id == clipA);
+
+            // removeTrack, with its clips, undone and redone
+            e.removeTrack(c);
+            expect((ids() == std::vector<juce::Uuid>{a, b}));
+            expect(e.findClip(copies.getFirst()) == nullptr);
+            e.undo();
+            expect((ids() == std::vector<juce::Uuid>{a, b, c}));
+            expectEquals(e.getTracks()[2].clips.size(), static_cast<size_t>(1));
+            expect(e.getTracks()[2].clips.front().id == copies.getFirst());
+            e.redo();
+            expect((ids() == std::vector<juce::Uuid>{a, b}));
+            expect(e.findClip(copies.getFirst()) == nullptr);
+            expect(e.findClip(clipA) != nullptr);
+        }
+
         beginTest("Multitrack: a second file's grid lays out its untouched clip again");
         {
             Edit e;
