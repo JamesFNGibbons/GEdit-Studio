@@ -28,6 +28,7 @@
 #include <juce_core/juce_core.h>
 
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace gedit::io
@@ -55,6 +56,20 @@ struct ModelCatalogue
 
     /** UVR MDX-Net Kim_Vocal_2 (ONNX, 66.8 MB). */
     static ModelInfo getKimVocal2();
+
+    /** One model of the ai::StemPipeline that StemQuality::ultra runs: which model, whether it runs with
+        test-time augmentation, and its per-stem ensemble weights (unlisted stems weigh 1). */
+    struct PipelineMember
+    {
+        ModelInfo model;
+        bool testTimeAugmentation = false;
+        std::vector<std::pair<Stem, float>> weights;
+    };
+
+    /** The members of the pipeline for `quality`, in the order they run. To add a model to ultra, add it
+        here (and to getModelsFor(), so it is downloaded). Today ultra is Kim_Vocal_2 with TTA, and fast
+        is Kim_Vocal_2 once (fast doesn't use a pipeline; this returns the same single member, TTA off). */
+    static std::vector<PipelineMember> getPipelineFor(StemQuality quality);
 };
 
 } // namespace gedit::ai

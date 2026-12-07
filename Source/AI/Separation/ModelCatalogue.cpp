@@ -54,6 +54,18 @@ std::vector<ModelInfo> ModelCatalogue::getModelsFor(StemQuality quality)
     return {};
 }
 
+std::vector<ModelCatalogue::PipelineMember> ModelCatalogue::getPipelineFor(StemQuality quality)
+{
+    switch (quality)
+    {
+        case StemQuality::fast: return {PipelineMember{getKimVocal2(), false, {}}};
+        case StemQuality::ultra:
+            // More members go here, e.g. a 4-stem model with {{Stem::vocals, 0.0f}} to leave its vocals out.
+            return {PipelineMember{getKimVocal2(), true, {}}};
+    }
+    return {};
+}
+
 bool ModelCatalogue::isInstalled(const ModelInfo& model, const io::ModelStore& store)
 {
     const auto file = store.getFile(model.fileName);
