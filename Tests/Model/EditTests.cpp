@@ -406,6 +406,47 @@ public:
             expect(e.findClip(clipA) != nullptr);
         }
 
+        beginTest("Multitrack: placing clips on another track undoes and redoes in both modes");
+        {
+            for (const auto mode : {PlaceMode::overwrite, PlaceMode::crossfade})
+            {
+                Edit e;
+                load(e);
+                const auto clipA = e.getTracks()[0].clips.front().id;
+                e.addTrack("B");
+                const auto first = e.copyClips({clipA}, 0.0, 1, mode); // onto the empty track
+                expectEquals(first.size(), 1);
+                const auto before = e.getTracks()[1].clips.size();
+                expectEquals(before, static_cast<size_t>(1));
+
+                // Move the original onto the copy, overlapping it.
+                e.moveClips({clipA}, 40.0, 1, mode);
+                expect(e.getTracks()[0].clips.empty());
+                const auto after = e.getTracks()[1].clips.size();
+                expect(after >= 1);
+                e.undo();
+                expectEquals(e.getTracks()[0].clips.size(), static_cast<size_t>(1));
+                expect(e.getTracks()[0].clips.front().id == clipA);
+                expectEquals(e.getTracks()[1].clips.size(), before);
+                expect(e.getTracks()[1].clips.front().id == first.getFirst());
+                e.redo();
+                expect(e.getTracks()[0].clips.empty());
+                expectEquals(e.getTracks()[1].clips.size(), after);
+                e.undo();
+
+                const auto copies = e.copyClips({clipA}, 40.0, 1, mode);
+                const auto copied = e.getTracks()[1].clips.size();
+                expect(copied >= 1);
+                expectEquals(copies.size(), 1);
+                e.undo();
+                expectEquals(e.getTracks()[1].clips.size(), before);
+                expectEquals(e.getTracks()[0].clips.size(), static_cast<size_t>(1));
+                e.redo();
+                expectEquals(e.getTracks()[1].clips.size(), copied);
+                expectEquals(e.getTracks()[0].clips.size(), static_cast<size_t>(1));
+            }
+        }
+
         beginTest("Multitrack: a second file's grid lays out its untouched clip again");
         {
             Edit e;
