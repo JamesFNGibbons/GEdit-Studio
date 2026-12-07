@@ -98,7 +98,9 @@ core::JobQueue::JobId ModelInstallJob::start(core::JobQueue& queue, std::unique_
             if (!progress)
                 return;
             const auto index = raw->getCurrentModel();
-            const auto name = index >= 0 ? raw->getModels()[static_cast<size_t>(index)].displayName : juce::String();
+            if (index < 0)
+                return; // the queue's opening report arrives before the job has started its first model
+            const auto& name = raw->getModels()[static_cast<size_t>(index)].displayName;
             progress(index, raw->getModelProgress(index), raw->getOverallProgress(), name);
         });
 }
