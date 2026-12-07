@@ -64,6 +64,32 @@ inline const juce::Colour meterLow{0xff6fdc8c};
 inline const juce::Colour meterMid{0xfff2d35e};
 inline const juce::Colour meterHigh{0xffff5a5a};
 
+// Overview strip: a Serato-style waveform of the whole mix. Each column is the additive blend of
+// its band energies, so kicks and bass read red, mids and vocals green (yellow with bass), hats and
+// highs blue (cyan with mids) and full-spectrum hits near white, on a near-black background.
+inline const juce::Colour overviewBackground{0xff060708};
+inline const juce::Colour overviewLow{0xffff1e0a};  // bass and kicks
+inline const juce::Colour overviewMid{0xff28ff1e};  // mids and vocals
+inline const juce::Colour overviewHigh{0xff1e5aff}; // hats and highs
+constexpr float overviewPeakBrightness = 0.45f;     // peaks drawn around the brighter RMS body
+inline const juce::Colour overviewCentreLine{0x30ffffff};
+inline const juce::Colour overviewGridBeat{0x16ffffff};
+inline const juce::Colour overviewGridBar{0x2cffffff};
+inline const juce::Colour overviewGridPhrase4{0x48ffffff};
+inline const juce::Colour overviewGridPhrase8{0x68ffffff};
+inline const juce::Colour overviewGridPhrase16{0xa0ffffff};
+inline const juce::Colour overviewGridLabel{0xa0d9dde3};
+inline const juce::Colour overviewViewBox{0xd0ffffff};     // outline of the part shown in the arrangement
+inline const juce::Colour overviewViewBoxFill{0x14ffffff}; // and its fill
+inline const juce::Colour overviewLoupeOutline{0xffffa53d};
+inline const juce::Colour overviewEmptyText{0xff6b7079};
+// Band weights for the colour blend (on each band's RMS), tuned on house tracks so kicks read
+// red/orange, hi-hats blue and vocals green; contrast > 1 makes the dominant band purer.
+constexpr float overviewLowWeight = 1.0f;
+constexpr float overviewMidWeight = 0.8f;
+constexpr float overviewHighWeight = 1.2f;
+constexpr float overviewColourContrast = 2.5f;
+
 // Metrics.
 constexpr int controlBarHeight = 34;
 constexpr int statusBarHeight = 22;
@@ -75,6 +101,8 @@ constexpr int defaultTrackHeight = 84; // a new track's lane height when there a
 constexpr int minTrackHeight = 40;
 constexpr int mixerStripWidth = 78;
 constexpr int panelGap = 2;
+constexpr int overviewHeight = 58;
+constexpr int overviewLoupeWidth = 420; // the magnified view shown while hovering the overview
 constexpr float cornerRadius = 2.0f;
 
 inline juce::Font font(float height = 13.0f, bool bold = false)
