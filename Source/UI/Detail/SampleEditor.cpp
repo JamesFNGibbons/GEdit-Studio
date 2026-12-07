@@ -298,10 +298,10 @@ void SampleEditor::paintRegion(juce::Graphics& g, const model::Clip& clip) const
     g.fillRect(juce::Rectangle<float>(x1 - 1.0f, top, 1.5f, height));
 
     constexpr float flagW = 7.0f, flagH = 9.0f;
-    juce::Path flags;
-    flags.addTriangle(x0, top, x0 + flagW, top + flagH * 0.5f, x0, top + flagH);
-    flags.addTriangle(x1, top, x1 - flagW, top + flagH * 0.5f, x1, top + flagH);
-    g.fillPath(flags);
+    juce::Path flagPath;
+    flagPath.addTriangle(x0, top, x0 + flagW, top + flagH * 0.5f, x0, top + flagH);
+    flagPath.addTriangle(x1, top, x1 - flagW, top + flagH * 0.5f, x1, top + flagH);
+    g.fillPath(flagPath);
 }
 
 void SampleEditor::paintFirstBeatMarker(juce::Graphics& g) const

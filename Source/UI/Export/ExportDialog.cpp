@@ -371,10 +371,10 @@ void ExportDialog::chooseFile(std::function<void()> afterChosen)
 {
     const auto extension = getExportSettings().getFileExtension();
     chooser = std::make_unique<juce::FileChooser>("Export Audio As", targetFile, "*" + extension);
-    const auto flags = juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
-                       juce::FileBrowserComponent::warnAboutOverwriting;
+    const auto chooserFlags = juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles |
+                              juce::FileBrowserComponent::warnAboutOverwriting;
 
-    chooser->launchAsync(flags,
+    chooser->launchAsync(chooserFlags,
                          [safeThis = juce::Component::SafePointer<ExportDialog>(this), then = std::move(afterChosen),
                           extension](const juce::FileChooser& fc)
                          {

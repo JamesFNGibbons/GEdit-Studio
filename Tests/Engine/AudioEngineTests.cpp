@@ -50,9 +50,9 @@ public:
         formats.reset();
     }
 
-    juce::File writeFile(const io::TestDirectory& dir, const juce::String& name, double seconds)
+    juce::File writeFile(const io::TestDirectory& dir, const juce::String& fileName, double seconds)
     {
-        const auto file = dir.getChild(name);
+        const auto file = dir.getChild(fileName);
         io::AudioExportSettings settings;
         settings.bitDepth = 32;
         const auto r = io::AudioFileWriter(*formats).write(
