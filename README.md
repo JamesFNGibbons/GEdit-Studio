@@ -50,15 +50,20 @@ The layout follows Ableton Live's arrangement view:
 - **Control bar**: tap tempo, tempo field (drag or type), ÷2/×2, metronome, quantise + grid size, bars.beats.16ths
   position, play/stop/loop, loop start/length, follow, CPU and output meter
 - **Browser** (left): places, folder tree, search (⌘F), drag files onto the arrangement or double-click
-  to load. Turn on the headphones toggle to preview files when you select them (Space or Esc stops a preview)
-- **Arrangement**: bar ruler with loop brace, coloured clips with waveforms, track header, min:sec ruler
+  to load (into an edit that already has audio, the file is added as a new track). Turn on the headphones toggle to preview files when you select them (Space or Esc stops a preview)
+- **Arrangement**: bar ruler with loop brace, stacked audio tracks with coloured clips and waveforms, a header per
+  track on the right (name, colour, track activator, solo, volume, pan, meter), min:sec ruler
 - **Clip detail** (bottom): clip name, colour and gain; sample BPM, region, "Set 1.1.1" and nudge;
   a zoomable sample editor with draggable region handles and a 1.1.1 grid marker
+- **Mixer** (bottom, ⌘⌥M, in place of the clip detail): a channel strip per track (fader, pan, activator, solo,
+  meter) and the master output meter
 - **Status bar**: explains whatever control is under the mouse
 
 ### Workflow
 
-1. Drop a track on the arrangement (or double-click it in the browser).
+1. Drop a track on the arrangement (or double-click it in the browser). Drop more files to add tracks: onto a
+   track puts the new one below it, under the last track adds it at the end; bar 1 of the file lands on the bar
+   you drop it at.
 2. The BPM, bar 1 and key are detected automatically (the status bar shows the result; ⌘Z undoes it). If
    the detection is off, set the BPM (or use ÷2 / ×2) and drag the 1.1.1 marker in the clip detail view onto the
    first downbeat. Edit > Detect Tempo and Key runs it again.
@@ -75,7 +80,8 @@ The layout follows Ableton Live's arrangement view:
 | Split at marker or selection | ⌘E |
 | Duplicate selection | ⌘D |
 | Cut / copy / paste (paste lands at the insert marker; paste again to append) | ⌘X / ⌘C / ⌘V |
-| Delete clips / clear selected time | Delete |
+| Delete clips / clear selected time / delete selected tracks | Delete |
+| Insert audio track / delete track | ⌘T / Edit > Delete Track (or right-click a track header) |
 | Delete time (close the gap) | ⌘⇧Delete |
 | Insert silence | ⌘I |
 | Loop selection / toggle loop | ⌘L / ⌘⇧L |
@@ -83,13 +89,16 @@ The layout follows Ableton Live's arrangement view:
 | Quantise on/off | ⌘4 |
 | Undo / redo | ⌘Z / ⌘⇧Z |
 | Zoom in / out / fit | = / - / ⇧Z |
-| Toggle browser / clip detail | ⌘⌥B / ⌘⌥L |
+| Toggle browser / clip detail / mixer | ⌘⌥B / ⌘⌥L / ⌘⌥M |
 | Follow playhead / metronome | ⌘⇧F / ⌘⇧M |
 | Taller / shorter waveforms, reset | ⌘⌥= / ⌘⌥- / ⌘⌥0 (or ⌘⌥+scroll) |
-| Track height | Drag the track's bottom edge or ⌥+scroll; ⌘⌥H (or double-click the edge) fills the view |
+| Track height | Drag a track's bottom edge or ⌥+scroll over it (double-click the edge to reset); ⌘⌥H fits the tracks into the view |
+| Solo only this track | ⌘-click its S button |
 
 Clicking in a clip's body or the empty lane places the insert marker; dragging there selects time.
-Drag a clip by its title bar to move it (hold ⌥ to copy it instead), or drag its edges to trim. Cuts get 3 ms fades so they don't click.
+Drag a clip by its title bar to move it, also onto another track (hold ⌥ to copy it instead), or drag its edges
+to trim. Time edits (split, delete/duplicate/insert time) apply to every track. Click a track header to select the
+track (paste goes there), drag headers to reorder tracks, double-click the name to rename. Cuts get 3 ms fades so they don't click.
 
 ## Building
 
