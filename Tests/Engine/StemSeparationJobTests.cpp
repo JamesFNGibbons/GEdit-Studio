@@ -57,6 +57,49 @@ public:
         return juce::Result::ok();
     }
 };
+
+/** FakeSeparator's stems, streamed: reads and writes in blocks of awkward, varying sizes and never
+    holds more than one block. */
+class StreamingFakeSeparator final : public ai::Separator
+{
+public:
+    juce::String getModelId() const override { return "fake"; }
+    double getSampleRate() const override { return 44100.0; }
+    std::vector<ai::Stem> getStems() const override { return {ai::Stem::vocals, ai::Stem::instrumental}; }
+    juce::String getProviderDescription() const override { return "Fake"; }
+
+    juce::Result separate(const juce::AudioBuffer<float>&, std::vector<juce::AudioBuffer<float>>&,
+                          const std::atomic<bool>*, const Progress&) override
+    {
+        return juce::Result::fail("Only streams.");
+    }
+
+    juce::Result separateStream(int length, const MixReader& readMix, const StemWriter& writeStems,
+                                const std::atomic<bool>*, const Progress& progress) override
+    {
+        juce::Random random(11);
+        juce::AudioBuffer<float> block(2, 5000);
+        std::vector<juce::AudioBuffer<float>> stems(2, juce::AudioBuffer<float>(2, 5000 + 7));
+        for (int position = 0; position < length;)
+        {
+            const auto count = juce::jmin(length - position, 1 + random.nextInt(5000));
+            if (const auto read = readMix(block, 0, count); read.failed())
+                return read;
+            for (int s = 0; s < 2; ++s)
+                for (int c = 0; c < 2; ++c)
+                {
+                    stems[static_cast<size_t>(s)].copyFrom(c, 7, block, c, 0, count);
+                    stems[static_cast<size_t>(s)].applyGain(c, 7, count, s == 0 ? 0.3f : 0.7f);
+                }
+            if (const auto written = writeStems(stems, 7, count); written.failed())
+                return written;
+            position += count;
+        }
+        if (progress)
+            progress(1.0);
+        return juce::Result::ok();
+    }
+};
 } // namespace
 
 class StemSeparationJobTests : public juce::UnitTest
@@ -161,6 +204,42 @@ public:
             const auto result =
                 StemSeparationJob::separate({source, ai::StemQuality::fast, {}}, cancelledOptions, context);
             expect(core::Job::isCancelledResult(result.result));
+        }
+
+        beginTest("A streaming separator gives exactly the same stems");
+        {
+            auto streamingOptions = options;
+            streamingOptions.cacheFolder = folder.getChild("Streamed");
+            streamingOptions.makeSeparator = [](ai::StemQuality, std::unique_ptr<ai::Separator>& separator)
+            {
+                separator = std::make_unique<StreamingFakeSeparator>();
+                return juce::Result::ok();
+            };
+
+            core::JobContext wholeContext, streamedContext;
+            const auto whole = StemSeparationJob::separate({source, ai::StemQuality::fast, {}}, options, wholeContext);
+            const auto streamed =
+                StemSeparationJob::separate({source, ai::StemQuality::fast, {}}, streamingOptions, streamedContext);
+            expect(whole.result.wasOk(), whole.result.getErrorMessage());
+            expect(streamed.result.wasOk(), streamed.result.getErrorMessage());
+            expectEquals(streamedContext.getProgress(), 1.0);
+
+            if (whole.stems.size() == 2 && streamed.stems.size() == 2)
+                for (size_t s = 0; s < 2; ++s)
+                {
+                    io::DecodedAudio a, b;
+                    expect(decode(whole.stems[s].file, a).wasOk());
+                    expect(decode(streamed.stems[s].file, b).wasOk());
+                    expectEquals(b.buffer.getNumSamples(), length);
+                    expectEquals(b.sampleRate, sourceRate);
+                    if (a.buffer.getNumSamples() == length && b.buffer.getNumSamples() == length)
+                        for (int c = 0; c < 2; ++c)
+                            expectEquals(io::maxDifference(a.buffer, c, b.buffer, c, length), 0.0f);
+                }
+            // Only the stems are left: no temporary files.
+            if (!streamed.stems.empty())
+                expectEquals(streamed.stems[0].file.getParentDirectory().getNumberOfChildFiles(juce::File::findFiles),
+                             2);
         }
 
         // A real separation with the downloaded model, only when asked for:
