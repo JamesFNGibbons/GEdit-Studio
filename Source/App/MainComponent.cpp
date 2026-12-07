@@ -23,6 +23,7 @@
 #include "MainComponent.h"
 
 #include "Core/TimeFormat.h"
+#include "Engine/StemSeparationJob.h"
 #include "UI/Settings/AudioSettingsPage.h"
 #include "UI/Settings/GeneralSettingsPage.h"
 #include "UI/Theme.h"
@@ -498,50 +499,30 @@ void MainComponent::separateStems(const ui::StemSeparationRequest& request)
     stemsPanel.setBusy(true);
     stemsPanel.setStatus("Separating " + track->file.getFileName() + "...");
 
-    // TODO(stems): start engine::StemSeparationJob here, on the job queue. Once the engine lands, uncomment
-    // this block, delete everything after it in this function, include "Engine/StemSeparationJob.h" and make
-    // ui::StemSeparationRequest an alias of engine::StemSeparationRequest (UI/Stems/StemsPanel.h).
-    // stemJob = jobQueue.add(
-    //     std::make_unique<engine::StemSeparationJob>(
-    //         request,
-    //         [safe = juce::Component::SafePointer<MainComponent>(this)](engine::StemSeparationResult result)
-    //         {
-    //             juce::MessageManager::callAsync(
-    //                 [safe, result = std::move(result)]
-    //                 {
-    //                     if (safe == nullptr)
-    //                         return;
-    //                     safe->stemJob = 0;
-    //                     if (result.result.failed())
-    //                     {
-    //                         safe->stemsPanel.setBusy(false);
-    //                         if (!core::Job::isCancelledResult(result.result))
-    //                             safe->stemsPanel.setStatus(result.result.getErrorMessage(), true);
-    //                         else
-    //                             safe->stemsPanel.setStatus("Cancelled.");
-    //                         return;
-    //                     }
-    //                     std::vector<std::pair<juce::String, juce::File>> files;
-    //                     for (const auto& stem : result.stems)
-    //                         files.emplace_back(ai::getStemName(stem.stem), stem.file);
-    //                     safe->importStems(safe->stemTrack, std::move(files));
-    //                 });
-    //         }),
-    //     {}, [this](double progress, const juce::String&) { stemsPanel.setProgress(static_cast<float>(progress)); });
-    // Until then, a dev aid to try the import: GEDIT_STEMS_DEV_FILES="/path/vocals.wav;/path/inst.wav" stands in
-    // for the separator's output, one file per ticked stem, in order.
-    const auto devFiles =
-        juce::StringArray::fromTokens(juce::SystemStats::getEnvironmentVariable("GEDIT_STEMS_DEV_FILES", {}), ";", {});
-    if (!devFiles.isEmpty())
-    {
-        std::vector<std::pair<juce::String, juce::File>> files;
-        for (size_t i = 0; i < request.stems.size() && i < static_cast<size_t>(devFiles.size()); ++i)
-            files.emplace_back(ai::getStemName(request.stems[i]), juce::File(devFiles[static_cast<int>(i)].trim()));
-        importStems(stemTrack, std::move(files));
-        return;
-    }
-    stemsPanel.setBusy(false);
-    stemsPanel.setStatus("Stem separation isn't available in this build yet.", true);
+    engine::StemSeparationRequest job{request.audioFile, request.quality, request.stems};
+    stemJob = jobQueue.add(
+        std::make_unique<engine::StemSeparationJob>(
+            std::move(job),
+            [safe = juce::Component::SafePointer<MainComponent>(this)](engine::StemSeparationResult result)
+            {
+                if (safe == nullptr)
+                    return;
+                safe->stemJob = 0;
+                if (result.result.failed())
+                {
+                    safe->stemsPanel.setBusy(false);
+                    if (!core::Job::isCancelledResult(result.result))
+                        safe->stemsPanel.setStatus(result.result.getErrorMessage(), true);
+                    else
+                        safe->stemsPanel.setStatus("Cancelled.");
+                    return;
+                }
+                std::vector<std::pair<juce::String, juce::File>> files;
+                for (const auto& stem : result.stems)
+                    files.emplace_back(ai::getStemName(stem.stem), stem.file);
+                safe->importStems(safe->stemTrack, std::move(files));
+            }),
+        {}, [this](double progress, const juce::String&) { stemsPanel.setProgress(static_cast<float>(progress)); });
 }
 
 void MainComponent::importStems(const juce::Uuid& trackId, std::vector<std::pair<juce::String, juce::File>> stemFiles)
