@@ -215,6 +215,30 @@ public:
             }
         }
 
+        beginTest("Fades and crossfades export exactly as they play");
+        {
+            auto fadedIn = clip(2.0, 6.0, 0.0);
+            fadedIn.fadeIn = {0.7, model::FadeCurve::linear};
+            fadedIn.fadeOut = {0.4, model::FadeCurve::equalPower}; // crossfades with the next clip
+            auto incoming = clip(10.0, 14.0, 8.0, -2.0f, 1);
+            incoming.fadeIn = {0.6, model::FadeCurve::equalPower};
+            incoming.fadeOut = {1.3, model::FadeCurve::linear};
+            const std::vector<model::Track> tracks{track({fadedIn, incoming}), track({clip(3.0, 9.0, 2.0)}, -6.0f)};
+            const std::vector<model::Source> models{{sourceId(0), juce::File(), 30.0, 120.0, 0.0},
+                                                    {sourceId(1), juce::File(), 30.0, 120.0, 0.0}};
+            const auto faded = ArrangementSnapshot::create(models, tracks, model::BeatGrid(120.0), {});
+            expect(faded->tracks[0].regions[1].timelineStartSeconds < 4.0); // the crossfade starts early
+
+            for (const auto rate : {48000.0, 44100.0})
+            {
+                const auto range = OfflineRenderer::getArrangementRange(*faded);
+                juce::AudioBuffer<float> offline;
+                expect(OfflineRenderer::render(*faded, sources, settingsFor(range, rate), offline).wasOk());
+                const auto realTime = renderRealTime(*faded, sources, rate, 0.0, offline.getNumSamples(), 512);
+                expectEquals(countDifferences(offline, realTime), 0, "rate " + juce::String(rate));
+            }
+        }
+
         beginTest("Block size only affects the last bits of the playhead");
         {
             auto settings = settingsFor(OfflineRenderer::getArrangementRange(*snapshot), sourceRate);

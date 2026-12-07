@@ -64,6 +64,16 @@ inline const juce::Colour meterLow{0xff6fdc8c};
 inline const juce::Colour meterMid{0xfff2d35e};
 inline const juce::Colour meterHigh{0xffff5a5a};
 
+// Clip fades (arrangement): the part of the waveform a fade turns down is shaded, the curve drawn
+// over it, and a small square handle sits at the top of each fade (hover or selected clips).
+inline const juce::Colour fadeShade{0x59000000};
+inline const juce::Colour fadeCurve{0xe6ffffff};
+inline const juce::Colour fadeHandle{0xffffffff};
+inline const juce::Colour fadeHandleOutline{0xff111214};
+constexpr float fadeHandleSize = 7.0f;   // the square handle's side, px
+constexpr float fadeHandleGrabPx = 6.0f; // how near the pointer must be to grab a handle
+constexpr float fadeCurveThickness = 1.2f;
+
 // Overview strip: a Serato-style waveform of the whole mix. Each column is the additive blend of
 // its band energies, so kicks and bass read red, mids and vocals green (yellow with bass), hats and
 // highs blue (cyan with mids) and full-spectrum hits near white, on a near-black background.

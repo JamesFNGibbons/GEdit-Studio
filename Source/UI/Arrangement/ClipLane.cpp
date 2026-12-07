@@ -22,6 +22,7 @@
 
 #include "ClipLane.h"
 
+#include "DSP/Primitives/Fade.h"
 #include "Engine/AudioEngine.h"
 #include "UI/Mixer/TrackMixControls.h"
 #include "UI/SourceThumbnails.h"
@@ -47,6 +48,11 @@ enum MenuIds
     menuDelete,
     menuRename,
     menuResetGain,
+    menuFadeInLinear,
+    menuFadeInEqualPower,
+    menuFadeOutLinear,
+    menuFadeOutEqualPower,
+    menuRemoveFades,
     menuColourBase = 100
 };
 } // namespace
@@ -121,8 +127,10 @@ void ClipLane::paint(juce::Graphics& g)
         paintGrid(g, area);
 
         // Clips that aren't being dragged.
-        for (const auto& c : tracks[static_cast<size_t>(i)].clips)
+        const auto& clips = tracks[static_cast<size_t>(i)].clips;
+        for (size_t k = 0; k < clips.size(); ++k)
         {
+            const auto& c = clips[k];
             if (moving && movingIds.contains(c.id) && !copyDrag)
             {
                 paintGhost(g, c, area);
@@ -130,7 +138,8 @@ void ClipLane::paint(juce::Graphics& g)
             }
             if (trimming && c.id == dragClipId)
                 continue;
-            paintClip(g, c, c.timelineStartBeats, selection.contains(c.id), area);
+            paintClip(g, c, c.timelineStartBeats, selection.contains(c.id), area, k > 0 ? &clips[k - 1] : nullptr,
+                      k + 1 < clips.size() ? &clips[k + 1] : nullptr);
         }
 
         g.setColour(theme::outline);
@@ -273,7 +282,7 @@ void ClipLane::paintGrid(juce::Graphics& g, juce::Rectangle<int> area) const
 }
 
 void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double displayStart, bool selected,
-                         juce::Rectangle<int> trackArea) const
+                         juce::Rectangle<int> trackArea, const model::Clip* previous, const model::Clip* next) const
 {
     const auto spb = edit.secondsPerBeat();
     const auto displayEnd = displayStart + c.getSourceLengthSeconds() / spb;
@@ -330,6 +339,8 @@ void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double display
         }
     }
 
+    paintFades(g, c, displayStart, r, previous, next, selected || c.id == hoverClipId);
+
     // Title text sticks to the left edge of the view when the clip starts off-screen.
     const auto textLeft = juce::jmax(title.getX(), 0.0f) + 4.0f;
     auto textArea = title.withLeft(textLeft).withRight(title.getRight() - 3.0f);
@@ -355,6 +366,139 @@ void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double display
     {
         g.setColour(theme::outline.withAlpha(0.8f));
         g.drawRoundedRectangle(r.reduced(0.5f), radius, 1.0f);
+    }
+}
+
+juce::Point<float> ClipLane::fadeHandleCentre(const model::Clip& c, model::FadeEdge edge, double displayStart,
+                                              float trackTop) const
+{
+    const auto start = zoom.beatToXf(displayStart);
+    const auto end = zoom.beatToXf(displayStart + edit.getClipLengthBeats(c));
+    const auto x = edge == model::FadeEdge::in
+                       ? zoom.beatToXf(displayStart + edit.getFadeBeats(c, edge))
+                       : zoom.beatToXf(displayStart + edit.getClipLengthBeats(c) - edit.getFadeBeats(c, edge));
+    // Keep a zero-length fade's handle just inside the clip's corner so it can be grabbed.
+    const auto half = theme::fadeHandleSize * 0.5f;
+    const auto lo = start + half, hi = juce::jmax(lo, end - half - 1.0f);
+    return {juce::jlimit(lo, hi, x), trackTop + 1.0f + static_cast<float>(theme::clipTitleHeight) + half + 1.0f};
+}
+
+void ClipLane::paintFades(juce::Graphics& g, const model::Clip& c, double displayStart, juce::Rectangle<float> clipArea,
+                          const model::Clip* previous, const model::Clip* next, bool handles) const
+{
+    const auto body = clipArea.withTrimmedTop(static_cast<float>(theme::clipTitleHeight));
+    if (body.getHeight() < 4.0f || body.getWidth() < 2.0f)
+        return;
+
+    const auto shapeOf = [](model::FadeCurve curve)
+    { return curve == model::FadeCurve::equalPower ? dsp::FadeShape::equalPower : dsp::FadeShape::linear; };
+
+    /** A fade drawn over [from, to] beats; `crossfade` also draws the neighbour's opposite curve. */
+    struct Span
+    {
+        double from = 0.0, to = 0.0;
+        dsp::FadeShape shape = dsp::FadeShape::linear;
+        bool crossfade = false;
+    };
+
+    // Where clips touch, their fades make one crossfade across the boundary (as the renderer plays
+    // it, ignoring the rare case of a source too short to play on under the whole fade).
+    const auto start = displayStart;
+    const auto end = displayStart + edit.getClipLengthBeats(c);
+    const auto touching = [&](const model::Clip* other, double at, bool otherIsBefore)
+    {
+        if (other == nullptr || !juce::approximatelyEqual(displayStart, c.timelineStartBeats))
+            return false;
+        const auto edge = otherIsBefore ? edit.getClipEndBeats(*other) : other->timelineStartBeats;
+        return std::abs(edge - at) < 1.0e-6;
+    };
+
+    Span in{start, start + edit.getFadeBeats(c, model::FadeEdge::in), shapeOf(c.fadeIn.curve)};
+    if (touching(previous, start, true) && (previous->fadeOut.isActive() || c.fadeIn.isActive()))
+    {
+        in.from = start - edit.getFadeBeats(*previous, model::FadeEdge::out);
+        in.crossfade = true;
+        if (previous->fadeOut.seconds > c.fadeIn.seconds)
+            in.shape = shapeOf(previous->fadeOut.curve);
+    }
+
+    Span out{end - edit.getFadeBeats(c, model::FadeEdge::out), end, shapeOf(c.fadeOut.curve)};
+    if (touching(next, end, false) && (next->fadeIn.isActive() || c.fadeOut.isActive()))
+    {
+        out.to = end + edit.getFadeBeats(*next, model::FadeEdge::in);
+        out.crossfade = true;
+        if (next->fadeIn.seconds >= c.fadeOut.seconds)
+            out.shape = shapeOf(next->fadeIn.curve);
+    }
+
+    {
+        juce::Graphics::ScopedSaveState save(g);
+        g.reduceClipRegion(body.getSmallestIntegerContainer());
+        const auto visible = g.getClipBounds();
+
+        const auto drawSpan = [&](const Span& span, bool rising)
+        {
+            const auto x0 = zoom.beatToXf(span.from);
+            const auto x1 = zoom.beatToXf(span.to);
+            const auto width = static_cast<double>(x1 - x0);
+            if (width < 0.5)
+                return;
+
+            const auto gainAt = [&](float x, bool up)
+            {
+                const auto d = up ? static_cast<double>(x - x0) : static_cast<double>(x1 - x);
+                return dsp::fadeGainAt(span.shape, d, width);
+            };
+            const auto yFor = [&](float gain) { return body.getBottom() - gain * body.getHeight(); };
+
+            const auto from = juce::jmax(x0, static_cast<float>(visible.getX()) - 2.0f);
+            const auto to = juce::jmin(x1, static_cast<float>(visible.getRight()) + 2.0f);
+            if (to <= from)
+                return;
+
+            // Shade what the fade turns down: one column per pixel, from the top down to the curve.
+            g.setColour(theme::fadeShade);
+            for (auto x = std::floor(from); x < to; x += 1.0f)
+                g.fillRect(juce::Rectangle<float>(x, body.getY(), 1.0f, yFor(gainAt(x + 0.5f, rising)) - body.getY()));
+
+            const auto drawCurve = [&](bool up, juce::Colour colour)
+            {
+                g.setColour(colour);
+                auto prevX = from;
+                auto prevY = yFor(gainAt(from, up));
+                for (auto x = from + 2.0f;; x += 2.0f)
+                {
+                    const auto cx = juce::jmin(x, to);
+                    const auto cy = yFor(gainAt(cx, up));
+                    g.drawLine(prevX, prevY, cx, cy, theme::fadeCurveThickness);
+                    prevX = cx;
+                    prevY = cy;
+                    if (cx >= to)
+                        break;
+                }
+            };
+            if (span.crossfade)
+                drawCurve(!rising, theme::fadeCurve.withMultipliedAlpha(0.45f)); // the neighbour's side
+            drawCurve(rising, theme::fadeCurve);
+        };
+
+        drawSpan(in, true);
+        drawSpan(out, false);
+    }
+
+    if (handles)
+    {
+        for (const auto edge : {model::FadeEdge::in, model::FadeEdge::out})
+        {
+            const auto centre = fadeHandleCentre(c, edge, displayStart, clipArea.getY() - 1.0f);
+            if (!clipArea.contains(centre))
+                continue;
+            const auto box = juce::Rectangle<float>(theme::fadeHandleSize, theme::fadeHandleSize).withCentre(centre);
+            g.setColour(theme::fadeHandle);
+            g.fillRect(box);
+            g.setColour(theme::fadeHandleOutline);
+            g.drawRect(box, 1.0f);
+        }
     }
 }
 
@@ -394,6 +538,10 @@ ClipLane::Hit ClipLane::hitTestClips(juce::Point<float> p) const
     const model::Clip* edgeClip = nullptr;
     auto edgeZone = Zone::empty;
     auto bestDist = edgeGrabPx + 1.0f;
+    const model::Clip* fadeClip = nullptr;
+    auto fadeZone = Zone::empty;
+    auto bestFadeDist = theme::fadeHandleGrabPx + 1.0f;
+    const auto trackTop = static_cast<float>(getTrackBounds(*trackIndex).getY());
 
     for (const auto& c : tracks[static_cast<size_t>(*trackIndex)].clips)
     {
@@ -409,6 +557,19 @@ ClipLane::Hit ClipLane::hitTestClips(juce::Point<float> p) const
 
         if (inTitle)
             continue;
+
+        // Fade handles sit at the top corners of the waveform and win over the trim edges there.
+        for (const auto edge : {model::FadeEdge::in, model::FadeEdge::out})
+        {
+            const auto centre = fadeHandleCentre(c, edge, c.timelineStartBeats, trackTop);
+            const auto d = juce::jmax(std::abs(p.x - centre.x), std::abs(p.y - centre.y));
+            if (d <= theme::fadeHandleGrabPx && d < bestFadeDist)
+            {
+                bestFadeDist = d;
+                fadeClip = &c;
+                fadeZone = edge == model::FadeEdge::in ? Zone::fadeIn : Zone::fadeOut;
+            }
+        }
 
         // Narrow clips get a smaller handle so the body stays clickable.
         const auto reach = juce::jmin(edgeGrabPx, (x2 - x1) / 3.0f);
@@ -430,7 +591,12 @@ ClipLane::Hit ClipLane::hitTestClips(juce::Point<float> p) const
         }
     }
 
-    if (edgeClip != nullptr)
+    if (fadeClip != nullptr)
+    {
+        result.zone = fadeZone;
+        result.clip = fadeClip;
+    }
+    else if (edgeClip != nullptr)
     {
         result.zone = edgeZone;
         result.clip = edgeClip;
@@ -449,14 +615,62 @@ ClipLane::Hit ClipLane::hitTestClips(juce::Point<float> p) const
 
 void ClipLane::mouseMove(const juce::MouseEvent& e)
 {
-    switch (hitTestClips(e.position).zone)
+    const auto hit = hitTestClips(e.position);
+    switch (hit.zone)
     {
         case Zone::trimStart:
         case Zone::trimEnd: setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); break;
+        case Zone::fadeIn:
+        case Zone::fadeOut: setMouseCursor(juce::MouseCursor::DraggingHandCursor); break;
         case Zone::title:
         case Zone::body:
         case Zone::empty: setMouseCursor(juce::MouseCursor::NormalCursor); break;
     }
+
+    // Show the hovered clip's fade handles.
+    const auto hovered = hit.clip != nullptr ? hit.clip->id : juce::Uuid::null();
+    if (hovered != hoverClipId)
+    {
+        hoverClipId = hovered;
+        repaint();
+    }
+}
+
+void ClipLane::mouseExit(const juce::MouseEvent&)
+{
+    if (!hoverClipId.isNull() && drag == Drag::none)
+    {
+        hoverClipId = juce::Uuid::null();
+        repaint();
+    }
+}
+
+juce::String ClipLane::getTooltip()
+{
+    if (drag != Drag::none)
+        return {};
+
+    switch (hitTestClips(getMouseXYRelative().toFloat()).zone)
+    {
+        case Zone::fadeIn:
+            return "Fade in: drag to set its length (snaps to the grid while quantise is on; hold Cmd to drag "
+                   "freely). Where the clip touches the one before, the fades make a crossfade. Right-click for the "
+                   "fade curve.";
+        case Zone::fadeOut:
+            return "Fade out: drag to set its length (snaps to the grid while quantise is on; hold Cmd to drag "
+                   "freely). Where the clip touches the one after, the fades make a crossfade. Right-click for the "
+                   "fade curve.";
+        case Zone::trimStart: return "Drag to trim the start of the clip (hold Cmd to bypass the grid).";
+        case Zone::trimEnd: return "Drag to trim the end of the clip (hold Cmd to bypass the grid).";
+        case Zone::title:
+            return "Clip: click to select, drag to move (Alt-drag copies). With XF on, a clip dropped over another's "
+                   "edge crossfades into it. Right-click for clip options.";
+        case Zone::body:
+            return "Click to set the insert marker, drag to select time. Drag the squares at the top corners to "
+                   "fade. Right-click for clip options.";
+        case Zone::empty: return "Click to set the insert marker, drag to select time. Drop audio files here.";
+    }
+    return {};
 }
 
 void ClipLane::setPositionFromClick(double beat)
@@ -541,6 +755,19 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
             drag = hit.zone == Zone::trimStart ? Drag::trimStart : Drag::trimEnd;
             dragClipId = hit.clip->id;
             trimPreview = *hit.clip;
+            return;
+        }
+
+        case Zone::fadeIn:
+        case Zone::fadeOut:
+        {
+            if (!editorState.isSelected(hit.clip->id))
+                editorState.selectClip(hit.clip->id);
+            editorState.selectTrack(trackIdAt(hit.track));
+            drag = hit.zone == Zone::fadeIn ? Drag::fadeIn : Drag::fadeOut;
+            dragClipId = hit.clip->id;
+            hoverClipId = hit.clip->id;
+            fadeGestureOpen = false;
             return;
         }
 
@@ -728,6 +955,27 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
             break;
         }
 
+        case Drag::fadeIn:
+        case Drag::fadeOut:
+        {
+            const auto* c = edit.findClip(dragClipId);
+            if (c == nullptr)
+                break;
+            // The fade's inner end follows the pointer, snapped to the grid; Edit limits the length
+            // to what the clip has room for. It only changes this clip, so it is applied live.
+            const auto edge = drag == Drag::fadeIn ? model::FadeEdge::in : model::FadeEdge::out;
+            const auto beat = snapUnlessCmd(zoom.xToBeat(e.position.x), e.mods);
+            const auto lengthBeats =
+                edge == model::FadeEdge::in ? beat - c->timelineStartBeats : edit.getClipEndBeats(*c) - beat;
+            if (!fadeGestureOpen)
+            {
+                edit.beginGesture(edge == model::FadeEdge::in ? "Fade In" : "Fade Out");
+                fadeGestureOpen = true;
+            }
+            edit.setClipFade(dragClipId, edge, juce::jmax(0.0, lengthBeats) * spb);
+            break;
+        }
+
         case Drag::timeSelect:
         {
             const auto beat = juce::jmax(0.0, snapUnlessCmd(zoom.xToBeat(e.position.x), e.mods));
@@ -767,6 +1015,12 @@ void ClipLane::mouseUp(const juce::MouseEvent&)
     drag = Drag::none;
     dragStarted = false;
 
+    if (fadeGestureOpen)
+    {
+        edit.endGesture();
+        fadeGestureOpen = false;
+    }
+
     if (!started)
     {
         if (finished == Drag::move || finished == Drag::trimStart || finished == Drag::trimEnd)
@@ -783,14 +1037,14 @@ void ClipLane::mouseUp(const juce::MouseEvent&)
             if (copyDrag)
             {
                 edit.beginGesture("Copy Clips");
-                const auto copies = edit.copyClips(movingIds, moveDelta, moveTrackDelta);
+                const auto copies = edit.copyClips(movingIds, moveDelta, moveTrackDelta, editorState.getPlaceMode());
                 edit.endGesture();
                 editorState.setSelectedClips(copies); // like Ableton, the copies end up selected
             }
             else if (!juce::approximatelyEqual(moveDelta, 0.0) || moveTrackDelta != 0)
             {
                 edit.beginGesture("Move Clips");
-                edit.moveClips(movingIds, moveDelta, moveTrackDelta);
+                edit.moveClips(movingIds, moveDelta, moveTrackDelta, editorState.getPlaceMode());
                 edit.endGesture();
             }
             if (targetTrack >= 0 && targetTrack < static_cast<int>(tracks.size()))
@@ -811,6 +1065,9 @@ void ClipLane::mouseUp(const juce::MouseEvent&)
             edit.trimClipEnd(dragClipId, edit.getClipEndBeats(trimPreview));
             edit.endGesture();
             break;
+
+        case Drag::fadeIn:
+        case Drag::fadeOut: break; // already applied while dragging
 
         case Drag::timeSelect:
             // The insert marker follows the start of the selection.
@@ -856,6 +1113,18 @@ void ClipLane::showClipMenu(const model::Clip& clip, double beat)
     m.addItem(menuRename, "Rename...");
     m.addSubMenu("Colour", colours);
     m.addItem(menuResetGain, "Reset Gain", std::abs(clip.gainDb) > 0.0f);
+    m.addSeparator();
+
+    const auto curveMenu = [](const model::ClipFade& fade, int linearId, int equalPowerId)
+    {
+        juce::PopupMenu curves;
+        curves.addItem(linearId, "Linear", true, fade.curve == model::FadeCurve::linear);
+        curves.addItem(equalPowerId, "Equal Power", true, fade.curve == model::FadeCurve::equalPower);
+        return curves;
+    };
+    m.addSubMenu("Fade In Curve", curveMenu(clip.fadeIn, menuFadeInLinear, menuFadeInEqualPower));
+    m.addSubMenu("Fade Out Curve", curveMenu(clip.fadeOut, menuFadeOutLinear, menuFadeOutEqualPower));
+    m.addItem(menuRemoveFades, "Remove Fades", clip.fadeIn.isActive() || clip.fadeOut.isActive());
 
     juce::Component::SafePointer<ClipLane> safe(this);
     m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(),
@@ -908,6 +1177,19 @@ void ClipLane::showClipMenu(const model::Clip& clip, double beat)
 
                             case menuRename: self.showRenameDialog(id); break;
                             case menuResetGain: self.edit.setClipGain(id, 0.0f); break;
+                            case menuFadeInLinear:
+                                self.edit.setClipFadeCurve(id, model::FadeEdge::in, model::FadeCurve::linear);
+                                break;
+                            case menuFadeInEqualPower:
+                                self.edit.setClipFadeCurve(id, model::FadeEdge::in, model::FadeCurve::equalPower);
+                                break;
+                            case menuFadeOutLinear:
+                                self.edit.setClipFadeCurve(id, model::FadeEdge::out, model::FadeCurve::linear);
+                                break;
+                            case menuFadeOutEqualPower:
+                                self.edit.setClipFadeCurve(id, model::FadeEdge::out, model::FadeCurve::equalPower);
+                                break;
+                            case menuRemoveFades: self.edit.removeClipFades(id); break;
                             default: break;
                         }
                     });

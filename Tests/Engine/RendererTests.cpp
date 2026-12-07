@@ -254,6 +254,158 @@ public:
         }
 
         runMixTests(src);
+        runFadeTests();
+    }
+
+    /** A 20 s source holding a constant level per channel, so the output is the gain applied to it. */
+    static SourceAudio makeConstantSource(float left, float right)
+    {
+        SourceAudio s;
+        s.sampleRate = sr;
+        s.buffer.setSize(2, static_cast<int>(20.0 * sr));
+        juce::FloatVectorOperations::fill(s.buffer.getWritePointer(0), left, s.buffer.getNumSamples());
+        juce::FloatVectorOperations::fill(s.buffer.getWritePointer(1), right, s.buffer.getNumSamples());
+        return s;
+    }
+
+    static model::Clip withFades(model::Clip c, double inSeconds, double outSeconds,
+                                 model::FadeCurve curve = model::FadeCurve::linear)
+    {
+        c.fadeIn = {inSeconds, curve};
+        c.fadeOut = {outSeconds, curve};
+        return c;
+    }
+
+    void runFadeTests()
+    {
+        // Source 0 is heard only on the left, source 1 only on the right: across a crossfade the left
+        // channel is the outgoing clip's gain and the right channel the incoming clip's.
+        const auto left = makeConstantSource(1.0f, 0.0f);
+        const auto right = makeConstantSource(0.0f, 1.0f);
+        const std::vector<const SourceAudio*> sides{&left, &right};
+        const auto ones = makeConstantSource(1.0f, 1.0f);
+        const std::vector<const SourceAudio*> onesOnly{&ones};
+
+        const auto renderSeconds = [&](const ArrangementSnapshot& s, SourceAudioList sources, double seconds)
+        {
+            const auto n = static_cast<int>(seconds * sr);
+            RenderScratch scratch;
+            scratch.prepare(n, static_cast<int>(s.tracks.size()));
+            return render(s, sources, scratch, 0.0, n).buffer;
+        };
+        const auto sampleAt = [](double seconds) { return static_cast<int>(std::lround(seconds * sr)); };
+
+        beginTest("Clip fades: linear fade-in and equal-power fade-out shapes");
+        {
+            // 4 s clip at bar 1: 1 s linear fade-in, 1 s equal-power fade-out.
+            auto c = clip(2.0, 6.0, 0.0);
+            c.fadeIn = {1.0, model::FadeCurve::linear};
+            c.fadeOut = {1.0, model::FadeCurve::equalPower};
+            const auto out = renderSeconds(*snap({c}), onesOnly, 4.0);
+
+            expectWithinAbsoluteError(out.getSample(0, 0), 0.0f, 1.0e-7f);
+            expectWithinAbsoluteError(out.getSample(0, sampleAt(0.25)), 0.25f, 1.0e-5f);
+            expectWithinAbsoluteError(out.getSample(1, sampleAt(0.5)), 0.5f, 1.0e-5f);
+            expectWithinAbsoluteError(out.getSample(0, sampleAt(2.0)), 1.0f, 1.0e-6f);
+            // Half-way through the fade-out (0.5 s before the end): sin(pi/4).
+            expectWithinAbsoluteError(out.getSample(0, sampleAt(3.5)), 0.70710678f, 1.0e-5f);
+            expectWithinAbsoluteError(out.getSample(0, sampleAt(3.0) - 1), 1.0f, 1.0e-6f);
+            expect(out.getSample(0, sampleAt(4.0) - 1) < 1.0e-3f);
+        }
+
+        beginTest("Fades shorter than the anti-click fade use it; hard cuts keep it");
+        {
+            const auto s = snap({withFades(clip(2.0, 6.0, 0.0), 0.001, 0.0)});
+            const auto& r = s->tracks[0].regions[0];
+            expectWithinAbsoluteError(r.fadeInSeconds, ArrangementRenderer::fadeSeconds, 1.0e-12);
+            expect(r.fadeInShape == dsp::FadeShape::linear);
+            expectWithinAbsoluteError(r.fadeOutSeconds, ArrangementRenderer::fadeSeconds, 1.0e-12);
+        }
+
+        beginTest("Linear crossfade at a boundary: both sides play on and sum to unity");
+        {
+            // A (left) ends at 2 s; B (right) starts there. A's 0.5 s fade-out and B's 0.5 s fade-in
+            // make one crossfade from 1.5 s to 2.5 s.
+            const auto a = withFades(clip(2.0, 4.0, 0.0, 0.0f, 0), 0.0, 0.5);
+            const auto b = withFades(clip(6.0, 8.0, 4.0, 0.0f, 1), 0.5, 0.0);
+            const auto s = snapTracks({track({a, b})});
+            const auto& regions = s->tracks[0].regions;
+            expectWithinAbsoluteError(regions[0].getEndSeconds(), 2.5, 1.0e-9);      // A plays on under B's fade
+            expectWithinAbsoluteError(regions[1].timelineStartSeconds, 1.5, 1.0e-9); // B starts early
+            expectWithinAbsoluteError(regions[1].sourceStartSeconds, 5.5, 1.0e-9);
+
+            const auto out = renderSeconds(*s, sides, 3.0);
+            expectWithinAbsoluteError(out.getSample(0, sampleAt(1.4)), 1.0f, 1.0e-6f);
+            expectWithinAbsoluteError(out.getSample(1, sampleAt(1.4)), 0.0f, 1.0e-6f);
+            expectWithinAbsoluteError(out.getSample(0, sampleAt(1.75)), 0.75f, 1.0e-5f);
+            expectWithinAbsoluteError(out.getSample(1, sampleAt(1.75)), 0.25f, 1.0e-5f);
+            expectWithinAbsoluteError(out.getSample(0, sampleAt(2.0)), 0.5f, 1.0e-5f);
+            expectWithinAbsoluteError(out.getSample(1, sampleAt(2.25)), 0.75f, 1.0e-5f);
+            expectWithinAbsoluteError(out.getSample(1, sampleAt(2.6)), 1.0f, 1.0e-6f);
+            expectWithinAbsoluteError(out.getSample(0, sampleAt(2.6)), 0.0f, 1.0e-6f);
+
+            float worst = 0.0f;
+            for (int i = sampleAt(1.5); i < sampleAt(2.5); ++i)
+                worst = juce::jmax(worst, std::abs(out.getSample(0, i) + out.getSample(1, i) - 1.0f));
+            expect(worst < 1.0e-5f, "linear crossfade sums to 1, worst error " + juce::String(worst));
+        }
+
+        beginTest("Equal-power crossfade keeps constant power; one-sided crossfades work too");
+        {
+            const auto a = withFades(clip(2.0, 4.0, 0.0, 0.0f, 0), 0.0, 0.25, model::FadeCurve::equalPower);
+            const auto b = withFades(clip(6.0, 8.0, 4.0, 0.0f, 1), 0.25, 0.0, model::FadeCurve::equalPower);
+            const auto out = renderSeconds(*snapTracks({track({a, b})}), sides, 3.0);
+            float worst = 0.0f;
+            for (int i = sampleAt(1.75); i < sampleAt(2.25); ++i)
+            {
+                const auto l = out.getSample(0, i), r = out.getSample(1, i);
+                worst = juce::jmax(worst, std::abs(l * l + r * r - 1.0f));
+            }
+            expect(worst < 1.0e-5f, "equal-power crossfade keeps power, worst error " + juce::String(worst));
+            expectWithinAbsoluteError(out.getSample(0, sampleAt(2.0)), 0.70710678f, 1.0e-5f);
+
+            // Only the incoming clip has a fade: the crossfade lies after the boundary.
+            const auto lateOnly = renderSeconds(
+                *snapTracks({track({clip(2.0, 4.0, 0.0, 0.0f, 0), withFades(clip(6.0, 8.0, 4.0, 0.0f, 1), 0.5, 0.0)})}),
+                sides, 3.0);
+            expectWithinAbsoluteError(lateOnly.getSample(0, sampleAt(1.9)), 1.0f, 1.0e-6f);
+            expectWithinAbsoluteError(lateOnly.getSample(1, sampleAt(1.9)), 0.0f, 1.0e-6f);
+            expectWithinAbsoluteError(lateOnly.getSample(0, sampleAt(2.25)), 0.5f, 1.0e-5f);
+            expectWithinAbsoluteError(lateOnly.getSample(1, sampleAt(2.25)), 0.5f, 1.0e-5f);
+        }
+
+        beginTest("Crossfades only reach as far as the sources have audio");
+        {
+            // A plays to the end of its source (no audio after it), B's source starts 0.2 s before
+            // the part it plays. A's fade-out is 0.5 s and B's fade-in 0.5 s.
+            const auto a = withFades(clip(18.0, 20.0, 0.0, 0.0f, 0), 0.0, 0.5);
+            const auto b = withFades(clip(0.2, 2.2, 4.0, 0.0f, 1), 0.5, 0.0);
+            const auto s = snapTracks({track({a, b})});
+            const auto& regions = s->tracks[0].regions;
+            expectWithinAbsoluteError(regions[0].getEndSeconds(), 2.0, 1.0e-9);      // A can't play on
+            expectWithinAbsoluteError(regions[0].fadeOutSeconds, 0.5, 1.0e-9);       // so it fades by 2 s
+            expectWithinAbsoluteError(regions[1].timelineStartSeconds, 1.8, 1.0e-9); // B starts 0.2 s early
+            expectWithinAbsoluteError(regions[1].fadeInSeconds, 0.7, 1.0e-9);        // and fades to 2.5 s
+            expectWithinAbsoluteError(regions[1].sourceStartSeconds, 0.0, 1.0e-9);
+
+            // No sudden steps around the boundary: each side ramps smoothly.
+            const auto out = renderSeconds(*s, sides, 3.0);
+            float biggestStep = 0.0f;
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = sampleAt(1.0); i < out.getNumSamples(); ++i)
+                    biggestStep = juce::jmax(biggestStep, std::abs(out.getSample(ch, i) - out.getSample(ch, i - 1)));
+            expect(biggestStep < 1.0e-3f, "largest step " + juce::String(biggestStep));
+        }
+
+        beginTest("A seamless split with fades crossfades the same audio without a dip");
+        {
+            // The same source either side of the cut: a linear crossfade of identical audio is the audio.
+            const auto s = snapTracks(
+                {track({withFades(clip(0.0, 2.0, 0.0), 0.0, 0.25), withFades(clip(2.0, 4.0, 4.0), 0.25, 0.0)})});
+            const auto out = renderSeconds(*s, onesOnly, 3.0);
+            for (const auto t : {1.6, 1.8, 2.0, 2.2})
+                expectWithinAbsoluteError(out.getSample(0, sampleAt(t)), 1.0f, 1.0e-5f);
+        }
     }
 
     /** Second test source: twice the first one's ramp, so the two can be told apart and summed. */
@@ -505,11 +657,13 @@ public:
             const auto s = snapTracks({track({clip(0.0, 2.0, 0.0), clip(2.0, 4.0, 4.0)}), track({clip(2.0, 4.0, 4.0)}),
                                        track({clip(0.0, 2.0, 0.0), clip(2.0, 4.0, 4.0, 0.0f, 1)})});
             const auto& t0 = s->tracks[0].regions;
-            expect(t0[0].fadeIn && !t0[0].fadeOut && !t0[1].fadeIn && t0[1].fadeOut);
+            const auto on = [](double seconds) { return seconds > 0.0; };
+            expect(on(t0[0].fadeInSeconds) && !on(t0[0].fadeOutSeconds) && !on(t0[1].fadeInSeconds) &&
+                   on(t0[1].fadeOutSeconds));
             const auto& t1 = s->tracks[1].regions;
-            expect(t1[0].fadeIn && t1[0].fadeOut);
+            expect(on(t1[0].fadeInSeconds) && on(t1[0].fadeOutSeconds));
             const auto& t2 = s->tracks[2].regions;
-            expect(t2[0].fadeOut && t2[1].fadeIn);
+            expect(on(t2[0].fadeOutSeconds) && on(t2[1].fadeInSeconds));
             expectEquals(t2[1].sourceIndex, 1);
 
             // Track 0 plays straight through the split.

@@ -46,19 +46,26 @@ class SourceThumbnails;
     Mouse (snapped to the EditorState grid; hold Cmd to bypass the grid):
       - title strip: click selects (Shift/Cmd toggles in the selection), drag moves the selected
         clips in time and between tracks; Alt-drag copies;
+      - fade handles (small squares at the top corners of a clip's waveform, shown on hover and
+        selection): drag to set the fade-in / fade-out length; where clips touch, the fades at
+        the boundary make a crossfade (both curves are drawn across it);
       - within ~5 px of a clip edge (body): trim that edge;
       - body / empty lane: click sets the insert marker (and the playhead when stopped) and selects
         the track, drag makes a time selection (it may span tracks; time edits still apply to every
         track), Shift-click extends it. Clicking a clip body focuses that clip; clicking empty lane
         clears the clip selection;
       - double-click a clip: select it;
-      - right-click a clip: Split / Delete / Rename / Colour / Reset Gain menu; right-click empty
-        lane: the track menu; right-click below the last track: onDropAreaMenu.
+      - right-click a clip: Split / Delete / Rename / Colour / Fade curves / Remove Fades / Reset
+        Gain menu; right-click empty lane: the track menu; right-click below the last track:
+        onDropAreaMenu.
 
     Moves and trims are previewed while dragging and committed on mouse-up as one undo step,
     because Edit overwrites whatever a clip lands on: committing every mouse move would chew
-    through the neighbours the clip passes over. Message thread. */
-class ClipLane : public TimelineStrip
+    through the neighbours the clip passes over. Moves use EditorState::getPlaceMode (overwrite
+    or crossfade drops). Fade drags change only their clip, so they are applied live inside one
+    gesture. The tooltip (and so the status bar help) describes whatever is under the pointer.
+    Message thread. */
+class ClipLane : public TimelineStrip, public juce::TooltipClient
 {
 public:
     ClipLane(model::Edit&, model::EditorState&, TimelineZoom&, engine::AudioEngine&, SourceThumbnails&);
@@ -91,6 +98,10 @@ public:
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
     void mouseDoubleClick(const juce::MouseEvent&) override;
+    void mouseExit(const juce::MouseEvent&) override;
+
+    /** Help for whatever is under the pointer (shown as a tooltip and in the status bar). */
+    juce::String getTooltip() override;
 
 private:
     enum class Zone
@@ -99,7 +110,9 @@ private:
         title,
         body,
         trimStart,
-        trimEnd
+        trimEnd,
+        fadeIn,
+        fadeOut
     };
     struct Hit
     {
@@ -113,14 +126,26 @@ private:
         move,
         trimStart,
         trimEnd,
+        fadeIn,
+        fadeOut,
         timeSelect
     };
 
     juce::Rectangle<int> getTrackBounds(int trackIndex) const;
     Hit hitTestClips(juce::Point<float>) const;
     void paintGrid(juce::Graphics&, juce::Rectangle<int> area) const;
+    /** `previous` / `next`: the clip's neighbours on its track (for crossfades), or null. */
     void paintClip(juce::Graphics&, const model::Clip&, double displayStartBeats, bool selected,
-                   juce::Rectangle<int> trackArea) const;
+                   juce::Rectangle<int> trackArea, const model::Clip* previous = nullptr,
+                   const model::Clip* next = nullptr) const;
+    /** Shades the faded part of the waveform and draws the fade (or crossfade) curves and, if
+        `handles`, the fade handles. `clipArea` is the whole clip rectangle. */
+    void paintFades(juce::Graphics&, const model::Clip&, double displayStartBeats, juce::Rectangle<float> clipArea,
+                    const model::Clip* previous, const model::Clip* next, bool handles) const;
+    /** Centre of a clip's fade handle, in this component, for a clip drawn at `displayStartBeats`
+        on a track whose lane starts at `trackTop` (component y). */
+    juce::Point<float> fadeHandleCentre(const model::Clip&, model::FadeEdge, double displayStartBeats,
+                                        float trackTop) const;
     void paintGhost(juce::Graphics&, const model::Clip&, juce::Rectangle<int> trackArea) const;
     void paintTimeSelection(juce::Graphics&) const;
     double clipSourceLength(const model::Clip&) const;
@@ -157,6 +182,8 @@ private:
     model::Clip trimPreview;           ///< previewed trimmed clip
     double selectionAnchor = 0.0;      ///< fixed end of the time selection being dragged
     int selectionTrackAnchor = -1;     ///< track the time selection drag started on
+    bool fadeGestureOpen = false;      ///< a fade drag has begun its undo gesture
+    juce::Uuid hoverClipId;            ///< clip under the pointer: its fade handles are shown
 
     std::unique_ptr<juce::AlertWindow> renameWindow;
 

@@ -556,6 +556,158 @@ public:
             load(e);
             expectEquals(e.getMaster().volumeDb, 0.0f);
         }
+
+        runFadeTests();
+    }
+
+    void runFadeTests()
+    {
+        beginTest("Clip fades are set, limited to the clip and undoable");
+        {
+            Edit e;
+            load(e); // one 60 s clip at beat 0
+            const auto id = e.getClips().front().id;
+
+            e.setClipFade(id, FadeEdge::in, 2.0);
+            e.setClipFade(id, FadeEdge::out, 3.0);
+            expectNear(e.getClips().front().fadeIn.seconds, 2.0);
+            expectNear(e.getClips().front().fadeOut.seconds, 3.0);
+            expectNear(e.getFadeBeats(e.getClips().front(), FadeEdge::out), 6.0);
+
+            // A fade can't run past the other one or go negative.
+            e.setClipFade(id, FadeEdge::in, 100.0);
+            expectNear(e.getClips().front().fadeIn.seconds, 57.0);
+            e.setClipFade(id, FadeEdge::in, -1.0);
+            expectNear(e.getClips().front().fadeIn.seconds, 0.0);
+
+            e.setClipFadeCurve(id, FadeEdge::out, FadeCurve::equalPower);
+            expect(e.getClips().front().fadeOut.curve == FadeCurve::equalPower);
+            e.undo();
+            expect(e.getClips().front().fadeOut.curve == FadeCurve::linear);
+            e.undo();
+            expectNear(e.getClips().front().fadeIn.seconds, 57.0);
+
+            e.removeClipFades(id);
+            expect(!e.getClips().front().fadeIn.isActive() && !e.getClips().front().fadeOut.isActive());
+        }
+
+        beginTest("Split keeps the outer fades and puts none at the cut");
+        {
+            Edit e;
+            load(e);
+            const auto id = e.getClips().front().id;
+            e.setClipFade(id, FadeEdge::in, 1.0);
+            e.setClipFade(id, FadeEdge::out, 2.0);
+            e.splitAt(40.0); // 20 s in
+
+            const auto& clips = e.getClips();
+            expectEquals(clips.size(), static_cast<size_t>(2));
+            expectNear(clips[0].fadeIn.seconds, 1.0);
+            expectNear(clips[0].fadeOut.seconds, 0.0);
+            expectNear(clips[1].fadeIn.seconds, 0.0);
+            expectNear(clips[1].fadeOut.seconds, 2.0);
+
+            // A split inside a fade shortens it to the part that is left.
+            e.splitAt(1.0); // 0.5 s in, inside the 1 s fade-in
+            expectNear(e.getClips()[0].fadeIn.seconds, 0.5);
+            expectNear(e.getClips()[0].fadeOut.seconds, 0.0);
+        }
+
+        beginTest("Trims clamp fades to the shorter clip");
+        {
+            Edit e;
+            load(e);
+            const auto id = e.getClips().front().id;
+            e.setClipFade(id, FadeEdge::in, 20.0);
+            e.setClipFade(id, FadeEdge::out, 20.0);
+            e.trimClipEnd(id, 20.0); // 10 s long: the fades shrink in proportion
+            const auto& c = e.getClips().front();
+            expectNear(c.fadeIn.seconds, 5.0);
+            expectNear(c.fadeOut.seconds, 5.0);
+            e.trimClipStart(id, 16.0); // 2 s long
+            expectNear(e.getClips().front().fadeIn.seconds + e.getClips().front().fadeOut.seconds, 2.0);
+        }
+
+        beginTest("Copy, paste and duplicate carry fades; cuts made by copying time have none");
+        {
+            Edit e;
+            load(e);
+            e.splitAt(16.0); // [0,16) [16,120)
+            const auto first = e.getClips().front().id;
+            e.setClipFade(first, FadeEdge::in, 0.5);
+            e.setClipFade(first, FadeEdge::out, 1.0);
+
+            const auto copied = e.copySelectedClips({first});
+            const auto pasted = e.paste(copied, 40.0);
+            const auto* p = e.findClip(pasted[0]);
+            expect(p != nullptr && p->fadeIn == e.getClips().front().fadeIn &&
+                   p->fadeOut == e.getClips().front().fadeOut);
+
+            const auto copies = e.copyClips({first}, 60.0);
+            expectNear(e.findClip(copies[0])->fadeOut.seconds, 1.0);
+
+            // Copying beats 4..20 cuts the first clip at 4 (inside it, after its fade-in) and the
+            // second at 20: the copied pieces have no fades at those cuts.
+            const auto time = e.copyTime({4.0, 20.0});
+            expectEquals(static_cast<int>(time.clips.size()), 2);
+            expectNear(time.clips[0].clip.fadeIn.seconds, 0.0);
+            expectNear(time.clips[0].clip.fadeOut.seconds, 1.0);
+            expectNear(time.clips[1].clip.fadeOut.seconds, 0.0);
+
+            e.duplicateTime({0.0, 16.0});
+            expectNear(e.clipAt(0, 17.0)->fadeIn.seconds, 0.5);
+            expectNear(e.clipAt(0, 17.0)->fadeOut.seconds, 1.0);
+        }
+
+        beginTest("Crossfade drops turn overlaps into crossfades; overwrite drops don't");
+        {
+            // A [0,16), a gap, B [32,48), C [48,120).
+            const auto setUp = [this](Edit& e)
+            {
+                load(e);
+                e.splitAt(16.0);
+                e.splitAt(32.0);
+                e.splitAt(48.0);
+                e.deleteClips({e.getClips()[1].id});
+                expectEquals(e.getClips().size(), static_cast<size_t>(3));
+            };
+
+            Edit overwrite;
+            setUp(overwrite);
+            const auto b = overwrite.getClips()[1].id;
+            overwrite.moveClips({b}, -20.0); // B to [12,28), over A's last 4 beats
+            expectNear(overwrite.getClips()[0].fadeOut.seconds, 0.0);
+            expectNear(overwrite.findClip(b)->fadeIn.seconds, 0.0);
+
+            Edit crossfade;
+            setUp(crossfade);
+            const auto moved = crossfade.getClips()[1].id;
+            crossfade.moveClips({moved}, -20.0, 0, PlaceMode::crossfade);
+            const auto& clips = crossfade.getClips();
+            expectEquals(clips.size(), static_cast<size_t>(3));
+            expectNear(crossfade.getClipEndBeats(clips[0]), 12.0); // A is cut where B starts...
+            const auto* m = crossfade.findClip(moved);
+            expectNear(m->fadeIn.seconds, 2.0); // ...and B fades in over the 4 beats it covered
+            expect(m->fadeIn.curve == FadeCurve::equalPower);
+            expectNear(m->fadeOut.seconds, 0.0);
+            expectNear(clips[0].fadeOut.seconds, 0.0);
+
+            // Dropped over the start of a clip: the dropped clip's fade-out covers the overlap.
+            Edit before;
+            setUp(before);
+            const auto a = before.getClips()[0].id;
+            before.moveClips({a}, 22.0, 0, PlaceMode::crossfade); // A to [22,38), over B's first 6 beats
+            expectNear(before.findClip(a)->fadeOut.seconds, 3.0);
+            expectNear(before.findClip(a)->fadeIn.seconds, 0.0);
+            expectNear(before.getClips()[1].timelineStartBeats, 38.0);
+
+            // Dropped in the middle of a clip: no clip end or start is under it, so it just overwrites.
+            Edit middle;
+            setUp(middle);
+            const auto copies = middle.copyClips({middle.getClips()[0].id}, 60.0, 0, PlaceMode::crossfade);
+            expectEquals(middle.getClips().size(), static_cast<size_t>(5)); // C is split around the copy
+            expect(!middle.findClip(copies[0])->fadeIn.isActive() && !middle.findClip(copies[0])->fadeOut.isActive());
+        }
     }
 };
 

@@ -66,6 +66,28 @@ public:
             }
         }
 
+        beginTest("fadeGainAt: position within a fade of any length");
+        {
+            expectWithinAbsoluteError(fadeGainAt(FadeShape::linear, 0.0, 100.0), 0.0f, 0.0f);
+            expectWithinAbsoluteError(fadeGainAt(FadeShape::linear, 25.0, 100.0), 0.25f, 1.0e-7f);
+            expectWithinAbsoluteError(fadeGainAt(FadeShape::linear, 100.0, 100.0), 1.0f, 0.0f);
+            expectWithinAbsoluteError(fadeGainAt(FadeShape::linear, 500.0, 100.0), 1.0f, 0.0f);
+            expectWithinAbsoluteError(fadeGainAt(FadeShape::linear, -5.0, 100.0), 0.0f, 0.0f);
+            expectWithinAbsoluteError(fadeGainAt(FadeShape::equalPower, 0.05, 0.1), 0.70710678f, 1.0e-6f);
+            expectWithinAbsoluteError(fadeGainAt(FadeShape::equalPower, 3.0, 0.0), 1.0f, 0.0f); // no fade
+
+            // A fade-in and a fade-out (distance to its end) over the same stretch keep constant power.
+            for (double d = 0.0; d <= 48.0; d += 4.0)
+            {
+                const auto in = fadeGainAt(FadeShape::equalPower, d, 48.0);
+                const auto out = fadeGainAt(FadeShape::equalPower, 48.0 - d, 48.0);
+                expectWithinAbsoluteError(in * in + out * out, 1.0f, 1.0e-6f);
+                expectWithinAbsoluteError(fadeGainAt(FadeShape::linear, d, 48.0) +
+                                              fadeGainAt(FadeShape::linear, 48.0 - d, 48.0),
+                                          1.0f, 1.0e-6f);
+            }
+        }
+
         beginTest("applyFade ramps only the given region of every channel");
         {
             juce::AudioBuffer<float> buffer(2, 20);

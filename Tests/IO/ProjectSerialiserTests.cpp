@@ -114,6 +114,48 @@ public:
             expectEquals(loaded.master.volumeDb, model::TrackMix::maxVolumeDb);
         }
 
+        beginTest("Clip fades round-trip; files without fades load with none");
+        {
+            TestDirectory dir;
+            model::Edit edit;
+            edit.setSource(dir.getChild("a.wav"), 40.0);
+            const auto ids = edit.splitAt(16.0);
+            const auto left = edit.getClips().front().id;
+            edit.setClipFade(left, model::FadeEdge::in, 0.123456789);
+            edit.setClipFadeCurve(left, model::FadeEdge::in, model::FadeCurve::equalPower);
+            edit.setClipFade(ids[0], model::FadeEdge::out, 2.5);
+            const auto project = edit.getProjectState();
+            const auto file = dir.getChild("fades.gedit");
+
+            expect(ProjectSerialiser::save(project, file).wasOk());
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            expect(ProjectSerialiser::load(file, loaded, report).wasOk());
+            expect(loaded == project);
+            const auto& clips = loaded.tracks[0].clips;
+            expectWithinAbsoluteError(clips[0].fadeIn.seconds, 0.123456789, 1.0e-12);
+            expect(clips[0].fadeIn.curve == model::FadeCurve::equalPower);
+            expect(clips[1].fadeOut.curve == model::FadeCurve::linear);
+            expectWithinAbsoluteError(clips[1].fadeOut.seconds, 2.5, 1.0e-12);
+
+            // Without the fade fields (an older file) clips have no fades; bad values are limited.
+            auto json = ProjectSerialiser::toJson(project, file);
+            auto* clip = json["tracks"][0]["clips"][0].getDynamicObject();
+            for (const auto* key : {"fadeInSeconds", "fadeInCurve", "fadeOutSeconds", "fadeOutCurve"})
+                clip->removeProperty(key);
+            auto* other = json["tracks"][0]["clips"][1].getDynamicObject();
+            other->setProperty("fadeInSeconds", -3.0);
+            other->setProperty("fadeOutSeconds", 1.0e9);
+            other->setProperty("fadeOutCurve", "wobbly");
+            expect(ProjectSerialiser::fromJson(json, file, loaded, report).wasOk());
+            expect(loaded.tracks[0].clips[0].fadeIn == model::ClipFade{});
+            expect(loaded.tracks[0].clips[0].fadeOut == model::ClipFade{});
+            const auto& limited = loaded.tracks[0].clips[1];
+            expectEquals(limited.fadeIn.seconds, 0.0);
+            expectWithinAbsoluteError(limited.fadeOut.seconds, limited.getSourceLengthSeconds(), 1.0e-9);
+            expect(limited.fadeOut.curve == model::FadeCurve::linear);
+        }
+
         beginTest("A version 1 project opens as one track");
         {
             TestDirectory dir;

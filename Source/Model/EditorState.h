@@ -62,6 +62,14 @@ public:
         return d > 0.0 ? std::floor(beat / d + Edit::epsilon) * d : beat;
     }
 
+    // --- clip drops ----------------------------------------------------------------------------
+    /** Crossfade drops (off by default): a clip dragged over the end or start of another crossfades
+        into it instead of just overwriting it (PlaceMode::crossfade). */
+    bool isCrossfadeDropEnabled() const noexcept { return crossfadeDrop; }
+    void setCrossfadeDropEnabled(bool enabled) { set(crossfadeDrop, enabled); }
+    /** How moved and copied clips treat what they land on right now. */
+    PlaceMode getPlaceMode() const noexcept { return crossfadeDrop ? PlaceMode::crossfade : PlaceMode::overwrite; }
+
     // --- time selection (Ableton: drag in the clip area) ----------------------------------------
     const std::optional<BeatRange>& getTimeSelection() const noexcept { return timeSelection; }
     void setTimeSelection(std::optional<BeatRange> r)
@@ -160,6 +168,7 @@ private:
 
     double gridDivisionBeats = 1.0;
     bool quantiseEnabled = true;
+    bool crossfadeDrop = false;
     std::optional<BeatRange> timeSelection;
     juce::Array<juce::Uuid> selectedClips;
     juce::Array<juce::Uuid> selectedTracks;

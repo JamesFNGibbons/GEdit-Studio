@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "DSP/Primitives/Fade.h"
 #include "Model/Edit.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
@@ -46,8 +47,21 @@ struct SourceAudio
     one) renders that source's clips as silence. */
 using SourceAudioList = std::span<const SourceAudio* const>;
 
+/** Length of the short linear fade at every hard cut, so clip edges don't click. */
+inline constexpr double antiClickFadeSeconds = 0.003;
+
 /** Immutable copy of everything the audio thread needs from the Edit to render the arrangement.
-    Built on the message thread on every edit change, then handed to the audio thread. */
+    Built on the message thread on every edit change, then handed to the audio thread.
+
+    Crossfades: where a clip starts exactly where the previous clip on its track ends and either
+    has a fade at that boundary, the two crossfade. The left clip's fade-out (length A, inside it)
+    and the right clip's fade-in (length B, inside it) make one crossfade over [boundary - A,
+    boundary + B]: the left clip plays on past its end for B from its source, and the right clip
+    starts A early from its source, so each fades across the whole stretch with the same curve
+    (the longer fade's; the incoming one's on a tie). Where a source has less audio than that
+    beyond the clip's edge, that clip extends only as far as it can and fades over the shorter
+    stretch, so nothing ever cuts off mid-fade. The model keeps clips non-overlapping; only the
+    snapshot's regions overlap. */
 struct ArrangementSnapshot
 {
     /** A source the arrangement uses. Regions refer to it by its index in `sources`. */
@@ -57,15 +71,22 @@ struct ArrangementSnapshot
         juce::File file;
     };
 
+    /** What the renderer plays for one clip. Its times include any crossfade overlap (see create()),
+        and its fades are resolved: a clip's own fade, the anti-click fade at a hard cut, or none
+        where a clip seamlessly continues its neighbour. */
     struct Region
     {
         int sourceIndex = 0; // into ArrangementSnapshot::sources
         double sourceStartSeconds = 0.0;
         double sourceEndSeconds = 0.0;
         double timelineStartSeconds = 0.0;
-        float gain = 1.0f;   // linear (the clip gain)
-        bool fadeIn = true;  // false when the clip seamlessly continues the previous one
-        bool fadeOut = true; // false when the next clip seamlessly continues this one
+        float gain = 1.0f; // linear (the clip gain)
+        /** Fade-in from the region's start: 0 when the clip seamlessly continues the previous one. */
+        double fadeInSeconds = antiClickFadeSeconds;
+        dsp::FadeShape fadeInShape = dsp::FadeShape::linear;
+        /** Fade-out ending at the region's end: 0 when the next clip seamlessly continues this one. */
+        double fadeOutSeconds = antiClickFadeSeconds;
+        dsp::FadeShape fadeOutShape = dsp::FadeShape::linear;
 
         double getEndSeconds() const noexcept { return timelineStartSeconds + (sourceEndSeconds - sourceStartSeconds); }
     };
@@ -74,10 +95,11 @@ struct ArrangementSnapshot
     struct Track
     {
         juce::Uuid id;
-        std::vector<Region> regions; // sorted by timeline start, non-overlapping
-        float gain = 1.0f;           // linear, from the track volume (0 at or below TrackMix::minVolumeDb)
-        float pan = 0.0f;            // -1 (left) .. +1 (right); see ArrangementRenderer::panGains
-        bool audible = true;         // model::Edit::isAudible: mute and solo already applied
+        /** Sorted by timeline start. Only regions crossfading at a shared boundary overlap. */
+        std::vector<Region> regions;
+        float gain = 1.0f;   // linear, from the track volume (0 at or below TrackMix::minVolumeDb)
+        float pan = 0.0f;    // -1 (left) .. +1 (right); see ArrangementRenderer::panGains
+        bool audible = true; // model::Edit::isAudible: mute and solo already applied
     };
 
     std::vector<SourceRef> sources;
@@ -141,7 +163,7 @@ struct RenderScratch
 class ArrangementRenderer
 {
 public:
-    static constexpr double fadeSeconds = 0.003;
+    static constexpr double fadeSeconds = antiClickFadeSeconds;
     static constexpr double clickSeconds = 0.03;
     static constexpr float clickLevel = 0.35f;
 

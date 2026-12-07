@@ -68,6 +68,17 @@ struct ClipboardContent
     bool isEmpty() const noexcept { return clips.empty() || lengthBeats <= 0.0; }
 };
 
+/** What a moved, copied or dropped clip does to the clips it lands on. */
+enum class PlaceMode
+{
+    /** Ableton's default: whatever is under the clip is removed. */
+    overwrite,
+    /** As overwrite, but where the clip lands over the end of a clip (or the start of one), the
+        overlapped stretch becomes a crossfade: the clip's own fade-in (or fade-out) is set to the
+        overlap, and the clip underneath keeps playing from its source under it. */
+    crossfade
+};
+
 struct LoopRegion
 {
     BeatRange range{0.0, 16.0};
@@ -81,9 +92,11 @@ struct LoopRegion
     Everything that changes the edit goes through this class, is undoable, and notifies listeners
     synchronously on the message thread. On each track, clips are kept sorted by timeline start and
     never overlap: operations that would overlap overwrite the clips underneath, as in Ableton's
-    arrangement view. Time operations (split at a position, delete/duplicate/insert time, clear a
-    range) apply to every track so they stay in sync; clip operations apply to the clips given. Split
-    can also be limited to some tracks.
+    arrangement view (or, with PlaceMode::crossfade, crossfade into them). Clip fades follow
+    their edges: a split leaves the left part no fade-out and the right part no fade-in, and every
+    change clamps fades to their clip (Clip::clampFades). Time operations (split at a position,
+    delete/duplicate/insert time, clear a range) apply to every track so they stay in sync; clip
+    operations apply to the clips given. Split can also be limited to some tracks.
 
     The project grid (getBeatGrid) is the tempo of the timeline. Its bar 1 is the first source's
     bar 1, so for a single track the grid is simply the track's tempo and downbeat. Timeline positions
@@ -207,6 +220,8 @@ public:
     double getClipLengthBeats(const Clip& c) const noexcept { return c.getSourceLengthSeconds() / secondsPerBeat(); }
     double getClipEndBeats(const Clip& c) const noexcept { return c.timelineStartBeats + getClipLengthBeats(c); }
     BeatRange getClipRange(const Clip& c) const noexcept { return {c.timelineStartBeats, getClipEndBeats(c)}; }
+    /** A fade's length in timeline beats. */
+    double getFadeBeats(const Clip& c, FadeEdge edge) const noexcept { return c.fade(edge).seconds / secondsPerBeat(); }
     /** End of the last clip on any track, in beats. */
     double getLengthBeats() const noexcept;
 
@@ -234,11 +249,14 @@ public:
     /** Move a clip; it overwrites whatever it lands on. */
     void moveClip(const juce::Uuid& id, double newStartBeats);
     /** Move clips by the same offset in time and in tracks, keeping their spacing. They overwrite what
-        they land on. The track offset is limited so every clip stays on an existing track. */
-    void moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats, int trackDelta = 0);
-    /** Copy clips by an offset (Alt-drag). Copies get new ids and overwrite what they land on; the
-        originals stay put unless a copy lands on them. Returns the copies' ids. */
-    juce::Array<juce::Uuid> copyClips(const juce::Array<juce::Uuid>& ids, double deltaBeats, int trackDelta = 0);
+        they land on (with PlaceMode::crossfade, overlapped edges become crossfades). The track offset
+        is limited so every clip stays on an existing track. */
+    void moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats, int trackDelta = 0,
+                   PlaceMode mode = PlaceMode::overwrite);
+    /** Copy clips by an offset (Alt-drag). Copies get new ids and overwrite what they land on (see
+        PlaceMode); the originals stay put unless a copy lands on them. Returns the copies' ids. */
+    juce::Array<juce::Uuid> copyClips(const juce::Array<juce::Uuid>& ids, double deltaBeats, int trackDelta = 0,
+                                      PlaceMode mode = PlaceMode::overwrite);
 
     /** Trim the left edge to a new timeline position (the audio under it stays put). */
     void trimClipStart(const juce::Uuid& id, double newStartBeats);
@@ -246,6 +264,15 @@ public:
     void trimClipEnd(const juce::Uuid& id, double newEndBeats);
     /** Set which part of the source a clip plays, keeping its timeline start. */
     void setClipSourceRange(const juce::Uuid& id, double sourceStartSeconds, double sourceEndSeconds);
+
+    /** Set the length of a clip's fade-in or fade-out, in seconds of its audio. It is limited to
+        what the clip has left after its other fade. At a boundary with a touching clip the fade
+        becomes (part of) a crossfade. */
+    void setClipFade(const juce::Uuid& id, FadeEdge edge, double seconds);
+    /** Set the curve of a clip's fade-in or fade-out. */
+    void setClipFadeCurve(const juce::Uuid& id, FadeEdge edge, FadeCurve curve);
+    /** Remove both of a clip's fades. */
+    void removeClipFades(const juce::Uuid& id);
 
     void setClipGain(const juce::Uuid& id, float gainDb);
     void setClipName(const juce::Uuid& id, const juce::String& name);
@@ -305,7 +332,7 @@ private:
     // Helpers operating on a whole state.
     static Clip* findClipIn(State&, const juce::Uuid& id, int* trackIndex = nullptr);
     static juce::Array<juce::Uuid> placeClips(State&, const juce::Array<juce::Uuid>& ids, double deltaBeats,
-                                              int trackDelta, bool keepOriginals);
+                                              int trackDelta, bool keepOriginals, PlaceMode mode);
     static void removeUnusedSources(State&);
     static Track makeTrack(const State&, const juce::String& name);
 

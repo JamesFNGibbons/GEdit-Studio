@@ -66,6 +66,18 @@ enum class FadeDirection
     return shape == FadeShape::linear ? linearFadeGain(position) : equalPowerFadeGain(position);
 }
 
+/** Gain `distance` into a fade-in `length` long (any unit: samples or seconds), with the given shape: 0 at the
+    fade's start, 1 at and after its end. A fade-out uses the distance *to its end*, which mirrors it exactly, so a
+    fade-in and a fade-out over the same stretch make a matched crossfade. A non-positive length means no fade
+    (gain 1). Real-time safe. Any thread. */
+[[nodiscard]] inline float fadeGainAt(FadeShape shape, double distance, double length) noexcept
+{
+    if (length <= 0.0 || distance >= length)
+        return 1.0f;
+    const auto t = static_cast<float>(distance / length);
+    return shape == FadeShape::linear ? linearFadeGain(t) : equalPowerFadeGain(t);
+}
+
 /** Applies a complete fade across every sample of `block`, on all channels. The first sample gets the gain at t = 0
     and the last sample the gain at t = 1, so a fade-in starts from silence and ends at full level. A single-sample
     block gets the end gain. Real-time safe (no allocation). Any thread that owns the block. */

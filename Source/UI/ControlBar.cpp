@@ -114,6 +114,11 @@ ControlBar::ControlBar(model::Edit& e, model::EditorState& es, engine::AudioEngi
     quantiseButton.setTooltip("Quantise (Cmd+4): snap all editing to the grid so cuts stay in time. "
                               "Hold Cmd while dragging to bypass it once.");
     quantiseButton.onClick = [this] { editorState.setQuantiseEnabled(quantiseButton.getToggleState()); };
+
+    crossfadeButton.setClickingTogglesState(true);
+    crossfadeButton.setTooltip("Crossfade drops: a clip dragged over the end or start of another crossfades into it "
+                               "(the overlap becomes the fade) instead of just overwriting it.");
+    crossfadeButton.onClick = [this] { editorState.setCrossfadeDropEnabled(crossfadeButton.getToggleState()); };
     gridBox.onChange = [this]
     {
         const auto index = gridBox.getSelectedId() - 1;
@@ -193,14 +198,14 @@ ControlBar::ControlBar(model::Edit& e, model::EditorState& es, engine::AudioEngi
 
     for (auto* c : std::initializer_list<juce::Component*>{
              &tapButton, &tempoBox, &halveButton, &doubleButton, &timeSignature, &metronomeButton, &quantiseButton,
-             &gridBox, &positionField, &playButton, &stopButton, &loopButton, &loopStartField, &loopLengthField,
-             &sectionSwitcher, &followButton, &cpuLabel, &meter})
+             &gridBox, &crossfadeButton, &positionField, &playButton, &stopButton, &loopButton, &loopStartField,
+             &loopLengthField, &sectionSwitcher, &followButton, &cpuLabel, &meter})
         addAndMakeVisible(c);
 
     // Transport buttons shouldn't steal keyboard focus (Space must keep reaching the app).
-    for (auto* b :
-         std::initializer_list<juce::Button*>{&tapButton, &halveButton, &doubleButton, &metronomeButton,
-                                              &quantiseButton, &playButton, &stopButton, &loopButton, &followButton})
+    for (auto* b : std::initializer_list<juce::Button*>{&tapButton, &halveButton, &doubleButton, &metronomeButton,
+                                                        &quantiseButton, &crossfadeButton, &playButton, &stopButton,
+                                                        &loopButton, &followButton})
         b->setWantsKeyboardFocus(false);
 
     edit.addListener(this);
@@ -255,6 +260,7 @@ void ControlBar::refreshFromEditorState()
             id = static_cast<int>(i) + 1;
     gridBox.setSelectedId(id, juce::dontSendNotification);
     quantiseButton.setToggleState(editorState.isQuantiseEnabled(), juce::dontSendNotification);
+    crossfadeButton.setToggleState(editorState.isCrossfadeDropEnabled(), juce::dontSendNotification);
 
     followButton.setToggleState(editorState.isFollowEnabled(), juce::dontSendNotification);
 
@@ -357,6 +363,8 @@ void ControlBar::resized()
     divider();
     place(quantiseButton, 24);
     place(gridBox, 64, 0);
+    divider();
+    place(crossfadeButton, 28, 0);
     const auto leftEnd = x;
 
     // Right group, laid out from the right edge: the section switcher, then follow, CPU and meter.

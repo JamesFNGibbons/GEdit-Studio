@@ -103,6 +103,8 @@ void relayout(Track& track, const Source& source, const BeatGrid& grid, std::opt
     clip.name = old.name;
     clip.colour = old.colour;
     clip.gainDb = old.gainDb;
+    clip.fadeIn = old.fadeIn;
+    clip.fadeOut = old.fadeOut;
     old = clip;
 }
 } // namespace
@@ -161,7 +163,12 @@ void Edit::modify(const juce::String& actionName, const std::function<void(State
     State next = state;
     change(next);
     for (auto& t : next.tracks)
+    {
         sortClips(t.clips);
+        // Every change that alters a clip's length (trim, split, region change...) keeps its fades inside it.
+        for (auto& c : t.clips)
+            c.clampFades();
+    }
 
     if (next == state)
         return;
@@ -212,7 +219,11 @@ void Edit::loadProjectState(const ProjectState& project)
 {
     state = project;
     for (auto& t : state.tracks)
+    {
         sortClips(t.clips);
+        for (auto& c : t.clips)
+            c.clampFades();
+    }
 
     undoManager.clearUndoHistory();
     notify();
@@ -611,6 +622,10 @@ std::optional<size_t> Edit::splitClipsAt(std::vector<Clip>& clips, double beat, 
             right.sourceStartSeconds = c.sourceStartSeconds + (beat - c.timelineStartBeats) * spb;
             right.timelineStartBeats = beat;
             c.sourceEndSeconds = right.sourceStartSeconds;
+            // The cut is a new edge inside continuous audio: no fades there (the clip's own fade-in
+            // stays on the left part and its fade-out on the right part).
+            c.fadeOut = {};
+            right.fadeIn = {};
             clips.insert(clips.begin() + static_cast<std::ptrdiff_t>(i) + 1, right);
             return i + 1;
         }
@@ -868,8 +883,39 @@ void Edit::moveClip(const juce::Uuid& id, double newStartBeats)
         moveClips(ids, newStartBeats - c->timelineStartBeats);
 }
 
+namespace
+{
+/** For PlaceMode::crossfade: how far (in beats) `placed` overlaps the end of a clip that starts before
+    it and ends inside it ({.start}), and the start of a clip that starts inside it and ends after it
+    ({.end}). A clip it lands in the middle of, or covers entirely, gives no crossfade. */
+BeatRange crossfadeOverlaps(const std::vector<Clip>& clips, BeatRange placed, double spb)
+{
+    double head = 0.0, tail = 0.0;
+    for (const auto& c : clips)
+    {
+        const BeatRange other{c.timelineStartBeats, clipEnd(c, spb)};
+        if (other.start < placed.start - eps && other.end > placed.start + eps && other.end <= placed.end + eps)
+            head = juce::jmax(head, other.end - placed.start);
+        if (other.start > placed.start + eps && other.start < placed.end - eps && other.end >= placed.end - eps)
+            tail = juce::jmax(tail, placed.end - other.start);
+    }
+    return {head, tail};
+}
+
+/** Lengthen a fade to at least `seconds` for a crossfade. A clip that had no fade there gets an
+    equal-power one, which keeps the level steady across unrelated material. */
+void extendFadeForCrossfade(ClipFade& fade, double seconds)
+{
+    if (seconds <= 0.0)
+        return;
+    if (!fade.isActive())
+        fade.curve = FadeCurve::equalPower;
+    fade.seconds = juce::jmax(fade.seconds, seconds);
+}
+} // namespace
+
 juce::Array<juce::Uuid> Edit::placeClips(State& s, const juce::Array<juce::Uuid>& ids, double deltaBeats,
-                                         int trackDelta, bool keepOriginals)
+                                         int trackDelta, bool keepOriginals, PlaceMode mode)
 {
     const auto spb = s.grid.secondsPerBeat();
     std::vector<std::pair<int, Clip>> placed;
@@ -904,7 +950,18 @@ juce::Array<juce::Uuid> Edit::placeClips(State& s, const juce::Array<juce::Uuid>
             c.id = juce::Uuid();
         c.timelineStartBeats += delta;
         ti += td;
-        removeRange(s.tracks[static_cast<size_t>(ti)].clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+        auto& target = s.tracks[static_cast<size_t>(ti)].clips;
+        const BeatRange range{c.timelineStartBeats, clipEnd(c, spb)};
+        if (mode == PlaceMode::crossfade)
+        {
+            // The overlapped audio is still in the neighbours' sources after the overwrite below,
+            // so they can play on under the new fades.
+            const auto overlaps = crossfadeOverlaps(target, range, spb);
+            extendFadeForCrossfade(c.fadeIn, overlaps.start * spb);
+            extendFadeForCrossfade(c.fadeOut, overlaps.end * spb);
+            c.clampFades();
+        }
+        removeRange(target, range, spb);
         placedIds.add(c.id);
     }
 
@@ -913,15 +970,16 @@ juce::Array<juce::Uuid> Edit::placeClips(State& s, const juce::Array<juce::Uuid>
     return placedIds;
 }
 
-void Edit::moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats, int trackDelta)
+void Edit::moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats, int trackDelta, PlaceMode mode)
 {
-    modify("Move", [&](State& s) { placeClips(s, ids, deltaBeats, trackDelta, false); });
+    modify("Move", [&](State& s) { placeClips(s, ids, deltaBeats, trackDelta, false, mode); });
 }
 
-juce::Array<juce::Uuid> Edit::copyClips(const juce::Array<juce::Uuid>& ids, double deltaBeats, int trackDelta)
+juce::Array<juce::Uuid> Edit::copyClips(const juce::Array<juce::Uuid>& ids, double deltaBeats, int trackDelta,
+                                        PlaceMode mode)
 {
     juce::Array<juce::Uuid> copies;
-    modify("Copy", [&](State& s) { copies = placeClips(s, ids, deltaBeats, trackDelta, true); });
+    modify("Copy", [&](State& s) { copies = placeClips(s, ids, deltaBeats, trackDelta, true, mode); });
     return copies;
 }
 
@@ -1021,6 +1079,43 @@ void Edit::setClipSourceRange(const juce::Uuid& id, double sourceStartSeconds, d
                auto& clips = s.tracks[static_cast<size_t>(ti)].clips;
                removeRange(clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
                clips.push_back(c);
+           });
+}
+
+void Edit::setClipFade(const juce::Uuid& id, FadeEdge edge, double seconds)
+{
+    modify(edge == FadeEdge::in ? "Fade In" : "Fade Out",
+           [&](State& s)
+           {
+               auto* c = findClipIn(s, id);
+               if (c == nullptr)
+                   return;
+               const auto other = edge == FadeEdge::in ? c->fadeOut.seconds : c->fadeIn.seconds;
+               const auto room = juce::jmax(0.0, c->getSourceLengthSeconds() - other);
+               c->fade(edge).seconds = juce::jlimit(0.0, room, seconds);
+           });
+}
+
+void Edit::setClipFadeCurve(const juce::Uuid& id, FadeEdge edge, FadeCurve curve)
+{
+    modify("Fade Curve",
+           [&](State& s)
+           {
+               if (auto* c = findClipIn(s, id))
+                   c->fade(edge).curve = curve;
+           });
+}
+
+void Edit::removeClipFades(const juce::Uuid& id)
+{
+    modify("Remove Fades",
+           [&](State& s)
+           {
+               if (auto* c = findClipIn(s, id))
+               {
+                   c->fadeIn.seconds = 0.0;
+                   c->fadeOut.seconds = 0.0;
+               }
            });
 }
 
