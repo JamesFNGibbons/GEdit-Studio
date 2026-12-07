@@ -1,0 +1,265 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "IO/Analysis/AnalysisCache.h"
+
+#include "IO/AppSettings.h"
+#include "IO/AtomicFileWriter.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <vector>
+
+namespace gedit::io
+{
+
+namespace
+{
+void set(juce::DynamicObject& object, const juce::Identifier& key, const juce::var& value)
+{
+    object.setProperty(key, value);
+}
+
+/** A required finite number from `object`, or nullopt. */
+std::optional<double> number(const juce::var& object, const char* key)
+{
+    if (!object.hasProperty(key))
+        return std::nullopt;
+    const auto& v = object[key];
+    if (!(v.isDouble() || v.isInt() || v.isInt64()))
+        return std::nullopt;
+    const auto d = static_cast<double>(v);
+    return std::isfinite(d) ? std::optional<double>(d) : std::nullopt;
+}
+
+/** A required whole number from `object`, or nullopt. */
+std::optional<int> integer(const juce::var& object, const char* key)
+{
+    const auto& v = object[key];
+    return v.isInt() || v.isInt64() ? std::optional<int>(static_cast<int>(v)) : std::nullopt;
+}
+
+std::optional<bool> boolean(const juce::var& object, const char* key)
+{
+    const auto& v = object[key];
+    return v.isBool() ? std::optional<bool>(static_cast<bool>(v)) : std::nullopt;
+}
+
+/** Beat times as base64 of little-endian float64s: about 11 characters a beat, and exact. */
+juce::String encodeTimes(const std::vector<double>& times)
+{
+    juce::MemoryOutputStream out;
+    for (const auto t : times)
+        out.writeDouble(t); // little-endian
+    return juce::Base64::toBase64(out.getData(), out.getDataSize());
+}
+
+std::optional<std::vector<double>> decodeTimes(const juce::String& text)
+{
+    juce::MemoryOutputStream bytes;
+    if (!juce::Base64::convertFromBase64(bytes, text) || bytes.getDataSize() % sizeof(double) != 0)
+        return std::nullopt;
+    juce::MemoryInputStream in(bytes.getData(), bytes.getDataSize(), false);
+    std::vector<double> times(bytes.getDataSize() / sizeof(double));
+    for (auto& t : times)
+    {
+        t = in.readDouble();
+        if (!std::isfinite(t))
+            return std::nullopt;
+    }
+    return times;
+}
+} // namespace
+
+AnalysisCache::AnalysisCache(const juce::File& f, juce::int64 limit) : folder(f), maxBytes(limit) {}
+
+juce::File AnalysisCache::getDefaultFolder()
+{
+    return AppSettings::getDefaultOptions().getDefaultFile().getParentDirectory().getChildFile("GEdit Studio Analysis");
+}
+
+juce::String AnalysisCache::makeKey(const ContentHash& hash, const dsp::analysis::AnalysisOptions& options, int version)
+{
+    return hash.toString() + "-a" + juce::String(version) + "-" + options.getFingerprint();
+}
+
+juce::File AnalysisCache::getFileFor(const ContentHash& hash, const dsp::analysis::AnalysisOptions& options) const
+{
+    return folder.getChildFile(makeKey(hash, options) + fileExtension);
+}
+
+juce::String AnalysisCache::serialise(const ContentHash& hash, const dsp::analysis::TrackAnalysis& a,
+                                      const dsp::analysis::AnalysisOptions& options, int version)
+{
+    auto* root = new juce::DynamicObject();
+    const juce::var json(root);
+    set(*root, "format", formatName);
+    set(*root, "formatVersion", formatVersion);
+    set(*root, "analyserVersion", version);
+    set(*root, "options", options.getFingerprint());
+    set(*root, "hash", hash.toString());
+
+    set(*root, "bpm", a.bpm);
+    set(*root, "tempoConfidence", a.tempoConfidence);
+    juce::Array<juce::var> candidates;
+    for (const auto& c : a.tempoCandidates)
+        candidates.add(juce::Array<juce::var>{c.bpm, c.score});
+    set(*root, "tempoCandidates", candidates);
+    set(*root, "firstBeatSeconds", a.firstBeatSeconds);
+    set(*root, "beatTimes", encodeTimes(a.beatTimes));
+    set(*root, "downbeatFromAccents", a.downbeatFromAccents);
+    set(*root, "downbeatConfidence", a.downbeatConfidence);
+    set(*root, "audioStartSeconds", a.audioStartSeconds);
+    if (a.key)
+    {
+        auto* key = new juce::DynamicObject();
+        set(*key, "tonic", a.key->tonic);
+        set(*key, "minor", a.key->isMinor);
+        set(*root, "key", juce::var(key));
+    }
+    set(*root, "keyConfidence", a.keyConfidence);
+
+    // 0 decimal places lets JUCE pick enough significant digits for every double to read back exactly.
+    return juce::JSON::toString(
+        json, juce::JSON::FormatOptions{}.withSpacing(juce::JSON::Spacing::singleLine).withMaxDecimalPlaces(0));
+}
+
+std::optional<dsp::analysis::TrackAnalysis> AnalysisCache::deserialise(const juce::String& text,
+                                                                       const ContentHash& hash,
+                                                                       const dsp::analysis::AnalysisOptions& options)
+{
+    juce::var json;
+    if (juce::JSON::parse(text, json).failed() || json.getDynamicObject() == nullptr)
+        return std::nullopt;
+    if (json["format"].toString() != formatName || integer(json, "formatVersion") != formatVersion ||
+        integer(json, "analyserVersion") != dsp::analysis::analyserVersion ||
+        json["options"].toString() != options.getFingerprint() || json["hash"].toString() != hash.toString())
+        return std::nullopt;
+
+    dsp::analysis::TrackAnalysis a;
+    const auto bpm = number(json, "bpm");
+    const auto tempoConfidence = number(json, "tempoConfidence");
+    const auto firstBeat = number(json, "firstBeatSeconds");
+    const auto downbeatFromAccents = boolean(json, "downbeatFromAccents");
+    const auto downbeatConfidence = number(json, "downbeatConfidence");
+    const auto audioStart = number(json, "audioStartSeconds");
+    const auto keyConfidence = number(json, "keyConfidence");
+    const auto beatTimes = json["beatTimes"].isString() ? decodeTimes(json["beatTimes"].toString()) : std::nullopt;
+    const auto* candidates = json["tempoCandidates"].getArray();
+    if (!bpm || *bpm < 0.0 || !tempoConfidence || !firstBeat || !downbeatFromAccents || !downbeatConfidence ||
+        !audioStart || !keyConfidence || !beatTimes || candidates == nullptr)
+        return std::nullopt;
+
+    a.bpm = *bpm;
+    a.tempoConfidence = *tempoConfidence;
+    a.firstBeatSeconds = *firstBeat;
+    a.beatTimes = std::move(*beatTimes);
+    a.downbeatFromAccents = *downbeatFromAccents;
+    a.downbeatConfidence = *downbeatConfidence;
+    a.audioStartSeconds = *audioStart;
+    a.keyConfidence = *keyConfidence;
+
+    for (const auto& c : *candidates)
+    {
+        const auto* pair = c.getArray();
+        if (pair == nullptr || pair->size() != 2)
+            return std::nullopt;
+        const auto& candidateBpm = pair->getReference(0);
+        const auto& score = pair->getReference(1);
+        if (!(candidateBpm.isDouble() || candidateBpm.isInt() || candidateBpm.isInt64()) ||
+            !(score.isDouble() || score.isInt() || score.isInt64()))
+            return std::nullopt;
+        a.tempoCandidates.push_back({static_cast<double>(candidateBpm), static_cast<double>(score)});
+    }
+
+    if (json.hasProperty("key"))
+    {
+        const auto& key = json["key"];
+        const auto tonic = integer(key, "tonic");
+        const auto minor = boolean(key, "minor");
+        if (!tonic || !minor || *tonic < 0 || *tonic > 11)
+            return std::nullopt;
+        a.key = dsp::analysis::MusicalKey{*tonic, *minor};
+    }
+    return a;
+}
+
+std::optional<dsp::analysis::TrackAnalysis> AnalysisCache::load(const ContentHash& hash,
+                                                                const dsp::analysis::AnalysisOptions& options) const
+{
+    const juce::ScopedLock sl(lock);
+    const auto file = getFileFor(hash, options);
+    if (!file.existsAsFile())
+        return std::nullopt;
+
+    auto analysis = deserialise(file.loadFileAsString(), hash, options);
+    if (!analysis)
+    {
+        file.deleteFile(); // damaged or from another version: the track will be analysed again
+        return std::nullopt;
+    }
+    file.setLastModificationTime(juce::Time::getCurrentTime()); // most recently used
+    return analysis;
+}
+
+juce::Result AnalysisCache::save(const ContentHash& hash, const dsp::analysis::TrackAnalysis& analysis,
+                                 const dsp::analysis::AnalysisOptions& options) const
+{
+    const juce::ScopedLock sl(lock);
+    const auto result = AtomicFileWriter::writeText(getFileFor(hash, options), serialise(hash, analysis, options));
+    if (result.wasOk())
+        prune();
+    return result;
+}
+
+void AnalysisCache::prune() const
+{
+    const juce::ScopedLock sl(lock);
+
+    struct Entry
+    {
+        juce::File file;
+        juce::int64 size;
+        juce::Time used;
+    };
+    std::vector<Entry> entries;
+    juce::int64 total = 0;
+    for (const auto& file : folder.findChildFiles(juce::File::findFiles, false, juce::String("*") + fileExtension))
+    {
+        entries.push_back({file, file.getSize(), file.getLastModificationTime()});
+        total += entries.back().size;
+    }
+    if (total <= maxBytes)
+        return;
+
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.used < b.used; });
+    for (const auto& entry : entries)
+    {
+        if (total <= maxBytes)
+            break;
+        if (entry.file.deleteFile())
+            total -= entry.size;
+    }
+}
+
+} // namespace gedit::io
