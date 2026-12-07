@@ -26,6 +26,7 @@
 #include "UI/Theme.h"
 #include "UI/Widgets/ProgressRing.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace gedit::ui
