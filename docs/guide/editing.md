@@ -33,6 +33,10 @@ To split just one clip, right-click it and choose **Split**.
 
 **⌘D** repeats the selection straight after itself. It is the fastest way to extend a loop.
 
+It only touches what you selected: selected clips are copied after themselves on their own tracks, and a time
+selection is copied on the tracks it covers. The copy replaces whatever was after it on those tracks, and nothing
+moves, so every track stays in time.
+
 ## Delete, delete time and insert time
 
 These three do different things:
@@ -43,8 +47,8 @@ These three do different things:
 | Delete Time | ⌘⇧Delete | Removes the selected time **and closes the gap**. |
 | Insert Silence | ⌘I | Inserts empty time as long as the selection. |
 
-Time edits (delete time, duplicate, insert silence) apply to **every track**, so the tracks stay in step. Split
-applies to the selected tracks only.
+Delete Time and Insert Silence apply to **every track**, so the tracks stay in step. Split and Duplicate apply to the
+selected tracks only.
 
 ## Moving and trimming clips
 

@@ -96,7 +96,8 @@ struct LoopRegion
     their edges: a split leaves the left part no fade-out and the right part no fade-in, and every
     change clamps fades to their clip (Clip::clampFades). Time operations (split at a position,
     delete/duplicate/insert time, clear a range) apply to every track so they stay in sync; clip
-    operations apply to the clips given. Split can also be limited to some tracks.
+    operations apply to the clips given. Split can also be limited to some tracks, and duplicateRange
+    overwrites rather than inserts, so it can be too.
 
     The project grid (getBeatGrid) is the tempo of the timeline. Its bar 1 is the first source's
     bar 1, so for a single track the grid is simply the track's tempo and downbeat. Timeline positions
@@ -243,6 +244,10 @@ public:
     /** Insert a copy of the range straight after it, pushing later material right
         (Ableton "Duplicate Time"). */
     void duplicateTime(BeatRange range);
+    /** Copy the range straight after itself on the given tracks only, overwriting what is there
+        (Ableton "Duplicate" with a time selection). Other tracks and later material don't move, so
+        everything stays in time. Returns the copies' ids. */
+    juce::Array<juce::Uuid> duplicateRange(BeatRange range, const juce::Array<juce::Uuid>& trackIds);
     /** Insert silence at `range.start`, pushing later material right (Ableton "Insert Silence"). */
     void insertSilence(BeatRange range);
 

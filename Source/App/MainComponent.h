@@ -203,6 +203,9 @@ private:
 
     /** The time selection if there is one, otherwise the span of the selected clips. */
     std::optional<model::BeatRange> getActionRange() const;
+    /** The tracks an edit command acts on: the selected tracks and those holding selected clips, or
+        every track when nothing is selected. */
+    juce::Array<juce::Uuid> getActionTracks() const;
 
     void split();
     void deleteSelection();
