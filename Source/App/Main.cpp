@@ -102,7 +102,10 @@ public:
                         if (auto* content = dynamic_cast<MainComponent*>(mainWindow->getContentComponent()))
                             content->invokeCommandsNamed(juce::StringArray::fromTokens(commands, ",", {}));
                     });
-            juce::Timer::callAfterDelay(2500,
+            // GEDIT_SNAPSHOT_DELAY_MS waits longer before the snapshot, for slow background work.
+            const auto delayMs = juce::jmax(
+                2500, juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT_DELAY_MS", "2500").getIntValue());
+            juce::Timer::callAfterDelay(delayMs,
                                         [this, path]
                                         {
                                             if (auto* content = mainWindow->getContentComponent())
