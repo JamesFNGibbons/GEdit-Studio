@@ -21,6 +21,8 @@
  */
 
 #include "ClipPropertyBoxes.h"
+
+#include "Core/TimeFormat.h"
 #include "UI/Theme.h"
 
 #include <cmath>
@@ -36,22 +38,7 @@ constexpr double fineNudgeSeconds = 0.001; // ... with Shift
 /** "m:ss.mmm" for source times. */
 juce::String formatTime(double seconds)
 {
-    const auto totalMs = juce::roundToInt(juce::jmax(0.0, seconds) * 1000.0);
-    const auto minutes = totalMs / 60000;
-    const auto secs = (totalMs / 1000) % 60;
-    const auto ms = totalMs % 1000;
-    return juce::String(minutes) + ":" + juce::String(secs).paddedLeft('0', 2) + "." +
-           juce::String(ms).paddedLeft('0', 3);
-}
-
-/** Accepts "m:ss.mmm" or plain seconds. */
-double parseTime(const juce::String& text)
-{
-    const auto t = text.trim();
-    if (t.containsChar(':'))
-        return t.upToFirstOccurrenceOf(":", false, false).getDoubleValue() * 60.0 +
-               t.fromFirstOccurrenceOf(":", false, false).getDoubleValue();
-    return t.getDoubleValue();
+    return core::timeformat::formatMinSec(seconds, core::timeformat::Precision::milliseconds);
 }
 
 juce::String utf8(const char* s) { return juce::String::fromUTF8(s); }
@@ -313,7 +300,7 @@ SampleBox::SampleBox(model::Edit& e) : PropertyBox("Sample"), edit(e)
         box->setDragSensitivity(0.01); // 10 ms per pixel, 1 ms with Shift
         box->setNumDecimalPlaces(3);
         box->formatValue = formatTime;
-        box->parseText = parseTime;
+        box->parseText = core::timeformat::parseMinSec;
         wrapInGesture(*box, "Change Clip Region");
         addAndMakeVisible(*box);
     }
@@ -384,8 +371,7 @@ void SampleBox::update(const model::Clip& clip, const SourceInfo& info)
         facts.add(info.numChannels == 1   ? "Mono"
                   : info.numChannels == 2 ? "Stereo"
                                           : juce::String(info.numChannels) + " ch");
-    const auto wholeSeconds = juce::roundToInt(length);
-    facts.add(juce::String(wholeSeconds / 60) + ":" + juce::String(wholeSeconds % 60).paddedLeft('0', 2));
+    facts.add(core::timeformat::formatMinSec(length));
     infoText = facts.joinIntoString(utf8("  \xc2\xb7  "));
 
     bpmBox.setValue(edit.getBeatGrid().getBpm(), juce::dontSendNotification);

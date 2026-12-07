@@ -22,6 +22,8 @@
 
 #include "TrackHeader.h"
 
+#include "Core/TimeFormat.h"
+
 #include "UI/Theme.h"
 
 namespace gedit::ui
@@ -69,9 +71,8 @@ void TrackHeader::paint(juce::Graphics& g)
     g.drawText(juce::String(bpm, 2) + " BPM", r.removeFromTop(16), juce::Justification::centredLeft, true);
 
     const auto secs = edit.getLengthBeats() * edit.secondsPerBeat();
-    const auto total = static_cast<int>(std::lround(secs));
-    g.drawText("Length " + juce::String(total / 60) + ":" + juce::String(total % 60).paddedLeft('0', 2),
-               r.removeFromTop(16), juce::Justification::centredLeft, true);
+    g.drawText("Length " + core::timeformat::formatMinSec(secs), r.removeFromTop(16), juce::Justification::centredLeft,
+               true);
 }
 
 } // namespace gedit::ui

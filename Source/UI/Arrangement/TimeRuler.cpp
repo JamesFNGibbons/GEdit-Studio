@@ -22,6 +22,8 @@
 
 #include "TimeRuler.h"
 
+#include "Core/TimeFormat.h"
+
 namespace gedit::ui
 {
 
@@ -32,17 +34,11 @@ TimeRuler::TimeRuler(model::Edit& e, model::EditorState& s, TimelineZoom& z) : T
 
 juce::String TimeRuler::format(double seconds, double step)
 {
-    const auto totalMs = static_cast<juce::int64>(std::llround(seconds * 1000.0));
-    const auto mins = totalMs / 60000;
-    const auto secs = (totalMs / 1000) % 60;
-    auto s = juce::String(mins) + ":" + juce::String(secs).paddedLeft('0', 2);
-
-    if (step < 1.0)
-    {
-        const auto ms = totalMs % 1000;
-        s << "." << (step < 0.1 ? juce::String(ms).paddedLeft('0', 3) : juce::String(ms / 100));
-    }
-    return s;
+    using core::timeformat::Precision;
+    const auto precision = step >= 1.0   ? Precision::wholeSeconds
+                           : step >= 0.1 ? Precision::tenths
+                                         : Precision::milliseconds;
+    return core::timeformat::formatMinSec(seconds, precision);
 }
 
 void TimeRuler::paint(juce::Graphics& g)

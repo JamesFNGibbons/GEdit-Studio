@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include "Core/TimeFormat.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace gedit::ui
@@ -65,6 +67,7 @@ public:
     std::function<void()> onDragEnd;
 
     juce::String format(double beats) const;
+    core::timeformat::MusicalKind musicalKind() const noexcept;
     double parse(const juce::String& text) const;
 
     void paint(juce::Graphics&) override;

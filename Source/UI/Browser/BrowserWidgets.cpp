@@ -21,6 +21,8 @@
  */
 
 #include "BrowserWidgets.h"
+
+#include "Core/TimeFormat.h"
 #include "UI/Theme.h"
 
 namespace gedit::ui::browser
@@ -104,8 +106,7 @@ void PreviewStrip::paint(juce::Graphics& g)
         thumbnail.drawChannel(g, area, 0.0, length, ch, 1.0f);
 
     // Duration in the corner.
-    const auto secs = juce::roundToInt(length);
-    const auto label = juce::String(secs / 60) + ":" + juce::String(secs % 60).paddedLeft('0', 2);
+    const auto label = core::timeformat::formatMinSec(length);
     g.setFont(theme::font(10.0f));
     const auto labelArea = area.removeFromRight(36).removeFromTop(12);
     g.setColour(theme::laneBackground.withAlpha(0.7f));

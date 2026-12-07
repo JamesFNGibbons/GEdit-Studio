@@ -21,6 +21,8 @@
  */
 
 #include "TimeField.h"
+
+#include "Core/TimeFormat.h"
 #include "UI/Theme.h"
 
 #include <cmath>
@@ -78,28 +80,17 @@ void TimeField::setFromUser(double beats)
 
 juce::String TimeField::format(double beats) const
 {
-    // Nudge up slightly so values that are a hair under a boundary (float noise) don't show one
-    // sixteenth early.
-    const auto total = juce::jmax(0.0, beats) + 1.0e-6;
-    const auto bar = std::floor(total / beatsPerBar);
-    const auto inBar = total - bar * beatsPerBar;
-    const auto beat = std::floor(inBar);
-    const auto sixteenth = std::floor((inBar - beat) / sixteenthBeats);
-
-    const int offset = mode == Mode::position ? 1 : 0;
-    return juce::String(static_cast<int>(bar) + offset).paddedLeft(' ', 3) + ". " +
-           juce::String(static_cast<int>(beat) + offset) + ". " + juce::String(static_cast<int>(sixteenth) + offset);
+    return core::timeformat::formatBarsBeatsSixteenths(beats, beatsPerBar, musicalKind());
 }
 
 double TimeField::parse(const juce::String& text) const
 {
-    auto parts = juce::StringArray::fromTokens(text.trim(), ".:, ", "");
-    parts.removeEmptyStrings();
+    return core::timeformat::parseBarsBeatsSixteenths(text, beatsPerBar, musicalKind());
+}
 
-    const double offset = mode == Mode::position ? 1.0 : 0.0;
-    auto part = [&](int index) { return index < parts.size() ? parts[index].getDoubleValue() : offset; };
-
-    return (part(0) - offset) * beatsPerBar + (part(1) - offset) + (part(2) - offset) * sixteenthBeats;
+core::timeformat::MusicalKind TimeField::musicalKind() const noexcept
+{
+    return mode == Mode::position ? core::timeformat::MusicalKind::position : core::timeformat::MusicalKind::length;
 }
 
 void TimeField::paint(juce::Graphics& g)
