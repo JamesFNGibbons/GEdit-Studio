@@ -36,6 +36,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gedit::ai
@@ -157,15 +158,70 @@ inline ProtoWriter makeValueInfo(const std::string& name, int length)
         .message(onnx::valueInfoType, ProtoWriter().message(onnx::typeTensorType, tensorType));
 }
 
-/** ModelProto around `graph`: IR version 8, default-domain opset 13. */
-inline juce::MemoryBlock makeModel(const ProtoWriter& graph)
+/** TensorProto: a float constant of shape `dims` with every value `value`. */
+inline ProtoWriter makeShapedConstant(const std::string& name, const std::vector<int>& dims, float value)
 {
-    const auto model = ProtoWriter()
-                           .integer(onnx::modelIrVersion, 8)
-                           .bytes(onnx::modelProducerName, "GEdit Studio tests")
-                           .message(onnx::modelGraph, graph)
-                           .message(onnx::modelOpsetImport, ProtoWriter().integer(onnx::opsetVersion, 13));
+    ProtoWriter tensor;
+    size_t count = 1;
+    for (auto dim : dims)
+    {
+        tensor.integer(onnx::tensorDims, dim);
+        count *= static_cast<size_t>(dim);
+    }
+    return tensor.integer(onnx::tensorDataType, onnx::floatType)
+        .floats(onnx::tensorFloatData, std::vector<float>(count, value))
+        .bytes(onnx::tensorName, name);
+}
+
+/** ValueInfoProto: a float tensor of shape `dims`. */
+inline ProtoWriter makeShapedValueInfo(const std::string& name, const std::vector<int>& dims)
+{
+    ProtoWriter shape;
+    for (auto dim : dims)
+        shape.message(onnx::shapeDim, ProtoWriter().integer(onnx::dimValue, dim));
+
+    const auto tensorType =
+        ProtoWriter().integer(onnx::tensorTypeElemType, onnx::floatType).message(onnx::tensorTypeShape, shape);
+    return ProtoWriter()
+        .bytes(onnx::valueInfoName, name)
+        .message(onnx::valueInfoType, ProtoWriter().message(onnx::typeTensorType, tensorType));
+}
+
+/** Custom metadata for a model (ModelProto.metadata_props), as key / value pairs. */
+using ModelMetadata = std::vector<std::pair<std::string, std::string>>;
+
+/** ModelProto around `graph`: IR version 8, default-domain opset 13, with `metadata` as its
+    metadata_props (field 14: repeated StringStringEntryProto { key = 1; value = 2; }). */
+inline juce::MemoryBlock makeModel(const ProtoWriter& graph, const ModelMetadata& metadata = {})
+{
+    constexpr int modelMetadataProps = 14, entryKey = 1, entryValue = 2;
+
+    auto model = ProtoWriter()
+                     .integer(onnx::modelIrVersion, 8)
+                     .bytes(onnx::modelProducerName, "GEdit Studio tests")
+                     .message(onnx::modelGraph, graph)
+                     .message(onnx::modelOpsetImport, ProtoWriter().integer(onnx::opsetVersion, 13));
+    for (const auto& [key, value] : metadata)
+        model.message(modelMetadataProps, ProtoWriter().bytes(entryKey, key).bytes(entryValue, value));
     return juce::MemoryBlock(model.get().data(), model.get().size());
+}
+
+/** An identity "RoFormer" with Unblend's tensor names: spec_real / spec_imag [1, channels, bins, frames]
+    in, out_spec_real / out_spec_imag [1, 1, channels, bins, frames] out, equal to the inputs (each is
+    a Mul by a [1, 1, 1, 1, 1] tensor of ones, which broadcasting gives the extra stem axis). */
+inline juce::MemoryBlock makeIdentityRoFormerModel(int channels, int bins, int frames, const ModelMetadata& metadata)
+{
+    const std::vector<int> in{1, channels, bins, frames}, out{1, 1, channels, bins, frames};
+    ProtoWriter graph;
+    graph.message(onnx::graphNode, makeNode("Mul", "spec_real", "ones", "out_spec_real"))
+        .message(onnx::graphNode, makeNode("Mul", "spec_imag", "ones", "out_spec_imag"))
+        .bytes(onnx::graphName, "identity_roformer")
+        .message(onnx::graphInitializer, makeShapedConstant("ones", {1, 1, 1, 1, 1}, 1.0f))
+        .message(onnx::graphInput, makeShapedValueInfo("spec_real", in))
+        .message(onnx::graphInput, makeShapedValueInfo("spec_imag", in))
+        .message(onnx::graphOutput, makeShapedValueInfo("out_spec_real", out))
+        .message(onnx::graphOutput, makeShapedValueInfo("out_spec_imag", out));
+    return makeModel(graph, metadata);
 }
 
 /** Y = X * 2 + 1, for X and Y of shape [1, length] (input "X", output "Y"): a Mul node and an Add

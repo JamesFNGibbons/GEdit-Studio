@@ -30,6 +30,161 @@ namespace gedit::ai
 namespace
 {
 const juce::String kimVocal2Id = "mdx-kim-vocal-2";
+const juce::String bsRoFormerSwId = "bs-roformer-sw";
+const juce::String bsRoFormerAnvuewId = "bs-roformer-anvuew";
+const juce::String melBandRoFormerKimId = "melband-roformer-kim";
+
+// Unblend's ONNX exports on Hugging Face, pinned to a revision. sha256 and sizes are the LFS oid and
+// size from https://huggingface.co/api/models/Ryan5453/unblend/tree/<revision>.
+const juce::String unblendRevision = "30b749fd691312b1e4b3f8fe79df0b51cde836cd";
+const juce::String unblendAnvuewRevision = "cb52c19b7a9e03040296f220d1eae78115697e5a";
+
+juce::String unblendUrl(const juce::String& revision, const juce::String& fileName)
+{
+    return "https://huggingface.co/Ryan5453/unblend/resolve/" + revision + "/" + fileName;
+}
+
+ModelInfo makeUnblendModel(const juce::String& id, const juce::String& displayName, const juce::String& fileName,
+                           const juce::String& revision, const juce::String& sha256, juce::int64 sizeBytes)
+{
+    ModelInfo info;
+    info.id = id;
+    info.displayName = displayName;
+    info.fileName = fileName;
+    info.url = unblendUrl(revision, fileName);
+    info.sha256 = sha256;
+    info.sizeBytes = sizeBytes;
+    return info;
+}
+
+void setError(juce::Result* error, const juce::Result& result)
+{
+    if (error != nullptr)
+        *error = result;
+}
+} // namespace
+
+ModelInfo ModelCatalogue::getSixStemModel()
+{
+    return makeUnblendModel(bsRoFormerSwId, "BS-RoFormer SW (6 stems)", "bs_roformer_sw_fp16.onnx", unblendRevision,
+                            "560ef7646b40c0ed4ae958caacba4fcdc17f08649f8fd56034e5895a7e26ecae", 351215164);
+}
+
+ModelInfo ModelCatalogue::getBsRoFormerAnvuew()
+{
+    return makeUnblendModel(bsRoFormerAnvuewId, "BS-RoFormer anvuew (vocals)", "bs_roformer_anvuew_fp16.onnx",
+                            unblendAnvuewRevision, "71d3826eb75b1dc62cf2a45a33e017bb065e77e0607a38aabec9c77cf2488da3",
+                            103952539);
+}
+
+ModelInfo ModelCatalogue::getMelBandRoFormerKim()
+{
+    return makeUnblendModel(melBandRoFormerKimId, "Mel-Band RoFormer Kim (vocals)", "melband_roformer_kim_fp16.onnx",
+                            unblendRevision, "7600639eee90a7e2732b71af90618defac0cacaca5ddfed7b783babfdf8474bf",
+                            473549669);
+}
+
+std::vector<EnsembleMember> ModelCatalogue::getUltraVocalMembers()
+{
+    return {{getBsRoFormerAnvuew(), 0.5f}, {getMelBandRoFormerKim(), 0.5f}};
+}
+
+std::vector<ModelInfo> ModelCatalogue::getAllModels()
+{
+    return {getSixStemModel(), getBsRoFormerAnvuew(), getMelBandRoFormerKim(), getKimVocal2()};
+}
+
+std::optional<ModelInfo> ModelCatalogue::findModel(const juce::String& modelId)
+{
+    for (auto& model : getAllModels())
+        if (model.id == modelId)
+            return model;
+    return std::nullopt;
+}
+
+std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const juce::String& modelId)
+{
+    // Fallbacks matching each file's metadata_props (Unblend's unblend/metadata.yaml and onnx.md):
+    // centered, unnormalized Hann STFT; n_fft 2048; 44.1 kHz stereo.
+    RoFormerParameters p;
+    p.modelId = modelId;
+    p.fftSize = 2048;
+    p.winLength = 2048;
+    p.normalized = false;
+    p.numChannels = 2;
+    p.numOverlap = 2;
+
+    if (modelId == bsRoFormerSwId)
+    {
+        p.hopSize = 512;
+        p.segmentSamples = 588800;
+        p.sources = {"bass", "drums", "other", "vocals", "guitar", "piano"};
+        p.numStems = 6;
+        p.outputComplement = false;
+        return p;
+    }
+    if (modelId == bsRoFormerAnvuewId)
+    {
+        p.hopSize = 512;
+        p.segmentSamples = 960000;
+        p.sources = {"vocals", "other"};
+        p.numStems = 1;
+        p.outputComplement = true;
+        return p;
+    }
+    if (modelId == melBandRoFormerKimId)
+    {
+        p.hopSize = 441;
+        p.segmentSamples = 352800;
+        p.sources = {"vocals", "other"};
+        p.numStems = 1;
+        p.outputComplement = true;
+        return p;
+    }
+    return std::nullopt;
+}
+
+std::unique_ptr<Separator> ModelCatalogue::createSeparator(const ModelInfo& model, const juce::MemoryBlock& bytes,
+                                                           const InferenceOptions& options, juce::Result* error)
+{
+    setError(error, juce::Result::ok());
+
+    if (const auto mdx = getMdxParameters(model.id))
+    {
+        std::unique_ptr<MdxSeparator> separator;
+        if (const auto created = MdxSeparator::create(bytes, *mdx, options, separator); created.failed())
+        {
+            setError(error, created);
+            return nullptr;
+        }
+        return separator;
+    }
+
+    if (const auto roformer = getRoFormerParameters(model.id))
+    {
+        std::unique_ptr<RoFormerSeparator> separator;
+        if (const auto created = RoFormerSeparator::create(bytes, *roformer, options, separator); created.failed())
+        {
+            setError(error, created);
+            return nullptr;
+        }
+        return separator;
+    }
+
+    setError(error, juce::Result::fail("The " + model.displayName + " model can't be run yet."));
+    return nullptr;
+}
+
+std::unique_ptr<Separator> ModelCatalogue::createSeparator(const ModelInfo& model, const io::ModelStore& store,
+                                                           const InferenceOptions& options, juce::Result* error)
+{
+    juce::MemoryBlock bytes;
+    if (const auto read = store.read(model.fileName, bytes); read.failed())
+    {
+        setError(error, read);
+        return nullptr;
+    }
+    return createSeparator(model, bytes, options, error);
 }
 
 ModelInfo ModelCatalogue::getKimVocal2()
@@ -48,8 +203,8 @@ std::vector<ModelInfo> ModelCatalogue::getModelsFor(StemQuality quality)
 {
     switch (quality)
     {
-        case StemQuality::fast:
-        case StemQuality::ultra: return {getKimVocal2()};
+        case StemQuality::fast: return {getSixStemModel()};
+        case StemQuality::ultra: return {getSixStemModel(), getBsRoFormerAnvuew(), getMelBandRoFormerKim()};
     }
     return {};
 }

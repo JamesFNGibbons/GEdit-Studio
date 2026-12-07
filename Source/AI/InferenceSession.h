@@ -104,6 +104,12 @@ public:
     /** Model outputs, by output name. */
     using Outputs = std::map<std::string, Tensor>;
 
+    /** The model's custom metadata (ONNX ModelProto.metadata_props), key to value. */
+    using Metadata = std::map<std::string, std::string>;
+
+    /** A tensor's shape as the model declares it; a dynamic (or symbolic) dimension is -1. */
+    using Shape = std::vector<std::int64_t>;
+
     /** Loads `model` (the bytes of an .onnx file). On success sets `session` and returns ok; on
         failure leaves `session` empty and returns a message a user can understand. Worker thread. */
     static juce::Result create(std::span<const std::byte> model, const InferenceOptions& options,
@@ -135,6 +141,18 @@ public:
 
     /** The model's output names, in the model's order. Any thread. */
     const std::vector<std::string>& getOutputNames() const noexcept;
+
+    /** The declared shape of each input, in getInputNames() order (empty for a non-tensor input).
+        Any thread. */
+    const std::vector<Shape>& getInputShapes() const noexcept;
+
+    /** The declared shape of each output, in getOutputNames() order (empty for a non-tensor output).
+        Any thread. */
+    const std::vector<Shape>& getOutputShapes() const noexcept;
+
+    /** The model's custom metadata (ONNX metadata_props), e.g. Unblend's "stft_n_fft" or "sources".
+        Empty if the model has none. Any thread. */
+    const Metadata& getMetadata() const noexcept;
 
     /** Runs the model on `inputs`, which must name every input the model needs.
 
