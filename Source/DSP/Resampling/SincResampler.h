@@ -103,6 +103,61 @@ public:
     static bool resample(const juce::AudioBuffer<float>& input, double inputRate, double outputRate,
                          juce::AudioBuffer<float>& output, const std::atomic<bool>* cancel = nullptr);
 
+    /** process() block by block, for audio too long to hold in memory (stem separation streams whole
+        tracks through it). The input arrives in pieces of any size through push(); each call writes
+        every output sample whose taps are all available by then, and finish() writes the rest. The
+        output, concatenated, is bit-identical to process() on the whole input: the same taps are
+        summed in the same order, and samples beyond either end of the input count as silence.
+
+        Memory: the input not yet consumed (about 2 x getHalfLength() samples per channel plus the
+        largest block pushed) and the caller's output buffer.
+
+        Worker thread; one stream per run. The SincResampler must outlive it. */
+    class Stream
+    {
+    public:
+        /** A run over `inputLength` samples (in total) of `numChannels` channels. */
+        Stream(const SincResampler& resampler, int numChannels, int inputLength);
+
+        /** False if the resampler's rates are invalid, the length is out of range or there are no
+            channels; push() and finish() then write nothing. */
+        bool isValid() const noexcept { return outputLength >= 0 && numChannels > 0; }
+
+        /** Output samples the whole run makes: SincResampler::getOutputLength(inputLength). */
+        int getOutputLength() const noexcept { return outputLength; }
+
+        /** Output samples written so far. */
+        int getNumOutputsWritten() const noexcept { return static_cast<int>(nextOutput); }
+
+        /** Takes `numSamples` samples of `input` (its first numChannels channels) from `startSample`
+            and writes the output samples now complete to `output` from sample 0, growing it if it is
+            too small (it is never shrunk, so a reused buffer stops allocating). Input past
+            inputLength in total is ignored. Returns how many output samples were written. */
+        int push(const juce::AudioBuffer<float>& input, int startSample, int numSamples,
+                 juce::AudioBuffer<float>& output);
+
+        /** Ends the input (anything not pushed counts as silence) and writes every remaining output
+            sample to `output` as push() does. Returns how many were written. */
+        int finish(juce::AudioBuffer<float>& output);
+
+    private:
+        int produce(juce::AudioBuffer<float>& output);
+
+        const SincResampler& resampler;
+        int numChannels = 0;
+        std::int64_t inputLength = 0;
+        int outputLength = -1;
+        bool finished = false;
+
+        juce::AudioBuffer<float> history; // input samples [historyStart, historyStart + historyCount)
+        std::int64_t historyStart = 0;
+        int historyCount = 0;
+        std::int64_t nextOutput = 0;
+        std::vector<double> coefficients;
+
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Stream)
+    };
+
 private:
     double inRate, outRate;
     bool valid = false, exact = false;
@@ -112,6 +167,11 @@ private:
     std::vector<double> table; // numPhases (+1 when interpolated) rows of 2 * halfLength taps
 
     double kernel(double t, double cutoff, double beta) const;
+
+    /** The taps for output sample `n`: sets `base` (tap 0 reads input sample base - halfLength + 1)
+        and returns a row of 2 * halfLength coefficients, either in `table` or interpolated into
+        `coefficients` (which must hold 2 * halfLength values). */
+    const double* tapsFor(std::int64_t n, std::int64_t& base, std::vector<double>& coefficients) const noexcept;
 };
 
 } // namespace gedit::dsp

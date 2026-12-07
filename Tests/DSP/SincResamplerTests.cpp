@@ -208,6 +208,55 @@ public:
             const std::atomic<bool> cancel{true};
             expect(!SincResampler::resample(input, 48000.0, 44100.0, output, &cancel));
         }
+
+        beginTest("Streaming in blocks of any size matches process() exactly");
+        {
+            juce::Random random(7);
+            const int length = 20011;
+            juce::AudioBuffer<float> input(2, length);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < length; ++i)
+                    input.setSample(c, i, random.nextFloat() * 2.0f - 1.0f);
+
+            // Exact phases both ways, and an irrational-looking ratio that interpolates the table.
+            for (const auto& [from, to] :
+                 {std::pair{48000.0, 44100.0}, std::pair{44100.0, 48000.0}, std::pair{44100.0, 44100.0 * 1.0001234}})
+            {
+                const SincResampler resampler(from, to);
+                juce::AudioBuffer<float> whole;
+                expect(resampler.process(input, whole));
+
+                SincResampler::Stream stream(resampler, 2, length);
+                expect(stream.isValid());
+                expectEquals(stream.getOutputLength(), whole.getNumSamples());
+
+                juce::AudioBuffer<float> streamed(2, whole.getNumSamples()), block;
+                int written = 0;
+                const auto append = [&](int count)
+                {
+                    for (int c = 0; c < 2; ++c)
+                        if (count > 0 && written + count <= streamed.getNumSamples())
+                            streamed.copyFrom(c, written, block, c, 0, count);
+                    written += count;
+                };
+                for (int pos = 0; pos < length;)
+                {
+                    const auto count = juce::jmin(length - pos, 1 + random.nextInt(3000));
+                    append(stream.push(input, pos, count, block));
+                    pos += count;
+                }
+                append(stream.finish(block));
+                expectEquals(written, whole.getNumSamples());
+                expectEquals(stream.getNumOutputsWritten(), whole.getNumSamples());
+
+                int mismatches = 0;
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < juce::jmin(written, whole.getNumSamples()); ++i)
+                        if (!juce::exactlyEqual(streamed.getSample(c, i), whole.getSample(c, i)))
+                            ++mismatches;
+                expectEquals(mismatches, 0, juce::String(from) + " -> " + juce::String(to));
+            }
+        }
     }
 };
 
