@@ -76,8 +76,10 @@ inline const juce::Colour overviewCentreLine{0x30ffffff};
 inline const juce::Colour overviewGridBeat{0x16ffffff};
 inline const juce::Colour overviewGridBar{0x2cffffff};
 inline const juce::Colour overviewGridPhrase4{0x48ffffff};
-inline const juce::Colour overviewGridPhrase8{0x68ffffff};
-inline const juce::Colour overviewGridPhrase16{0xa0ffffff};
+// The first beat of each 8-bar (32-beat) phrase is red so phrase starts stand out; every 16 bars
+// the line is drawn thicker.
+inline const juce::Colour overviewGridPhrase8{0xd0ff2a2a};
+inline const juce::Colour overviewGridPhrase16{0xffff2a2a};
 inline const juce::Colour overviewGridLabel{0xa0d9dde3};
 inline const juce::Colour overviewViewBox{0xd0ffffff};     // outline of the part shown in the arrangement
 inline const juce::Colour overviewViewBoxFill{0x14ffffff}; // and its fill
@@ -100,6 +102,7 @@ constexpr int defaultTrackHeight = 84; // a new track's lane height when there a
 constexpr int minTrackHeight = 40;
 constexpr int mixerStripWidth = 78;
 constexpr int panelGap = 2;
+constexpr float overviewPhrase16LineWidth = 2.0f;
 constexpr int overviewHeight = 58;
 constexpr float cornerRadius = 2.0f;
 

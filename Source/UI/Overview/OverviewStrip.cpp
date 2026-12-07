@@ -255,7 +255,8 @@ void OverviewStrip::drawGrid(juce::Graphics& g, const OverviewLayout& layout, fl
             continue;
         const auto x = static_cast<float>(layout.beatToX(static_cast<double>(beat)));
         g.setColour(gridColour(line));
-        g.fillRect(x, 0.0f, 1.0f, height);
+        const auto lineWidth = line == OverviewLayout::Line::phrase16 ? theme::overviewPhrase16LineWidth : 1.0f;
+        g.fillRect(x, 0.0f, lineWidth, height);
 
         const auto bar = beat / beatsPerBar;
         if (beat % beatsPerBar == 0 && bar % barsPerLabel == 0 && beat < total)
