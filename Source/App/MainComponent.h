@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "Core/Jobs/JobQueue.h"
 #include "Engine/AudioEngine.h"
 #include "IO/AppSettings.h"
 #include "IO/AudioFormats.h"
@@ -32,6 +33,7 @@
 #include "UI/Browser/BrowserPanel.h"
 #include "UI/ControlBar.h"
 #include "UI/Detail/ClipDetailView.h"
+#include "UI/Export/ExportDialog.h"
 #include "UI/LookAndFeel.h"
 #include "UI/SourceThumbnail.h"
 #include "UI/StatusBar.h"
@@ -47,6 +49,7 @@ class MainComponent : public juce::Component,
                       public juce::MenuBarModel,
                       public juce::DragAndDropContainer,
                       private model::Edit::Listener,
+                      private core::JobQueue::Listener,
                       private juce::ChangeListener
 {
 public:
@@ -81,6 +84,7 @@ private:
         cmdOpen = 0x2000,
         cmdSave,
         cmdSaveAs,
+        cmdExportAudio,
         cmdCut,
         cmdCopy,
         cmdPaste,
@@ -113,6 +117,8 @@ private:
     };
 
     void editChanged() override;
+    void jobQueueChanged(core::JobQueue&) override;
+    void showExportDialog();
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
 
     void openFileChooser();
@@ -176,6 +182,10 @@ private:
     juce::String lastTitle;
     juce::File projectFile;               // empty until saved or opened
     model::Edit::ProjectState savedState; // what's on disk (or what was loaded), to detect changes
+
+    // Declared last so it's destroyed first: jobs may use anything above.
+    core::JobQueue jobQueue{1};
+    juce::Component::SafePointer<juce::DialogWindow> exportWindow;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };

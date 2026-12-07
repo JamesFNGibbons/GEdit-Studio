@@ -29,6 +29,7 @@ Early but usable. The layout follows Ableton Live's arrangement workflow:
 | Action | Shortcut |
 | --- | --- |
 | Open project or audio / save / save as | ⌘O / ⌘S / ⌘⇧S |
+| Export audio | ⌘⇧R |
 | Play from insert marker / stop | Space |
 | Continue from stop point | Shift+Space |
 | Split at marker or selection | ⌘E |

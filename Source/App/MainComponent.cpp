@@ -95,6 +95,7 @@ MainComponent::MainComponent()
     arrangement.onFileDropped = [this](const juce::File& f) { loadFile(f); };
 
     edit.addListener(this);
+    jobQueue.addListener(this);
     editorState.addChangeListener(this);
 
     commandManager.registerAllCommandsForTarget(this);
@@ -113,6 +114,9 @@ MainComponent::MainComponent()
 
 MainComponent::~MainComponent()
 {
+    delete exportWindow.getComponent(); // it refers to the job queue and settings owned here
+    jobQueue.removeListener(this);
+    jobQueue.cancelAll();
 #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu(nullptr);
 #endif
@@ -464,6 +468,35 @@ void MainComponent::deleteSelection()
     editorState.clearClipSelection();
 }
 
+// --- export and background jobs --------------------------------------------------------------
+void MainComponent::showExportDialog()
+{
+    if (!edit.hasSource())
+        return;
+    if (exportWindow != nullptr)
+    {
+        exportWindow->toFront(true);
+        return;
+    }
+    engine.stopPreview();
+    exportWindow = ui::ExportDialog::showDialog(this, edit, editorState, settings, audioFormats, jobQueue);
+}
+
+void MainComponent::jobQueueChanged(core::JobQueue& queue)
+{
+    // Show the first running job's progress; the status bar falls back to help text when idle.
+    for (const auto& job : queue.getJobs())
+    {
+        if (job.state != core::JobQueue::JobState::running)
+            continue;
+        auto text = job.name + "... " + juce::String(juce::roundToInt(job.progress * 100.0)) + "%";
+        if (job.status.isNotEmpty())
+            text << " (" << job.status << ")";
+        statusBar.setMessage(text);
+        return;
+    }
+}
+
 bool MainComponent::copySelection()
 {
     if (const auto& sel = editorState.getTimeSelection(); sel && !sel->isEmpty())
@@ -569,22 +602,13 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandMa
 // --- commands -------------------------------------------------------------------------------
 void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
 {
-    commands.addArray({cmdOpen,          cmdSave,
-                       cmdSaveAs,        cmdCut,
-                       cmdCopy,          cmdPaste,
-                       cmdPlayStop,      cmdContinue,
-                       cmdSplit,         cmdDelete,
-                       cmdDeleteTime,    cmdDuplicate,
-                       cmdInsertSilence, cmdLoopSelection,
-                       cmdToggleLoop,    cmdSelectAll,
-                       cmdDeselect,      cmdUndo,
-                       cmdRedo,          cmdZoomIn,
-                       cmdZoomOut,       cmdZoomFit,
-                       cmdToggleBrowser, cmdToggleDetail,
-                       cmdToggleFollow,  cmdToggleMetronome,
-                       cmdSearch,        cmdWaveZoomIn,
-                       cmdWaveZoomOut,   cmdWaveZoomReset,
-                       cmdTrackFill,     cmdToggleQuantise});
+    commands.addArray(
+        {cmdOpen,          cmdSave,          cmdSaveAs,          cmdExportAudio, cmdCut,        cmdCopy,
+         cmdPaste,         cmdPlayStop,      cmdContinue,        cmdSplit,       cmdDelete,     cmdDeleteTime,
+         cmdDuplicate,     cmdInsertSilence, cmdLoopSelection,   cmdToggleLoop,  cmdSelectAll,  cmdDeselect,
+         cmdUndo,          cmdRedo,          cmdZoomIn,          cmdZoomOut,     cmdZoomFit,    cmdToggleBrowser,
+         cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,      cmdWaveZoomIn, cmdWaveZoomOut,
+         cmdWaveZoomReset, cmdTrackFill,     cmdToggleQuantise});
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -600,6 +624,11 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
         case cmdOpen:
             info.setInfo("Open...", "Open a project or an audio file to edit", "File", 0);
             info.addDefaultKeypress('o', cmd);
+            break;
+        case cmdExportAudio:
+            info.setInfo("Export Audio...", "Render the arrangement, loop or selection to an audio file", "File", 0);
+            info.addDefaultKeypress('r', cmd | MK::shiftModifier);
+            info.setActive(hasSource);
             break;
         case cmdCut:
             info.setInfo("Cut", "Cut the time selection or the selected clips", "Edit", 0);
@@ -764,6 +793,7 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdOpen: openFileChooser(); break;
         case cmdSave: saveProject(); break;
         case cmdCut: cutSelection(); break;
+        case cmdExportAudio: showExportDialog(); break;
         case cmdCopy: copySelection(); break;
         case cmdPaste: pasteClipboard(); break;
         case cmdSaveAs: saveProjectAs(); break;
@@ -835,6 +865,8 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             m.addSeparator();
             add(cmdSave);
             add(cmdSaveAs);
+            m.addSeparator();
+            add(cmdExportAudio);
 #if !JUCE_MAC
             m.addSeparator();
             m.addCommandItem(&commandManager, juce::StandardApplicationCommandIDs::quit);

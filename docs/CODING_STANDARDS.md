@@ -150,8 +150,9 @@ the layers below it. Nothing reaches upward, so lower layers stay reusable and t
   - immutable snapshots through `core::LockFreePublisher<T>`
   - single values through `std::atomic`
   - objects are freed on the message thread
-- **Background work** (decoding, searching, exporting) runs on a `juce::Thread` or `juce::ThreadPool` and reports back
-  through the message thread.
+- **Background work** (decoding, analysis, rendering, exporting, AI inference) runs as a `core::Job` on the app's
+  `core::JobQueue`, which reports progress and results on the message thread and supports cancellation. Use a
+  dedicated `juce::Thread` only for long-lived services (e.g. the browser's file search).
 
 ## 6. Audio effects (`Source/DSP`)
 
