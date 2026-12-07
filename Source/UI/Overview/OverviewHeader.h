@@ -27,17 +27,37 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <utility>
+
+namespace gedit::model
+{
+class Edit;
+}
+
+namespace gedit::engine
+{
+class AudioEngine;
+}
 
 namespace gedit::ui
 {
 
-/** The box above the track headers, beside the overview strip: names the strip and switches it
-    between showing the whole mix and following the arrangement's zoom. Owned by the main component;
-    message thread only. */
-class OverviewHeader : public juce::Component
+/** The box above the track headers, beside the overview strip: names the strip, shows how much of the
+    mix has played and how much is left (from the playhead to the end of the last clip), and switches
+    the strip between showing the whole mix and following the arrangement's zoom. The times are polled
+    from the engine a few times a second. Owned by the main component; the edit and engine must outlive
+    it. Message thread only. */
+class OverviewHeader : public juce::Component, public juce::TooltipClient, private juce::Timer
 {
 public:
-    OverviewHeader();
+    OverviewHeader(const model::Edit& edit, const engine::AudioEngine& engine);
+    ~OverviewHeader() override;
+
+    /** "1:05.3" played and "-2:41.0" left, for a playhead at `positionSeconds` in a mix
+        `lengthSeconds` long. Both are empty when the mix is empty. Any thread. */
+    static std::pair<juce::String, juce::String> formatTimes(double positionSeconds, double lengthSeconds);
+
+    juce::String getTooltip() override;
 
     /** Show which mode is on; doesn't call onModeChosen. */
     void setFollowsView(bool follow);
@@ -48,7 +68,13 @@ public:
     void resized() override;
 
 private:
+    void timerCallback() override;
+    juce::Rectangle<int> titleRow() const;
+
+    const model::Edit& edit;
+    const engine::AudioEngine& engine;
     ToggleTextButton wholeButton, followButton;
+    juce::String elapsedText, remainingText;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OverviewHeader)
 };

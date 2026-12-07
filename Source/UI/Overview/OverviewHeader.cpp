@@ -22,12 +22,21 @@
 
 #include "UI/Overview/OverviewHeader.h"
 
+#include "Core/TimeFormat.h"
+#include "Engine/AudioEngine.h"
+#include "Model/Edit.h"
 #include "UI/Theme.h"
+
+#include <cmath>
 
 namespace gedit::ui
 {
 
-OverviewHeader::OverviewHeader() : wholeButton("Whole", theme::accent), followButton("Follow", theme::accent)
+OverviewHeader::OverviewHeader(const model::Edit& e, const engine::AudioEngine& audioEngine)
+    : edit(e),
+      engine(audioEngine),
+      wholeButton("Whole", theme::accent),
+      followButton("Follow", theme::accent)
 {
     wholeButton.setTooltip("Show the whole mix in the overview, with a box for the part the arrangement shows");
     followButton.setTooltip("Show the same bars as the arrangement in the overview, at the same zoom");
@@ -43,6 +52,46 @@ OverviewHeader::OverviewHeader() : wholeButton("Whole", theme::accent), followBu
     };
     addAndMakeVisible(wholeButton);
     addAndMakeVisible(followButton);
+
+    timerCallback();
+    startTimerHz(theme::overviewTimeRefreshHz);
+}
+
+OverviewHeader::~OverviewHeader() { stopTimer(); }
+
+std::pair<juce::String, juce::String> OverviewHeader::formatTimes(double positionSeconds, double lengthSeconds)
+{
+    if (lengthSeconds <= 0.0)
+        return {};
+
+    using core::timeformat::Precision;
+    const auto played = juce::jlimit(0.0, lengthSeconds, positionSeconds);
+    return {core::timeformat::formatMinSec(played, Precision::tenths),
+            "-" + core::timeformat::formatMinSec(lengthSeconds - played, Precision::tenths)};
+}
+
+void OverviewHeader::timerCallback()
+{
+    const auto spb = edit.secondsPerBeat();
+    auto [elapsed, remaining] = formatTimes(engine.getPositionBeats() * spb, edit.getLengthBeats() * spb);
+    if (elapsed != elapsedText || remaining != remainingText)
+    {
+        elapsedText = std::move(elapsed);
+        remainingText = std::move(remaining);
+        repaint(titleRow());
+    }
+}
+
+juce::Rectangle<int> OverviewHeader::titleRow() const
+{
+    return getLocalBounds().reduced(theme::overviewHeaderPadding).removeFromTop(theme::overviewHeaderRow);
+}
+
+juce::String OverviewHeader::getTooltip()
+{
+    if (titleRow().contains(getMouseXYRelative()) && elapsedText.isNotEmpty())
+        return "Time played and time left in the whole mix, from the playhead to the end of the last clip";
+    return {};
 }
 
 void OverviewHeader::setFollowsView(bool follow)
@@ -56,8 +105,22 @@ void OverviewHeader::paint(juce::Graphics& g)
     g.fillAll(theme::panel);
     g.setColour(theme::text);
     g.setFont(theme::font(12.0f, true));
-    g.drawText("Mix", getLocalBounds().reduced(theme::overviewHeaderPadding).removeFromTop(theme::overviewHeaderRow),
-               juce::Justification::centredLeft, true);
+    auto row = titleRow();
+    g.drawText("Mix", row, juce::Justification::centredLeft, true);
+
+    if (elapsedText.isEmpty())
+        return;
+
+    // Right-aligned: played, then what's left, dimmer, so the two read as a pair.
+    const auto font = theme::monoFont(theme::overviewTimeFontHeight);
+    const auto widthOf = [&font](const juce::String& text)
+    { return juce::roundToInt(std::ceil(juce::GlyphArrangement::getStringWidth(font, text))) + 1; };
+    g.setFont(font);
+    g.setColour(theme::textDim);
+    g.drawText(remainingText, row.removeFromRight(widthOf(remainingText)), juce::Justification::centredRight, false);
+    row.removeFromRight(theme::overviewHeaderPadding * 2);
+    g.setColour(theme::text);
+    g.drawText(elapsedText, row.removeFromRight(widthOf(elapsedText)), juce::Justification::centredRight, false);
 }
 
 void OverviewHeader::resized()
