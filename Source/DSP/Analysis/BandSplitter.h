@@ -62,6 +62,20 @@ public:
     /** Filters one input sample into the three bands. Any thread (one at a time). */
     Bands process(float input) noexcept;
 
+    /** How late each band comes out, in samples. */
+    struct Delays
+    {
+        double low = 0.0, mid = 0.0, high = 0.0;
+    };
+
+    /** The group delay of each band's filters in the middle of the band (geometrically), where a
+        kick's, a voice's or a hi-hat's energy sits. The crossovers are minimum phase, so a band's
+        energy comes out this much later than the sound that caused it (the low band about 2.4 ms with
+        the default crossovers, the others a fraction of a millisecond); an analyser shifts each band
+        back by its delay so the bands line up in time with the input. Valid after prepare().
+        Any thread. */
+    Delays getGroupDelays() const noexcept;
+
 private:
     /** Direct form I biquad, in double precision so a low crossover stays accurate. */
     struct Biquad
@@ -70,6 +84,8 @@ private:
         double x1 = 0.0, x2 = 0.0, y1 = 0.0, y2 = 0.0;
 
         static Biquad butterworth(double sampleRate, double frequency, bool isHighPass) noexcept;
+        /** Group delay in samples at `omega` radians per sample. */
+        double groupDelay(double omega) const noexcept;
         void reset() noexcept { x1 = x2 = y1 = y2 = 0.0; }
         double process(double x) noexcept
         {
@@ -97,9 +113,11 @@ private:
             second.reset();
         }
         double process(double x) noexcept { return second.process(first.process(x)); }
+        double groupDelay(double omega) const noexcept { return first.groupDelay(omega) + second.groupDelay(omega); }
     };
 
     LinkwitzRiley lowPass, midHighPass, midLowPass, highPass;
+    double rate = 44100.0, lowCrossover = defaultLowCrossoverHz, highCrossover = defaultHighCrossoverHz;
 };
 
 } // namespace gedit::dsp::analysis

@@ -86,6 +86,11 @@ struct BandWaveform
 /** Builds a BandWaveform from stereo audio fed in pieces of any size: splits the mono mix into bands
     with BandSplitter and accumulates peak and band energies per bin.
 
+    Every bin shows the sound that is in it: each band is shifted back by its filters' group delay
+    (BandSplitter::getGroupDelays, about 2.4 ms for the low band) and the peak by none, so a kick's
+    peak and its red low-band energy start in the same bin as the kick itself, wherever it falls.
+    finish() runs the filters on past the end of the input so the last bins get their energy too.
+
     Owned by whoever is analysing (e.g. engine::OverviewRenderJob); use from one thread at a time.
     process() appends to a vector (reserve it with prepare's expectedSamples), so it is not for the
     audio thread. */
@@ -106,7 +111,35 @@ public:
     /** Samples per bin after rounding (valid after prepare). Any thread. */
     int getSamplesPerBin() const noexcept { return samplesPerBin; }
 
+    /** How many samples the analysis runs behind its input to line the bands up (the longest band
+        delay, rounded); valid after prepare. Any thread. */
+    int getAlignmentDelay() const noexcept { return alignment; }
+
 private:
+    /** A fixed delay of a whole number of samples (0 passes straight through). */
+    struct Delay
+    {
+        std::vector<float> samples;
+        size_t position = 0;
+
+        void setLength(int length)
+        {
+            samples.assign(static_cast<size_t>(juce::jmax(0, length)), 0.0f);
+            position = 0;
+        }
+        float process(float x) noexcept
+        {
+            if (samples.empty())
+                return x;
+            const auto out = samples[position];
+            samples[position] = x;
+            position = (position + 1) % samples.size();
+            return out;
+        }
+    };
+
+    /** Analyses one sample: `peak` is the input's |level|, the bands come from the splitter. */
+    void processSample(float peak, float mono);
     void flushBin();
 
     BandSplitter splitter;
@@ -115,6 +148,12 @@ private:
     int samplesInBin = 0;
     float binPeak = 0.0f;
     double sumLow = 0.0, sumMid = 0.0, sumHigh = 0.0;
+
+    // Everything is delayed to match the latest band, then the first `alignment` samples (which
+    // belong before the input started) are dropped and the same number of trailing ones added.
+    int alignment = 0;
+    int toSkip = 0;
+    Delay peakDelay, lowDelay, midDelay, highDelay;
 };
 
 } // namespace gedit::dsp::analysis

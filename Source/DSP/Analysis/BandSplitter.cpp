@@ -23,6 +23,7 @@
 #include "DSP/Analysis/BandSplitter.h"
 
 #include <cmath>
+#include <complex>
 
 namespace gedit::dsp::analysis
 {
@@ -44,12 +45,28 @@ BandSplitter::Biquad BandSplitter::Biquad::butterworth(double sampleRate, double
     return q;
 }
 
+double BandSplitter::Biquad::groupDelay(double omega) const noexcept
+{
+    // -d(phase)/d(omega), from the phase turned across a small step either side.
+    const auto response = [this](double w)
+    {
+        const auto z1 = std::polar(1.0, -w);
+        const auto z2 = std::polar(1.0, -2.0 * w);
+        return (b0 + b1 * z1 + b2 * z2) / (1.0 + a1 * z1 + a2 * z2);
+    };
+    constexpr double step = 1.0e-5;
+    return -std::arg(response(omega + step) / response(omega - step)) / (2.0 * step);
+}
+
 void BandSplitter::prepare(double sampleRate, double lowCrossoverHz, double highCrossoverHz) noexcept
 {
     sampleRate = juce::jmax(1000.0, sampleRate);
     const auto maxHz = sampleRate * 0.45;
     lowCrossoverHz = juce::jlimit(10.0, maxHz * 0.5, lowCrossoverHz);
     highCrossoverHz = juce::jlimit(lowCrossoverHz * 1.5, maxHz, highCrossoverHz);
+    rate = sampleRate;
+    lowCrossover = lowCrossoverHz;
+    highCrossover = highCrossoverHz;
 
     lowPass.set(sampleRate, lowCrossoverHz, false);
     midHighPass.set(sampleRate, lowCrossoverHz, true);
@@ -73,6 +90,22 @@ BandSplitter::Bands BandSplitter::process(float input) noexcept
     bands.mid = static_cast<float>(midLowPass.process(midHighPass.process(x)));
     bands.high = static_cast<float>(highPass.process(x));
     return bands;
+}
+
+BandSplitter::Delays BandSplitter::getGroupDelays() const noexcept
+{
+    // Band middles: from the bottom of hearing up to the low crossover (kick and bass), between
+    // the two crossovers, and from the high crossover up to 16 kHz (or near Nyquist).
+    constexpr double bottomHz = 20.0;
+    const auto topHz = juce::jmax(highCrossover, juce::jmin(16000.0, rate * 0.45));
+    const auto omega = [this](double hz) { return juce::MathConstants<double>::twoPi * hz / rate; };
+    const auto mid = omega(std::sqrt(lowCrossover * highCrossover));
+
+    Delays delays;
+    delays.low = lowPass.groupDelay(omega(std::sqrt(bottomHz * lowCrossover)));
+    delays.mid = midHighPass.groupDelay(mid) + midLowPass.groupDelay(mid);
+    delays.high = highPass.groupDelay(omega(std::sqrt(highCrossover * topHz)));
+    return delays;
 }
 
 } // namespace gedit::dsp::analysis
