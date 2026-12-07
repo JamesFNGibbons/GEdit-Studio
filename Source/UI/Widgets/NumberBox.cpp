@@ -47,9 +47,11 @@ juce::String NumberBox::getText() const
 
 void NumberBox::paint(juce::Graphics& g)
 {
-    const auto r = getLocalBounds().toFloat();
+    const auto r = getLocalBounds().toFloat().reduced(0.5f);
     g.setColour(dragging || hasKeyboardFocus(false) ? theme::controlHover : theme::control);
     g.fillRoundedRectangle(r, theme::cornerRadius);
+    g.setColour(theme::outline); // 1px dark outline, matching buttons and other fields
+    g.drawRoundedRectangle(r, theme::cornerRadius, 1.0f);
 
     if (editor == nullptr)
     {
