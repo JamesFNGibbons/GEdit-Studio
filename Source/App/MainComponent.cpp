@@ -23,6 +23,8 @@
 #include "MainComponent.h"
 
 #include "Core/TimeFormat.h"
+#include "UI/Settings/AudioSettingsPage.h"
+#include "UI/Settings/GeneralSettingsPage.h"
 #include "UI/Theme.h"
 
 namespace gedit::app
@@ -191,10 +193,13 @@ MainComponent::MainComponent()
     setApplicationCommandManagerToWatch(&commandManager);
 
 #if JUCE_MAC
-    juce::MenuBarModel::setMacMainMenu(this);
+    // Settings... goes in the app menu, as on every Mac app.
+    juce::PopupMenu appMenu;
+    appMenu.addCommandItem(&commandManager, cmdSettings);
+    juce::MenuBarModel::setMacMainMenu(this, &appMenu);
 #endif
 
-    autosaveTimer.startTimer(autosaveIntervalMs);
+    setAutosaveInterval(ui::GeneralSettingsPage::getAutosaveSeconds(settings));
     juce::MessageManager::callAsync(
         [safe = juce::Component::SafePointer<MainComponent>(this)]
         {
@@ -209,6 +214,7 @@ MainComponent::MainComponent()
 
 MainComponent::~MainComponent()
 {
+    settingsWindow.reset();             // its pages use the engine and settings, and our look and feel
     delete exportWindow.getComponent(); // it refers to the job queue and settings owned here
     jobQueue.removeListener(this);
     jobQueue.cancelAll();
@@ -393,7 +399,7 @@ void MainComponent::audioFilesLoaded(const engine::TrackLoader::Outcome& outcome
         return;
     }
 
-    const bool detect = settings.getBool("analysis.detectTempoOnLoad", true);
+    const bool detect = ui::GeneralSettingsPage::getDetectTempoOnLoad(settings);
     auto added = outcome.tracks;
     if (outcome.startedNewEdit)
     {
@@ -810,6 +816,30 @@ void MainComponent::deleteSelection()
     editorState.clearClipSelection();
 }
 
+// --- settings -------------------------------------------------------------------------------
+void MainComponent::showSettings(const juce::String& pageId)
+{
+    if (settingsWindow == nullptr)
+    {
+        // Every page, in sidebar order. Later releases add theirs here (e.g. v1.2's "models").
+        settingsWindow = std::make_unique<ui::SettingsWindow>();
+
+        auto general = std::make_unique<ui::GeneralSettingsPage>(settings);
+        general->onAutosaveChanged = [this](int seconds) { setAutosaveInterval(seconds); };
+        settingsWindow->addPage(std::move(general));
+        settingsWindow->addPage(std::make_unique<ui::AudioSettingsPage>(engine.getDeviceManager()));
+    }
+    settingsWindow->showPage(pageId, this);
+}
+
+void MainComponent::setAutosaveInterval(int seconds)
+{
+    if (seconds > 0)
+        autosaveTimer.startTimer(seconds * 1000);
+    else
+        autosaveTimer.stopTimer();
+}
+
 // --- autosave and crash recovery ------------------------------------------------------------
 void MainComponent::autosave()
 {
@@ -1158,14 +1188,14 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandMa
 // --- commands -------------------------------------------------------------------------------
 void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
 {
-    commands.addArray({cmdOpen,          cmdSave,          cmdSaveAs,          cmdExportAudio,    cmdDetectTempo,
-                       cmdCut,           cmdCopy,          cmdPaste,           cmdPlayStop,       cmdContinue,
-                       cmdSplit,         cmdDelete,        cmdDeleteTime,      cmdDuplicate,      cmdInsertSilence,
-                       cmdLoopSelection, cmdToggleLoop,    cmdSelectAll,       cmdDeselect,       cmdUndo,
-                       cmdRedo,          cmdZoomIn,        cmdZoomOut,         cmdZoomFit,        cmdToggleBrowser,
-                       cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,         cmdWaveZoomIn,
-                       cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise, cmdInsertTrack,
-                       cmdDeleteTrack,   cmdToggleMixer,   cmdToggleOverview,  cmdOverviewFollows});
+    commands.addArray({cmdOpen,          cmdSave,          cmdSaveAs,          cmdExportAudio,     cmdDetectTempo,
+                       cmdCut,           cmdCopy,          cmdPaste,           cmdPlayStop,        cmdContinue,
+                       cmdSplit,         cmdDelete,        cmdDeleteTime,      cmdDuplicate,       cmdInsertSilence,
+                       cmdLoopSelection, cmdToggleLoop,    cmdSelectAll,       cmdDeselect,        cmdUndo,
+                       cmdRedo,          cmdZoomIn,        cmdZoomOut,         cmdZoomFit,         cmdToggleBrowser,
+                       cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,          cmdWaveZoomIn,
+                       cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise,  cmdInsertTrack,
+                       cmdDeleteTrack,   cmdToggleMixer,   cmdToggleOverview,  cmdOverviewFollows, cmdSettings});
     for (int id = cmdSectionFirst; id <= cmdSectionLast; ++id)
         commands.add(id);
 }
@@ -1196,6 +1226,10 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
         case cmdOpen:
             info.setInfo("Open...", "Open a project or an audio file to edit", "File", 0);
             info.addDefaultKeypress('o', cmd);
+            break;
+        case cmdSettings:
+            info.setInfo("Settings...", "Choose the audio output and change preferences", "File", 0);
+            info.addDefaultKeypress(',', cmd);
             break;
         case cmdExportAudio:
             info.setInfo("Export Audio...", "Render the arrangement, loop or selection to an audio file", "File", 0);
@@ -1405,6 +1439,7 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdSave: saveProject(); break;
         case cmdCut: cutSelection(); break;
         case cmdExportAudio: showExportDialog(); break;
+        case cmdSettings: showSettings(); break;
         case cmdDetectTempo:
         {
             // The focused clip's file, otherwise the first one.
@@ -1527,6 +1562,8 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             m.addSeparator();
             add(cmdExportAudio);
 #if !JUCE_MAC
+            m.addSeparator();
+            add(cmdSettings);
             m.addSeparator();
             m.addCommandItem(&commandManager, juce::StandardApplicationCommandIDs::quit);
 #endif

@@ -11,6 +11,7 @@ shortcut are reachable from the menus.
 | Save Project | ⌘S |
 | Save Project As... | ⌘⇧S |
 | Export Audio... | ⌘⇧R |
+| Settings... (in the GEdit Studio menu) | ⌘, |
 
 ## Edit
 

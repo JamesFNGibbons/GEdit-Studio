@@ -27,7 +27,8 @@ If you cancel the dialog, the project isn't opened, and the status bar says whic
 
 ## Autosave and crash recovery
 
-The app quietly saves a recovery copy of your work every 30 seconds, but only when something has changed. It isn't
+The app quietly saves a recovery copy of your work every 30 seconds, but only when something has changed. You
+can change how often, or turn it off, in **Settings > General** (⌘,). It isn't
 your project file, so it never overwrites your saved work. It is deleted when you save or quit normally.
 
 If the app quits unexpectedly (a crash, or a power cut), the next launch shows **Recover unsaved work?** with the

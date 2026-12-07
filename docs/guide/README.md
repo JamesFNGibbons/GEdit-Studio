@@ -9,7 +9,7 @@ ten minutes.
 
 | Page | What it covers |
 | --- | --- |
-| [Getting started](getting-started.md) | Installing or building the app, the first launch, a tour of the window, sections |
+| [Getting started](getting-started.md) | Installing or building the app, the first launch, settings, a tour of the window, sections |
 | [Your first edit](first-edit.md) | A step-by-step walkthrough, from dropping in a track to exporting it |
 | [Editing](editing.md) | Selecting, splitting, moving, trimming, fades, tracks, the mixer and undo |
 | [Tempo and grid](tempo-and-grid.md) | Tempo detection, fixing the BPM and bar 1, and quantise |
