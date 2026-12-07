@@ -86,7 +86,7 @@ AudioSettingsPage::~AudioSettingsPage()
     selector.removeComponentListener(this);
 }
 
-juce::String AudioSettingsPage::describeDevice(const juce::AudioIODevice* device)
+juce::String AudioSettingsPage::describeDevice(juce::AudioIODevice* device)
 {
     if (device == nullptr)
         return "No output device is open. Choose one below.";

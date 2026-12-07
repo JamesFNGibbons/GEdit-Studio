@@ -52,7 +52,7 @@ public:
     void resized() override;
 
     /** One line describing the open device, e.g. "MacBook Pro Speakers - 48 kHz - 512 samples (10.7 ms)". */
-    static juce::String describeDevice(const juce::AudioIODevice* device);
+    static juce::String describeDevice(juce::AudioIODevice* device);
 
 private:
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
