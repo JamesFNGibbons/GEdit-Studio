@@ -47,7 +47,8 @@ namespace gedit::ui
 {
 
 /** The Export Audio dialog: choose what to render (whole arrangement, loop or time selection),
-    the file format, bit depth and sample rate, optional peak normalisation and the file, then
+    the file format, bit depth (or, for MP3, bitrate and CBR/VBR mode), sample rate, the title and
+    artist (MP3 ID3 tags), optional peak normalisation and the file, then
     export in the background with a progress bar and a Cancel button. Afterwards it shows what was
     written, the peak level and any clipping, or the error.
 
@@ -55,8 +56,9 @@ namespace gedit::ui
     Edit taken when Export is pressed. Closing the dialog cancels an export still running.
 
     The last settings are remembered in AppSettings under "export.format", "export.bitDepth",
-    "export.sampleRate" (0 = the track's own rate), "export.range", "export.normalise" and
-    "export.folder".
+    "export.sampleRate" (0 = the track's own rate), "export.mp3Bitrate" (kbps), "export.mp3Mode"
+    ("cbr" or "vbr"), "export.artist", "export.range", "export.normalise" and "export.folder". The
+    title defaults to the exported file's name.
 
     Content for a juce::DialogWindow: use showDialog(), or put it in a window of your own (it
     closes itself by calling exitModalState on its parent DialogWindow, or onClose if set).
@@ -86,7 +88,7 @@ public:
 
     /** Size the dialog asks for. */
     static constexpr int preferredWidth = 460;
-    static constexpr int preferredHeight = 330;
+    static constexpr int preferredHeight = 390;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -105,6 +107,7 @@ private:
     void refreshRanges();
     void refreshBitDepths();
     void refreshSampleRates();
+    void refreshFormatControls();
     void refreshTargetLabel();
     void refreshState();
 
@@ -131,8 +134,11 @@ private:
     juce::File targetFile;
     bool targetConfirmed = false; // chosen (and any overwrite confirmed) in the file chooser
 
-    juce::Label rangeLabel, formatLabel, bitDepthLabel, sampleRateLabel, fileLabel;
+    juce::Label rangeLabel, formatLabel, bitDepthLabel, sampleRateLabel, titleLabel, artistLabel, fileLabel;
     juce::ComboBox rangeBox, formatBox, bitDepthBox, sampleRateBox;
+    juce::ComboBox bitrateBox, bitrateModeBox;  // MP3 only, in place of bitDepthBox
+    juce::TextEditor titleEditor, artistEditor; // MP3 ID3 tags
+    bool titleEdited = false;                   // else the title follows the file name
     juce::ToggleButton normaliseButton;
     juce::Label targetLabel;
     juce::TextButton chooseButton{"Choose..."};

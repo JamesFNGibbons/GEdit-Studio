@@ -50,11 +50,19 @@ constexpr int buttonWidth = 90;
 const juce::String keyFormat = "export.format";
 const juce::String keyBitDepth = "export.bitDepth";
 const juce::String keySampleRate = "export.sampleRate";
+const juce::String keyMp3Bitrate = "export.mp3Bitrate";
+const juce::String keyMp3Mode = "export.mp3Mode";
+const juce::String keyArtist = "export.artist";
 const juce::String keyRange = "export.range";
 const juce::String keyNormalise = "export.normalise";
 const juce::String keyFolder = "export.folder";
 
-constexpr std::array<Format, 3> formatChoices{Format::wav, Format::aiff, Format::flac};
+constexpr std::array<Format, 4> formatChoices{Format::wav, Format::aiff, Format::flac, Format::mp3};
+
+// Bitrate-mode ComboBox item ids.
+constexpr int cbrId = 1;
+constexpr int vbrId = 2;
+constexpr int defaultMp3Kbps = 320;
 
 // Sample-rate ComboBox: id 1 = the track's own rate, then these (ids 2...).
 constexpr int projectRateId = 1;
@@ -99,17 +107,40 @@ ExportDialog::ExportDialog(const model::Edit& e, const model::EditorState& es, i
     styleLabel(formatLabel, "Format");
     styleLabel(bitDepthLabel, "Bit depth");
     styleLabel(sampleRateLabel, "Sample rate");
+    styleLabel(titleLabel, "Title");
+    styleLabel(artistLabel, "Artist");
     styleLabel(fileLabel, "File");
 
     rangeBox.setTooltip("What to export: the whole arrangement (from bar 1 to the end of the last clip), the "
                         "loop brace, or the current time selection.");
     for (size_t i = 0; i < formatChoices.size(); ++i)
         formatBox.addItem(io::AudioExportSettings::getFormatName(formatChoices[i]), static_cast<int>(i) + 1);
-    formatBox.setTooltip("File format. WAV and AIFF are uncompressed; FLAC is lossless and about half the size.");
+    formatBox.setTooltip("File format. WAV and AIFF are uncompressed; FLAC is lossless and about half the size; "
+                         "MP3 is lossy and small, for quick sharing.");
     formatBox.onChange = [this] { formatChanged(); };
 
     bitDepthBox.setTooltip("Bit depth. 24-bit suits most uses; 16-bit for CD; 32-bit float (WAV only) can't clip.");
-    sampleRateBox.setTooltip("Sample rate of the file. Project uses the track's own rate, so nothing is resampled.");
+    sampleRateBox.setTooltip("Sample rate of the file. Project uses the track's own rate, so nothing is resampled. "
+                             "MP3 is written at 32, 44.1 or 48 kHz; other rates are converted.");
+
+    for (auto kbps : io::AudioExportSettings::getSupportedBitrates())
+        bitrateBox.addItem(juce::String(kbps) + " kbps", kbps); // item id = kbps
+    bitrateBox.setTooltip("MP3 bitrate. Higher sounds better and makes bigger files: 320 kbps for the best "
+                          "quality, 192 kbps or less for previews. In VBR mode it's the target average.");
+    bitrateModeBox.addItem("CBR", cbrId);
+    bitrateModeBox.addItem("VBR", vbrId);
+    bitrateModeBox.setTooltip("CBR keeps the same bitrate throughout and plays everywhere. VBR spends more bits "
+                              "where the music needs them, so it sounds as good in a smaller file.");
+
+    for (auto* editor : {&titleEditor, &artistEditor})
+    {
+        editor->setFont(theme::font(12.0f));
+        editor->setIndents(6, 3);
+        editor->setSelectAllWhenFocused(true);
+    }
+    titleEditor.setTooltip("Track title, stored in the MP3's ID3 tag. Follows the file name until you edit it.");
+    titleEditor.onTextChange = [this] { titleEdited = true; };
+    artistEditor.setTooltip("Artist, stored in the MP3's ID3 tag. Remembered for the next export.");
 
     normaliseButton.setButtonText("Normalise peak to " + juce::String(engine::OfflineRenderer::defaultCeilingDb, 1) +
                                   " dBFS");
@@ -141,9 +172,10 @@ ExportDialog::ExportDialog(const model::Edit& e, const model::EditorState& es, i
     exportButton.setColour(juce::TextButton::textColourOffId, theme::textOnAccent);
 
     for (auto* c : std::initializer_list<juce::Component*>{
-             &rangeLabel, &formatLabel, &bitDepthLabel, &sampleRateLabel, &fileLabel, &rangeBox, &formatBox,
-             &bitDepthBox, &sampleRateBox, &normaliseButton, &targetLabel, &chooseButton, &progressBar, &statusLabel,
-             &messageLabel, &cancelButton, &exportButton})
+             &rangeLabel,    &formatLabel, &bitDepthLabel, &sampleRateLabel, &titleLabel,  &artistLabel,
+             &fileLabel,     &rangeBox,    &formatBox,     &bitDepthBox,     &bitrateBox,  &bitrateModeBox,
+             &sampleRateBox, &titleEditor, &artistEditor,  &normaliseButton, &targetLabel, &chooseButton,
+             &progressBar,   &statusLabel, &messageLabel,  &cancelButton,    &exportButton})
         addAndMakeVisible(c);
 
     refreshRanges();
@@ -199,6 +231,13 @@ void ExportDialog::loadSettings()
         if (juce::approximatelyEqual(rate, fixedRates[i]))
             sampleRateBox.setSelectedId(static_cast<int>(i) + 2, juce::dontSendNotification);
 
+    const auto kbps = appSettings.getInt(keyMp3Bitrate, defaultMp3Kbps);
+    bitrateBox.setSelectedId(bitrateBox.indexOfItemId(kbps) >= 0 ? kbps : defaultMp3Kbps, juce::dontSendNotification);
+    bitrateModeBox.setSelectedId(appSettings.getString(keyMp3Mode, "cbr") == "vbr" ? vbrId : cbrId,
+                                 juce::dontSendNotification);
+    artistEditor.setText(appSettings.getString(keyArtist), false);
+    refreshFormatControls();
+
     const auto rangeId = rangeIdForKey(appSettings.getString(keyRange, "arrangement"));
     if (rangeBox.isItemEnabled(rangeId))
         rangeBox.setSelectedId(rangeId, juce::dontSendNotification);
@@ -218,7 +257,11 @@ void ExportDialog::loadSettings()
 void ExportDialog::saveSettings()
 {
     appSettings.setString(keyFormat, formatKey(getFormat()));
-    appSettings.setInt(keyBitDepth, bitDepthBox.getSelectedId());
+    if (bitDepthBox.getSelectedId() > 0) // MP3 has none: keep the last PCM choice
+        appSettings.setInt(keyBitDepth, bitDepthBox.getSelectedId());
+    appSettings.setInt(keyMp3Bitrate, bitrateBox.getSelectedId());
+    appSettings.setString(keyMp3Mode, bitrateModeBox.getSelectedId() == vbrId ? "vbr" : "cbr");
+    appSettings.setString(keyArtist, artistEditor.getText().trim());
     const auto rateIndex = sampleRateBox.getSelectedId() - 2;
     appSettings.setDouble(keySampleRate, juce::isPositiveAndBelow(rateIndex, static_cast<int>(fixedRates.size()))
                                              ? fixedRates[static_cast<size_t>(rateIndex)]
@@ -289,8 +332,28 @@ void ExportDialog::refreshSampleRates()
     sampleRateBox.setSelectedId(projectRateId, juce::dontSendNotification);
 }
 
+void ExportDialog::refreshFormatControls()
+{
+    // MP3 has a bitrate and mode where the PCM formats have a bit depth.
+    const auto isMp3 = !io::AudioExportSettings::usesBitDepth(getFormat());
+    bitDepthLabel.setText(isMp3 ? "Bitrate" : "Bit depth", juce::dontSendNotification);
+    bitDepthBox.setVisible(!isMp3);
+    bitrateBox.setVisible(isMp3);
+    bitrateModeBox.setVisible(isMp3);
+
+    // MP3 can't store 88.2 or 96 kHz.
+    for (size_t i = 0; i < fixedRates.size(); ++i)
+        sampleRateBox.setItemEnabled(static_cast<int>(i) + 2,
+                                     !isMp3 || io::AudioExportSettings::isMp3SampleRate(fixedRates[i]));
+    if (!sampleRateBox.isItemEnabled(sampleRateBox.getSelectedId()))
+        sampleRateBox.setSelectedId(projectRateId, juce::dontSendNotification);
+}
+
 void ExportDialog::refreshTargetLabel()
 {
+    if (!titleEdited)
+        titleEditor.setText(targetFile.getFileNameWithoutExtension(), false);
+
     // The name matters most, so it comes first; the full path is in the tooltip.
     targetLabel.setText(targetFile.getFileName() + "   in " + targetFile.getParentDirectory().getFileName(),
                         juce::dontSendNotification);
@@ -302,9 +365,15 @@ void ExportDialog::refreshState()
     const bool exporting = isExporting();
     const bool canExport = !exporting && edit.hasSource() && getRange(static_cast<RangeKind>(rangeBox.getSelectedId()));
 
-    for (auto* c : std::initializer_list<juce::Component*>{&rangeBox, &formatBox, &bitDepthBox, &sampleRateBox,
-                                                           &normaliseButton, &chooseButton})
+    for (auto* c :
+         std::initializer_list<juce::Component*>{&rangeBox, &formatBox, &bitDepthBox, &bitrateBox, &bitrateModeBox,
+                                                 &sampleRateBox, &normaliseButton, &chooseButton})
         c->setEnabled(!exporting);
+
+    // Only MP3 stores tags so far.
+    const auto tagsUsed = !exporting && getFormat() == Format::mp3;
+    for (auto* c : std::initializer_list<juce::Component*>{&titleLabel, &artistLabel, &titleEditor, &artistEditor})
+        c->setEnabled(tagsUsed);
 
     exportButton.setEnabled(canExport);
     exportButton.setTooltip(edit.hasSource() ? "Render the chosen range and write the file (Enter)."
@@ -351,12 +420,19 @@ io::AudioExportSettings ExportDialog::getExportSettings() const
     s.sampleRate = juce::isPositiveAndBelow(rateIndex, static_cast<int>(fixedRates.size()))
                        ? fixedRates[static_cast<size_t>(rateIndex)]
                        : 0.0;
+    s.bitrateKbps = bitrateBox.getSelectedId() > 0 ? bitrateBox.getSelectedId() : defaultMp3Kbps;
+    s.bitrateMode = bitrateModeBox.getSelectedId() == vbrId ? io::AudioExportSettings::BitrateMode::vbr
+                                                            : io::AudioExportSettings::BitrateMode::cbr;
+    s.title = titleEditor.getText().trim();
+    s.artist = artistEditor.getText().trim();
     return s;
 }
 
 void ExportDialog::formatChanged()
 {
     refreshBitDepths();
+    refreshFormatControls();
+    refreshState();
     const auto renamed = targetFile.withFileExtension(getExportSettings().getFileExtension());
     if (renamed != targetFile)
     {
@@ -528,8 +604,16 @@ void ExportDialog::resized()
 
     labelled(rangeLabel, rangeBox);
     labelled(formatLabel, formatBox);
-    labelled(bitDepthLabel, bitDepthBox);
+    {
+        // The same row holds the bit depth, or for MP3 the bitrate and its mode.
+        auto r = labelled(bitDepthLabel, bitDepthBox);
+        bitrateModeBox.setBounds(r.removeFromRight(buttonWidth));
+        r.removeFromRight(rowGap / 2);
+        bitrateBox.setBounds(r);
+    }
     labelled(sampleRateLabel, sampleRateBox);
+    labelled(titleLabel, titleEditor);
+    labelled(artistLabel, artistEditor);
     {
         auto r = row();
         r.removeFromLeft(labelWidth);
