@@ -219,6 +219,7 @@ public:
     void setBeatGrid(const BeatGrid& grid);
     void setBpm(double bpm);
     void setFirstBeatSeconds(double seconds);
+    /** Seconds of timeline per beat. For seconds of a clip's audio use the clip timing below. */
     double secondsPerBeat() const noexcept { return state.grid.secondsPerBeat(); }
 
     // --- clips --------------------------------------------------------------------------------
