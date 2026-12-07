@@ -39,6 +39,7 @@
 #include "UI/Export/ExportDialog.h"
 #include "UI/LookAndFeel.h"
 #include "UI/Mixer/MixerView.h"
+#include "UI/Overview/OverviewStrip.h"
 #include "UI/SourceThumbnails.h"
 #include "UI/StatusBar.h"
 
@@ -126,6 +127,7 @@ private:
         cmdInsertTrack,
         cmdDeleteTrack,
         cmdToggleMixer,
+        cmdToggleOverview,
     };
 
     void editChanged() override;
@@ -208,6 +210,7 @@ private:
     ui::ArrangementView arrangement{edit, editorState, engine, thumbnails};
     ui::ClipDetailView detail{edit, editorState, engine, thumbnails};
     ui::MixerView mixer{edit, editorState, engine};
+    ui::OverviewStrip overview{edit, editorState, engine};
     ui::StatusBar statusBar;
 
     /** Drag handles between panels. */
@@ -217,6 +220,9 @@ private:
     /** The bottom panel shows the mixer while mixerVisible, otherwise the clip detail view if
         detailVisible. Each keeps its own height. */
     bool browserVisible = true, detailVisible = true, mixerVisible = false;
+    /** The overview strip across the top; saved in the settings. */
+    bool overviewVisible = true;
+    static constexpr const char* overviewVisibleKey = "view.overviewVisible";
     int browserWidth = 260, detailHeight = 165, mixerHeight = ui::MixerView::preferredHeight;
     int panelSizeAtDragStart = 0;
 

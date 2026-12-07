@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "Engine/ArrangementRenderer.h"
 #include "IO/AudioDecoder.h"
 #include "IO/AudioFormats.h"
 #include "Model/Edit.h"
@@ -31,6 +32,7 @@
 #include <atomic>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace gedit::engine
 {
@@ -98,6 +100,19 @@ public:
     float getTrackLevel(const juce::Uuid& trackId, int channel) const noexcept;
     /** Audio callback CPU load, 0..1. */
     double getCpuUsage() const;
+
+    /** The arrangement exactly as playback renders it: the snapshot last handed to the audio thread
+        and the decoded audio of each of its sources. Lets offline views of the mix (the overview)
+        drive the same renderer without decoding anything again. */
+    struct PlaybackAudio
+    {
+        std::shared_ptr<const ArrangementSnapshot> snapshot;
+        /** Parallel to snapshot->sources; null where a file couldn't be decoded. */
+        std::vector<std::shared_ptr<const SourceAudio>> audio;
+    };
+    /** See PlaybackAudio. Up to date with the edit once its listeners have heard of a change.
+        Message thread. */
+    PlaybackAudio getPlaybackAudio() const;
 
 private:
     void editChanged() override;
