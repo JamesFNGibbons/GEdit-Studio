@@ -125,6 +125,44 @@ public:
             expectWithinAbsoluteError(peakOf(request({clickTrack()}, master)), 0.9f * 0.501187f, 1.0e-3f);
         }
 
+        beginTest("While rendering, partial waveforms grow and each is the start of the final one");
+        {
+            // 3 s of noise: several render pieces, so several partials when they aren't throttled.
+            const auto r = request({track({clip(noiseId, 0.0, 6.0, 0.0)})});
+            std::vector<std::shared_ptr<const OverviewResult>> partials;
+            OverviewResult out;
+            expect(OverviewRenderJob::render(
+                       r, out, nullptr, {},
+                       [&](std::shared_ptr<const OverviewResult> soFar) { partials.push_back(std::move(soFar)); }, 0.0)
+                       .wasOk());
+
+            expectGreaterThan(static_cast<int>(partials.size()), 1);
+            size_t previous = 0;
+            for (const auto& p : partials)
+            {
+                expect(p != nullptr && p->snapshot == r.snapshot);
+                expectWithinAbsoluteError(p->sampleRate, rate, 1.0e-9);
+                expectWithinAbsoluteError(p->waveform.binSeconds, out.waveform.binSeconds, 1.0e-12);
+                expectGreaterThan(p->waveform.bins.size(), previous);
+                expectLessThan(p->waveform.bins.size(), out.waveform.bins.size());
+                previous = p->waveform.bins.size();
+
+                float worst = 0.0f;
+                for (size_t i = 0; i < p->waveform.bins.size(); ++i)
+                    worst = juce::jmax(worst, std::abs(p->waveform.bins[i].peak - out.waveform.bins[i].peak),
+                                       std::abs(p->waveform.bins[i].low - out.waveform.bins[i].low));
+                expectLessThan(worst, 1.0e-9f);
+            }
+
+            // The job publishes them for the overview through its partial slot.
+            OverviewRenderJob job(r);
+            auto slot = job.getPartialSlot();
+            expect(slot->take() == nullptr);
+            slot->publish(partials.front());
+            expect(slot->take() == partials.front());
+            expect(slot->take() == nullptr);
+        }
+
         beginTest("An empty arrangement gives an empty waveform");
         {
             OverviewResult out;

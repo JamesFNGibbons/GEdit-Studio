@@ -29,6 +29,8 @@
 #include <atomic>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <utility>
 #include <vector>
 
 namespace gedit::engine
@@ -61,7 +63,8 @@ struct OverviewResult
     into a dsp::analysis::BandWaveform for the overview.
 
     The mix is rendered in short pieces straight into the analyser, so memory stays small however
-    long the edit is. It renders at the decoded audio's own rate (the device rate), so sources play
+    long the edit is. While it runs, the waveform so far is published a few times a second (see
+    getPartialSlot), so the overview can fill in from the left instead of staying blank. It renders at the decoded audio's own rate (the device rate), so sources play
     sample for sample as they do through the speakers. Cancellable between pieces; progress 0..1.
 
     Created on the message thread and handed to a core::JobQueue. */
@@ -72,6 +75,35 @@ public:
     static constexpr size_t maxBins = 2'000'000;
     /** Samples rendered per OfflineRenderer call. */
     static constexpr int chunkSamples = 1 << 16;
+    /** Least time between partial results, in ms. Longer waveforms add to it (copying them costs
+        more): one more ms per partialBinsPerExtraMs bins. */
+    static constexpr double partialIntervalMs = 120.0;
+    static constexpr double partialBinsPerExtraMs = 10000.0;
+
+    /** Receives the waveform so far while rendering: the arrangement's snapshot and rate with the bins
+        finished up to now (a prefix of the final waveform). Called on the rendering thread. */
+    using PartialCallback = std::function<void(std::shared_ptr<const OverviewResult>)>;
+
+    /** Hands the latest partial result from the job's thread to the message thread. Any thread. */
+    class PartialSlot
+    {
+    public:
+        void publish(std::shared_ptr<const OverviewResult> soFar)
+        {
+            const std::scoped_lock lock(mutex);
+            latest = std::move(soFar);
+        }
+        /** The newest partial result not yet taken, or null. */
+        std::shared_ptr<const OverviewResult> take()
+        {
+            const std::scoped_lock lock(mutex);
+            return std::exchange(latest, nullptr);
+        }
+
+    private:
+        std::mutex mutex;
+        std::shared_ptr<const OverviewResult> latest;
+    };
 
     /** Any thread. */
     explicit OverviewRenderJob(OverviewRequest request);
@@ -88,11 +120,18 @@ public:
     /** The result once run() has succeeded, otherwise null. Any thread, after run() returns. */
     std::shared_ptr<const OverviewResult> getResult() const { return *result; }
 
+    /** Where run() publishes partial results while it renders. Shared like the result slot: take it
+        when adding the job and read it from the queue's progress callback. Any thread. */
+    std::shared_ptr<PartialSlot> getPartialSlot() const { return partial; }
+
     /** Does the work of run(): renders `request` and fills `out`. Returns core::Job::cancelledResult()
-        once `cancel` is set. `progress` (optional) gets 0..1. Any thread except the audio thread. */
+        once `cancel` is set. `progress` (optional) gets 0..1. `onPartial` (optional) gets the waveform so
+        far, at most every `minPartialIntervalMs` (plus the extra for long waveforms) and not after the
+        last piece. Any thread except the audio thread. */
     static juce::Result render(const OverviewRequest& request, OverviewResult& out,
                                const std::atomic<bool>* cancel = nullptr,
-                               const std::function<void(double)>& progress = {});
+                               const std::function<void(double)>& progress = {}, const PartialCallback& onPartial = {},
+                               double minPartialIntervalMs = partialIntervalMs);
 
     /** The rate render() uses: the first decoded source's rate, or 44.1 kHz. Any thread. */
     static double getRenderRate(const OverviewRequest& request) noexcept;
@@ -100,6 +139,7 @@ public:
 private:
     OverviewRequest request;
     ResultSlot result = std::make_shared<std::shared_ptr<const OverviewResult>>();
+    std::shared_ptr<PartialSlot> partial = std::make_shared<PartialSlot>();
 };
 
 } // namespace gedit::engine

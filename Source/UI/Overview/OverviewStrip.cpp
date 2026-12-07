@@ -135,16 +135,27 @@ void OverviewStrip::startRender()
 
     auto job = std::make_unique<engine::OverviewRenderJob>(std::move(request));
     auto slot = job->getResultSlot();
+    auto partialSlot = job->getPartialSlot();
     const auto thisGeneration = ++generation;
-    renderJob = jobs.add(std::move(job),
-                         [this, slot, thisGeneration](const juce::Result& result)
-                         {
-                             if (thisGeneration != generation)
-                                 return; // superseded by a newer render
-                             renderJob = 0;
-                             if (result.wasOk() && *slot != nullptr)
-                                 setResult(*slot);
-                         });
+    const bool streamPartials = current == nullptr || current->waveform.bins.empty() || currentIsPartial;
+    renderJob = jobs.add(
+        std::move(job),
+        [this, slot, thisGeneration](const juce::Result& result)
+        {
+            if (thisGeneration != generation)
+                return; // superseded by a newer render
+            renderJob = 0;
+            if (result.wasOk() && *slot != nullptr)
+                setResult(*slot);
+        },
+        [this, partialSlot, thisGeneration, streamPartials](double, const juce::String&)
+        {
+            // Fill the picture in from the left while the mix renders, instead of leaving it blank.
+            if (!streamPartials || thisGeneration != generation || renderJob == 0)
+                return;
+            if (auto soFar = partialSlot->take())
+                setResult(std::move(soFar), true);
+        });
 
     // The deep-zoom samples are re-rendered for the same change (much faster, on their own worker).
     ++editGeneration;
@@ -249,9 +260,10 @@ void OverviewStrip::setDetail(std::shared_ptr<const engine::OverviewDetail> newD
     repaint();
 }
 
-void OverviewStrip::setResult(std::shared_ptr<const engine::OverviewResult> result)
+void OverviewStrip::setResult(std::shared_ptr<const engine::OverviewResult> result, bool partial)
 {
     current = std::move(result);
+    currentIsPartial = partial;
     rebuildImage();
     repaint();
 }
