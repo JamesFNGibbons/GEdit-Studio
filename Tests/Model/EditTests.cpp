@@ -87,6 +87,51 @@ public:
             expectEquals(e.getClips().size(), static_cast<size_t>(1));
         }
 
+        beginTest("Copy time and paste overwrites; repeated paste appends");
+        {
+            Edit e;
+            load(e); // one clip, beats 0..120, source 0..60 s
+            const auto content = e.copyTime({8.0, 16.0});
+            expectNear(content.lengthBeats, 8.0);
+            expectEquals(content.clips.size(), static_cast<size_t>(1));
+            expectNear(content.clips.front().timelineStartBeats, 0.0);
+            expectNear(content.clips.front().sourceStartSeconds, 4.0);
+
+            const auto first = e.paste(content, 32.0);
+            expectEquals(first.size(), 1);
+            // [0,32) original, [32,40) pasted (source 4..8 s), [40,120) original
+            expectEquals(e.getClips().size(), static_cast<size_t>(3));
+            const auto* p = e.findClip(first.getFirst());
+            expect(p != nullptr);
+            expectNear(p->timelineStartBeats, 32.0);
+            expectNear(p->sourceStartSeconds, 4.0);
+
+            e.paste(content, 40.0);
+            expectEquals(e.getClips().size(), static_cast<size_t>(4));
+            expectNear(e.getLengthBeats(), 120.0);
+
+            e.undo();
+            e.undo();
+            expectEquals(e.getClips().size(), static_cast<size_t>(1));
+        }
+
+        beginTest("Copying clips keeps their spacing; empty content pastes nothing");
+        {
+            Edit e;
+            load(e);
+            e.splitAt(8.0);
+            e.splitAt(16.0);
+            e.deleteClips({e.getClips()[1].id}); // [0,8) gap [16,120)
+            const auto content = e.copySelectedClips({e.getClips()[0].id, e.getClips()[1].id});
+            expectNear(content.lengthBeats, 120.0);
+            expectNear(content.clips[1].timelineStartBeats, 16.0);
+
+            const auto before = e.getProjectState();
+            expect(e.paste({}, 4.0).isEmpty());
+            expect(e.getProjectState() == before);
+            expect(!e.getUndoManager().canRedo());
+        }
+
         beginTest("New source gives one full-length clip");
         {
             Edit e;

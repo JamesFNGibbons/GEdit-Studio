@@ -81,6 +81,9 @@ private:
         cmdOpen = 0x2000,
         cmdSave,
         cmdSaveAs,
+        cmdCut,
+        cmdCopy,
+        cmdPaste,
         cmdPlayStop,
         cmdContinue,
         cmdSplit,
@@ -132,6 +135,9 @@ private:
 
     void split();
     void deleteSelection();
+    bool copySelection();
+    void cutSelection();
+    void pasteClipboard();
     void deleteTime();
     void duplicate();
     void insertSilence();
@@ -166,6 +172,7 @@ private:
 
     std::unique_ptr<juce::FileChooser> fileChooser;
 
+    model::ClipboardContent clipboard;
     juce::String lastTitle;
     juce::File projectFile;               // empty until saved or opened
     model::Edit::ProjectState savedState; // what's on disk (or what was loaded), to detect changes

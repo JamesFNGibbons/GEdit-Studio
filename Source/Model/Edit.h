@@ -48,6 +48,15 @@ struct BeatRange
     JUCE_END_IGNORE_WARNINGS_GCC_LIKE
 };
 
+/** Copied arrangement material: clips positioned relative to the start of what was copied. */
+struct ClipboardContent
+{
+    std::vector<Clip> clips; ///< timelineStartBeats relative to 0
+    double lengthBeats = 0.0;
+
+    bool isEmpty() const noexcept { return clips.empty() || lengthBeats <= 0.0; }
+};
+
 struct LoopRegion
 {
     BeatRange range{0.0, 16.0};
@@ -151,6 +160,14 @@ public:
     void moveClip(const juce::Uuid& id, double newStartBeats);
     /** Move several clips by the same offset, keeping their spacing. */
     void moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats);
+    // --- clipboard ----------------------------------------------------------------------------
+    /** The material inside `range` (clips are cut at its edges). Empty gaps keep their length. */
+    ClipboardContent copyTime(BeatRange range) const;
+    /** Whole clips, positioned relative to the earliest one. */
+    ClipboardContent copySelectedClips(const juce::Array<juce::Uuid>& ids) const;
+    /** Paste at `atBeats`, overwriting whatever is under the pasted span. Returns the new clips' ids. */
+    juce::Array<juce::Uuid> paste(const ClipboardContent& content, double atBeats);
+
     /** Copy several clips by the same offset (Alt-drag). Copies get new ids and overwrite what they
         land on; the originals stay put unless a copy lands on them. Returns the copies' ids. */
     juce::Array<juce::Uuid> copyClips(const juce::Array<juce::Uuid>& ids, double deltaBeats);

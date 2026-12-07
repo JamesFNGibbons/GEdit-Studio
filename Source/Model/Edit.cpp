@@ -318,6 +318,64 @@ std::vector<Clip> Edit::copyRange(const std::vector<Clip>& clips, BeatRange r, d
     return result;
 }
 
+// --- clipboard ------------------------------------------------------------------------------
+ClipboardContent Edit::copyTime(BeatRange range) const
+{
+    ClipboardContent content;
+    if (range.isEmpty())
+        return content;
+
+    content.clips = copyRange(state.clips, range, secondsPerBeat());
+    for (auto& c : content.clips)
+        c.timelineStartBeats -= range.start;
+    content.lengthBeats = range.length();
+    return content;
+}
+
+ClipboardContent Edit::copySelectedClips(const juce::Array<juce::Uuid>& ids) const
+{
+    ClipboardContent content;
+    const auto spb = secondsPerBeat();
+    double start = std::numeric_limits<double>::max(), end = 0.0;
+    for (const auto& c : state.clips)
+    {
+        if (!ids.contains(c.id))
+            continue;
+        content.clips.push_back(c);
+        start = juce::jmin(start, c.timelineStartBeats);
+        end = juce::jmax(end, clipEnd(c, spb));
+    }
+    if (content.clips.empty())
+        return {};
+
+    for (auto& c : content.clips)
+        c.timelineStartBeats -= start;
+    content.lengthBeats = end - start;
+    return content;
+}
+
+juce::Array<juce::Uuid> Edit::paste(const ClipboardContent& content, double atBeats)
+{
+    juce::Array<juce::Uuid> pasted;
+    if (content.isEmpty())
+        return pasted;
+
+    const auto at = juce::jmax(0.0, atBeats);
+    modify("Paste",
+           [&](State& s)
+           {
+               removeRange(s.clips, {at, at + content.lengthBeats}, s.grid.secondsPerBeat());
+               for (auto c : content.clips)
+               {
+                   c.id = juce::Uuid();
+                   c.timelineStartBeats += at;
+                   s.clips.push_back(c);
+                   pasted.add(c.id);
+               }
+           });
+    return pasted;
+}
+
 // --- editing --------------------------------------------------------------------------------
 std::optional<juce::Uuid> Edit::splitAt(double beat)
 {

@@ -464,6 +464,46 @@ void MainComponent::deleteSelection()
     editorState.clearClipSelection();
 }
 
+bool MainComponent::copySelection()
+{
+    if (const auto& sel = editorState.getTimeSelection(); sel && !sel->isEmpty())
+        clipboard = edit.copyTime(*sel);
+    else if (!editorState.getSelectedClips().isEmpty())
+        clipboard = edit.copySelectedClips(editorState.getSelectedClips());
+    else
+        return false;
+
+    statusBar.setMessage("Copied " + juce::String(clipboard.clips.size()) +
+                         (clipboard.clips.size() == 1 ? " clip" : " clips"));
+    return !clipboard.isEmpty();
+}
+
+void MainComponent::cutSelection()
+{
+    if (copySelection())
+    {
+        deleteSelection();
+        statusBar.setMessage("Cut");
+    }
+}
+
+void MainComponent::pasteClipboard()
+{
+    if (clipboard.isEmpty())
+        return;
+
+    // At the start of the time selection, otherwise at the insert marker.
+    const auto& sel = editorState.getTimeSelection();
+    const auto at = sel ? sel->start : editorState.getInsertMarkerBeats();
+    const auto pasted = edit.paste(clipboard, at);
+
+    // Like Ableton: the insert marker moves to the end, so pasting again appends.
+    editorState.setTimeSelection(std::nullopt);
+    editorState.setSelectedClips(pasted);
+    editorState.setInsertMarkerBeats(at + clipboard.lengthBeats);
+    statusBar.setMessage("Pasted");
+}
+
 void MainComponent::deleteTime()
 {
     if (const auto range = getActionRange())
@@ -529,12 +569,22 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandMa
 // --- commands -------------------------------------------------------------------------------
 void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
 {
-    commands.addArray({cmdOpen,          cmdSave,          cmdSaveAs,          cmdPlayStop,      cmdContinue,
-                       cmdSplit,         cmdDelete,        cmdDeleteTime,      cmdDuplicate,     cmdInsertSilence,
-                       cmdLoopSelection, cmdToggleLoop,    cmdSelectAll,       cmdDeselect,      cmdUndo,
-                       cmdRedo,          cmdZoomIn,        cmdZoomOut,         cmdZoomFit,       cmdToggleBrowser,
-                       cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,        cmdWaveZoomIn,
-                       cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise});
+    commands.addArray({cmdOpen,          cmdSave,
+                       cmdSaveAs,        cmdCut,
+                       cmdCopy,          cmdPaste,
+                       cmdPlayStop,      cmdContinue,
+                       cmdSplit,         cmdDelete,
+                       cmdDeleteTime,    cmdDuplicate,
+                       cmdInsertSilence, cmdLoopSelection,
+                       cmdToggleLoop,    cmdSelectAll,
+                       cmdDeselect,      cmdUndo,
+                       cmdRedo,          cmdZoomIn,
+                       cmdZoomOut,       cmdZoomFit,
+                       cmdToggleBrowser, cmdToggleDetail,
+                       cmdToggleFollow,  cmdToggleMetronome,
+                       cmdSearch,        cmdWaveZoomIn,
+                       cmdWaveZoomOut,   cmdWaveZoomReset,
+                       cmdTrackFill,     cmdToggleQuantise});
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -550,6 +600,21 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
         case cmdOpen:
             info.setInfo("Open...", "Open a project or an audio file to edit", "File", 0);
             info.addDefaultKeypress('o', cmd);
+            break;
+        case cmdCut:
+            info.setInfo("Cut", "Cut the time selection or the selected clips", "Edit", 0);
+            info.addDefaultKeypress('x', cmd);
+            info.setActive(hasRange);
+            break;
+        case cmdCopy:
+            info.setInfo("Copy", "Copy the time selection or the selected clips", "Edit", 0);
+            info.addDefaultKeypress('c', cmd);
+            info.setActive(hasRange);
+            break;
+        case cmdPaste:
+            info.setInfo("Paste", "Paste at the insert marker (or the start of the time selection)", "Edit", 0);
+            info.addDefaultKeypress('v', cmd);
+            info.setActive(hasSource && !clipboard.isEmpty());
             break;
         case cmdSave:
             info.setInfo("Save Project", "Save the edit as a .gedit project", "File", 0);
@@ -698,6 +763,9 @@ bool MainComponent::perform(const InvocationInfo& info)
     {
         case cmdOpen: openFileChooser(); break;
         case cmdSave: saveProject(); break;
+        case cmdCut: cutSelection(); break;
+        case cmdCopy: copySelection(); break;
+        case cmdPaste: pasteClipboard(); break;
         case cmdSaveAs: saveProjectAs(); break;
         case cmdPlayStop: togglePlayback(true); break;
         case cmdContinue: togglePlayback(false); break;
@@ -775,6 +843,10 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         case 1:
             add(cmdUndo);
             add(cmdRedo);
+            m.addSeparator();
+            add(cmdCut);
+            add(cmdCopy);
+            add(cmdPaste);
             m.addSeparator();
             add(cmdSplit);
             add(cmdDuplicate);
