@@ -26,6 +26,9 @@
 
 #include <juce_core/juce_core.h>
 
+#include <algorithm>
+#include <vector>
+
 namespace gedit::dsp::analysis
 {
 
@@ -126,14 +129,31 @@ public:
             expectEquals(analysis.bpm, 1.0); // the result is left untouched
         }
 
-        beginTest("Progress runs to 1");
+        beginTest("Progress rises steadily to 1");
         {
             synthetic::DrumTrack spec;
             spec.lengthSeconds = 8.0;
-            std::atomic<float> progress{-1.0f};
+            std::vector<float> reported;
             TrackAnalysis analysis;
-            expect(analyseTrack(synthetic::makeDrumTrack(spec), 44100.0, {}, analysis, nullptr, &progress).wasOk());
-            expectEquals(progress.load(), 1.0f);
+            expect(analyseTrack(synthetic::makeDrumTrack(spec), 44100.0, {}, analysis, nullptr,
+                                [&reported](float p) { reported.push_back(p); })
+                       .wasOk());
+            expect(reported.size() > 5, "expected several progress steps");
+            expect(std::is_sorted(reported.begin(), reported.end()), "progress went backwards");
+            expect(!reported.empty() && juce::exactlyEqual(reported.back(), 1.0f));
+        }
+
+        beginTest("The options fingerprint tells options apart");
+        {
+            const AnalysisOptions defaults;
+            expectEquals(defaults.getFingerprint(), AnalysisOptions{}.getFingerprint());
+            expectEquals(defaults.getFingerprint().length(), 16);
+            auto other = defaults;
+            other.detectKey = false;
+            expect(other.getFingerprint() != defaults.getFingerprint());
+            other = defaults;
+            other.beats.beatsPerBar = 3;
+            expect(other.getFingerprint() != defaults.getFingerprint());
         }
     }
 
