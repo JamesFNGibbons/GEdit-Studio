@@ -37,7 +37,7 @@ namespace gedit::ui
 
 /** The strip across the top of the window, laid out like Ableton's control bar:
 
-    left   TAP | tempo | /2 x2 | time signature | metronome | grid quantise
+    left   TAP | tempo | /2 x2 | time signature | metronome | grid quantise | crossfade drops
     centre position | play stop loop | loop start | loop length
     right  follow | CPU | output meter
 
@@ -92,6 +92,7 @@ private:
     IconButton metronomeButton;
     juce::TextButton quantiseButton{"Q"};
     juce::ComboBox gridBox;
+    juce::TextButton crossfadeButton{"XF"};
 
     // Centre group.
     TimeField positionField{TimeField::Mode::position};
