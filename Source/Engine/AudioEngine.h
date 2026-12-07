@@ -30,6 +30,7 @@
 
 #include <atomic>
 #include <memory>
+#include <optional>
 
 namespace gedit::engine
 {
@@ -54,6 +55,18 @@ public:
         playing. On success stops playback and moves to beat 0. Message thread. */
     juce::Result loadSource(const juce::File& file);
 
+    /** Decode `file` and add it to the edit on a new track (Edit::addTrackWithFile, undoable). Bar 1 of
+        the file lands on `downbeatAtBeats` if given, otherwise on the first bar line it fits. Into an
+        empty edit this behaves like loadSource but keeps undo history. On success `newTrackId` (if
+        given) receives the track's id. Message thread. */
+    juce::Result addTrackFromFile(const juce::File& file, std::optional<double> downbeatAtBeats = std::nullopt,
+                                  std::optional<int> insertIndex = std::nullopt, juce::Uuid* newTrackId = nullptr);
+
+    /** Decode every source a project uses, before Edit::loadProjectState. Each source's lengthSeconds
+        is replaced with the decoded length. On failure nothing changes and the message names the
+        file. Stops playback. Message thread. */
+    juce::Result prepareProject(model::Edit::ProjectState& project);
+
     void play();
     void stop();
     bool isPlaying() const noexcept;
@@ -72,6 +85,9 @@ public:
 
     /** Output peak level for meters, 0..1 (linear), decaying. channel 0 = left, 1 = right. */
     float getOutputLevel(int channel) const noexcept;
+    /** A track's post-fader peak level for meters, 0..1 (linear), decaying. 0 for unknown tracks
+        and for tracks that aren't heard. channel 0 = left, 1 = right. Any thread. */
+    float getTrackLevel(const juce::Uuid& trackId, int channel) const noexcept;
     /** Audio callback CPU load, 0..1. */
     double getCpuUsage() const;
 

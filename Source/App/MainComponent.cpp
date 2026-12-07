@@ -257,17 +257,11 @@ void MainComponent::relinkThenApply(const juce::File& file, model::Edit::Project
 
 void MainComponent::applyProject(const juce::File& file, model::Edit::ProjectState project, bool markChanged)
 {
-    // TODO(#13): the engine plays the first source only until it handles several tracks.
-    if (!project.sources.empty())
+    // Decoded lengths replace the saved ones (a file may have been relinked or re-exported).
+    if (const auto result = engine.prepareProject(project); result.failed())
     {
-        auto& primary = project.sources.front();
-        if (const auto result = engine.loadSource(primary.file); result.failed())
-        {
-            statusBar.setMessage(result.getErrorMessage());
-            return;
-        }
-        // Trust the decoded length over the saved one (the file may have been relinked or re-exported).
-        primary.lengthSeconds = edit.getSourceLengthSeconds();
+        statusBar.setMessage(result.getErrorMessage());
+        return;
     }
     edit.loadProjectState(project);
 

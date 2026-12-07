@@ -309,6 +309,41 @@ void AudioEngine::stopPreview() { impl->stopPreview(); }
 bool AudioEngine::isPreviewing() const noexcept { return previewing; }
 
 float AudioEngine::getOutputLevel(int channel) const noexcept { return impl->getLevel(channel); }
+
+// TODO(#13): placeholder until the engine mixes several tracks; only the primary source plays.
+juce::Result AudioEngine::addTrackFromFile(const juce::File& file, std::optional<double> downbeatAtBeats,
+                                           std::optional<int> insertIndex, juce::Uuid* newTrackId)
+{
+    if (!edit.hasSource())
+    {
+        auto result = loadSource(file);
+        if (result.wasOk() && newTrackId != nullptr && !edit.getTracks().empty())
+            *newTrackId = edit.getTracks().front().id;
+        return result;
+    }
+
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    if (reader == nullptr || reader->sampleRate <= 0.0)
+        return juce::Result::fail("Couldn't open " + file.getFileName());
+    const auto length = static_cast<double>(reader->lengthInSamples) / reader->sampleRate;
+    const auto id = edit.addTrackWithFile(file, length, std::nullopt, downbeatAtBeats, insertIndex);
+    if (newTrackId != nullptr)
+        *newTrackId = id;
+    return juce::Result::ok();
+}
+
+juce::Result AudioEngine::prepareProject(model::Edit::ProjectState& project)
+{
+    if (project.sources.empty())
+        return juce::Result::ok();
+    auto& primary = project.sources.front();
+    if (auto result = loadSource(primary.file); result.failed())
+        return result;
+    primary.lengthSeconds = edit.getSourceLengthSeconds();
+    return juce::Result::ok();
+}
+
+float AudioEngine::getTrackLevel(const juce::Uuid&, int) const noexcept { return 0.0f; }
 double AudioEngine::getCpuUsage() const { return deviceManager.getCpuUsage(); }
 
 void AudioEngine::editChanged() { impl->publishSnapshot(); }
