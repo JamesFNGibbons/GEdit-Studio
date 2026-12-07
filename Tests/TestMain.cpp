@@ -1,7 +1,10 @@
-#include <juce_core/juce_core.h>
+#include <juce_events/juce_events.h>
 
 int main()
 {
+    // Message manager for components that post async messages (e.g. ChangeBroadcaster); torn down cleanly.
+    juce::ScopedJuceInitialiser_GUI juce;
+
     juce::UnitTestRunner runner;
     runner.setAssertOnFailure(false);
     runner.runTestsInCategory("GEdit");

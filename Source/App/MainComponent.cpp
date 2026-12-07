@@ -317,7 +317,7 @@ void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
                        cmdInsertSilence, cmdLoopSelection, cmdToggleLoop, cmdSelectAll, cmdDeselect, cmdUndo,
                        cmdRedo, cmdZoomIn, cmdZoomOut, cmdZoomFit, cmdToggleBrowser, cmdToggleDetail,
                        cmdToggleFollow, cmdToggleMetronome, cmdSearch, cmdWaveZoomIn, cmdWaveZoomOut,
-                       cmdWaveZoomReset, cmdTrackFill});
+                       cmdWaveZoomReset, cmdTrackFill, cmdToggleQuantise});
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -435,6 +435,11 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             info.setInfo("Search Browser", "Search for audio files", "View", 0);
             info.addDefaultKeypress('f', cmd);
             break;
+        case cmdToggleQuantise:
+            info.setInfo("Quantise", "Snap selections, moves, trims and the loop to the grid", "Edit", 0);
+            info.setTicked(editorState.isQuantiseEnabled());
+            info.addDefaultKeypress('4', cmd);
+            break;
         case cmdWaveZoomIn:
             info.setInfo("Taller Waveforms", "Zoom waveforms vertically (also Cmd+Alt+scroll)", "View", 0);
             info.addDefaultKeypress('=', cmd | MK::altModifier);
@@ -488,6 +493,10 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdToggleDetail: detailVisible = !detailVisible; resized(); break;
         case cmdToggleFollow: editorState.setFollowEnabled(!editorState.isFollowEnabled()); break;
         case cmdToggleMetronome: engine.setMetronomeEnabled(!engine.isMetronomeEnabled()); break;
+        case cmdToggleQuantise:
+            editorState.setQuantiseEnabled(!editorState.isQuantiseEnabled());
+            statusBar.setMessage(editorState.isQuantiseEnabled() ? "Quantise on" : "Quantise off");
+            break;
         case cmdWaveZoomIn: editorState.setWaveformZoom(editorState.getWaveformZoom() * 1.5f); break;
         case cmdWaveZoomOut: editorState.setWaveformZoom(editorState.getWaveformZoom() / 1.5f); break;
         case cmdWaveZoomReset: editorState.setWaveformZoom(1.0f); break;
@@ -530,6 +539,8 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             add(cmdSplit); add(cmdDuplicate); add(cmdDelete); add(cmdDeleteTime); add(cmdInsertSilence);
             m.addSeparator();
             add(cmdSelectAll); add(cmdDeselect); add(cmdLoopSelection);
+            m.addSeparator();
+            add(cmdToggleQuantise);
             break;
         case 2:
             add(cmdToggleBrowser); add(cmdToggleDetail); add(cmdSearch);

@@ -68,6 +68,7 @@ private:
     juce::TextButton halveButton, doubleButton;
     juce::Label timeSignature;
     IconButton metronomeButton;
+    juce::TextButton quantiseButton{"Q"};
     juce::ComboBox gridBox;
 
     // Centre group.

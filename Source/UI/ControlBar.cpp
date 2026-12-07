@@ -27,13 +27,12 @@ struct GridChoice
 };
 
 // ComboBox item ids are index + 1.
-constexpr std::array<GridChoice, 7> gridChoices{{{"1 Bar", 4.0},
+constexpr std::array<GridChoice, 6> gridChoices{{{"1 Bar", 4.0},
                                                  {"1/2", 2.0},
                                                  {"1/4", 1.0},
                                                  {"1/8", 0.5},
                                                  {"1/16", 0.25},
-                                                 {"1/32", 0.125},
-                                                 {"Off", 0.0}}};
+                                                 {"1/32", 0.125}}};
 } // namespace
 
 ControlBar::ControlBar(Edit& e, EditorState& es, AudioEngine& ae)
@@ -80,7 +79,13 @@ ControlBar::ControlBar(Edit& e, EditorState& es, AudioEngine& ae)
 
     for (size_t i = 0; i < gridChoices.size(); ++i)
         gridBox.addItem(gridChoices[i].name, static_cast<int>(i) + 1);
-    gridBox.setTooltip("Grid: the step that editing, the insert marker and clip moves snap to.");
+    gridBox.setTooltip("Grid size: the step that selections, clip moves, trims, the loop and the insert "
+                       "marker snap to while quantise is on.");
+
+    quantiseButton.setClickingTogglesState(true);
+    quantiseButton.setTooltip("Quantise (Cmd+4): snap all editing to the grid so cuts stay in time. "
+                              "Hold Cmd while dragging to bypass it once.");
+    quantiseButton.onClick = [this] { editorState.setQuantiseEnabled(quantiseButton.getToggleState()); };
     gridBox.onChange = [this]
     {
         const auto index = gridBox.getSelectedId() - 1;
@@ -152,13 +157,15 @@ ControlBar::ControlBar(Edit& e, EditorState& es, AudioEngine& ae)
     meter.setTooltip("Output level (left / right).");
 
     for (auto* c : std::initializer_list<juce::Component*>{
-             &tapButton, &tempoBox, &halveButton, &doubleButton, &timeSignature, &metronomeButton, &gridBox,
+             &tapButton, &tempoBox, &halveButton, &doubleButton, &timeSignature, &metronomeButton, &quantiseButton,
+             &gridBox,
              &positionField, &playButton, &stopButton, &loopButton, &loopStartField, &loopLengthField,
              &followButton, &cpuLabel, &meter})
         addAndMakeVisible(c);
 
     // Transport buttons shouldn't steal keyboard focus (Space must keep reaching the app).
     for (auto* b : std::initializer_list<juce::Button*>{&tapButton, &halveButton, &doubleButton, &metronomeButton,
+                                                        &quantiseButton,
                                                         &playButton, &stopButton, &loopButton, &followButton})
         b->setWantsKeyboardFocus(false);
 
@@ -211,6 +218,7 @@ void ControlBar::refreshFromEditorState()
         if (std::abs(gridChoices[i].beats - division) < 1.0e-6)
             id = static_cast<int>(i) + 1;
     gridBox.setSelectedId(id, juce::dontSendNotification);
+    quantiseButton.setToggleState(editorState.isQuantiseEnabled(), juce::dontSendNotification);
 
     followButton.setToggleState(editorState.isFollowEnabled(), juce::dontSendNotification);
 
@@ -311,6 +319,7 @@ void ControlBar::resized()
     divider();
     place(metronomeButton, 26, 0);
     divider();
+    place(quantiseButton, 24);
     place(gridBox, 64, 0);
     const auto leftEnd = x;
 

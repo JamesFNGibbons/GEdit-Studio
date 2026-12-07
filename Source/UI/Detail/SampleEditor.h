@@ -17,7 +17,7 @@ class SourceThumbnail;
 
     - the edit's beat grid (bars numbered along a thin ruler),
     - the focused clip's source region highlighted, with draggable start/end handles
-      (snapping to the editor's grid division unless Cmd is held),
+      (snapping to the grid while quantise is on, unless Cmd is held),
     - a draggable first-downbeat marker ("1.1.1") that moves the grid,
     - the playhead, mapped into source time, while the focused clip is the one playing.
 

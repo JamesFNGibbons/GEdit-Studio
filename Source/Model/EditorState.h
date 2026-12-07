@@ -15,19 +15,29 @@ namespace gedit
 class EditorState : public juce::ChangeBroadcaster
 {
 public:
-    // --- grid quantise --------------------------------------------------------------------------
-    /** Grid step in beats: 4 = 1 bar, 1 = 1/4, 0.25 = 1/16. 0 = snapping off. */
+    // --- grid & quantise ------------------------------------------------------------------------
+    /** Grid step in beats: 4 = 1 bar, 1 = 1/4, 0.25 = 1/16. Drawn in the views; edits snap to it
+        while quantise is on. */
     double getGridDivisionBeats() const noexcept { return gridDivisionBeats; }
     void setGridDivisionBeats(double beats) { set(gridDivisionBeats, juce::jmax(0.0, beats)); }
 
+    /** Quantise (on by default): selections, clip moves and trims, the loop brace, the insert
+        marker and region handles all snap to the grid. Holding Cmd bypasses it for one gesture. */
+    bool isQuantiseEnabled() const noexcept { return quantiseEnabled; }
+    void setQuantiseEnabled(bool enabled) { set(quantiseEnabled, enabled); }
+
+    /** The step edits snap to right now: the grid division, or 0 when quantise is off. */
+    double getSnapDivisionBeats() const noexcept { return quantiseEnabled ? gridDivisionBeats : 0.0; }
+
     double snap(double beat) const noexcept
     {
-        return gridDivisionBeats > 0.0 ? std::round(beat / gridDivisionBeats) * gridDivisionBeats : beat;
+        const auto d = getSnapDivisionBeats();
+        return d > 0.0 ? std::round(beat / d) * d : beat;
     }
     double snapDown(double beat) const noexcept
     {
-        return gridDivisionBeats > 0.0 ? std::floor(beat / gridDivisionBeats + Edit::epsilon) * gridDivisionBeats
-                                       : beat;
+        const auto d = getSnapDivisionBeats();
+        return d > 0.0 ? std::floor(beat / d + Edit::epsilon) * d : beat;
     }
 
     // --- time selection (Ableton: drag in the clip area) ----------------------------------------
@@ -105,6 +115,7 @@ private:
     }
 
     double gridDivisionBeats = 1.0;
+    bool quantiseEnabled = true;
     std::optional<BeatRange> timeSelection;
     juce::Array<juce::Uuid> selectedClips;
     double insertMarkerBeats = 0.0;

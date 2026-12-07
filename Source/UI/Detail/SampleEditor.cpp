@@ -385,7 +385,7 @@ void SampleEditor::mouseDrag(const juce::MouseEvent& e)
                 return;
 
             auto t = dragStartValue + (xToSeconds(e.position.x) - dragStartSeconds);
-            const auto division = editorState.getGridDivisionBeats();
+            const auto division = editorState.getSnapDivisionBeats();
             if (!e.mods.isCommandDown() && division > 0.0)
                 t = grid.snap(t, division);
             // Don't let the dragged edge cross the other one (the model enforces a minimum length).

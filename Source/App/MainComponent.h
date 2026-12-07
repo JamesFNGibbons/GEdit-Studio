@@ -76,6 +76,7 @@ private:
         cmdWaveZoomOut,
         cmdWaveZoomReset,
         cmdTrackFill,
+        cmdToggleQuantise,
     };
 
     void editChanged() override;

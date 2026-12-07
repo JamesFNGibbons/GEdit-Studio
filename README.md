@@ -9,7 +9,7 @@ Built with C++20 and [JUCE](https://juce.com).
 
 Early but usable. The layout follows Ableton Live's arrangement workflow:
 
-- **Control bar**: tap tempo, tempo field (drag or type), ÷2/×2, metronome, grid size, bars.beats.16ths
+- **Control bar**: tap tempo, tempo field (drag or type), ÷2/×2, metronome, quantise + grid size, bars.beats.16ths
   position, play/stop/loop, loop start/length, follow, CPU and output meter
 - **Browser** (left): places, folder tree, search (⌘F), drag files onto the arrangement or double-click
   to load. Turn on the headphones toggle to preview files when you select them (Space or Esc stops a preview)
@@ -22,7 +22,9 @@ Early but usable. The layout follows Ableton Live's arrangement workflow:
 
 1. Drop a track on the arrangement (or double-click it in the browser).
 2. Set the BPM and drag the 1.1.1 marker in the clip detail view onto the first downbeat.
-3. Chop on the grid and rearrange. Edits snap to the grid size in the control bar; hold ⌘ to bypass.
+3. Chop on the grid and rearrange. With **Quantise** on (the **Q** button, on by default, ⌘4), selections,
+   clip moves and trims, the loop brace, the insert marker and region handles all snap to the grid size
+   chosen next to it, so every cut stays in time. Hold ⌘ while dragging to bypass it once.
 
 | Action | Shortcut |
 | --- | --- |
@@ -35,6 +37,7 @@ Early but usable. The layout follows Ableton Live's arrangement workflow:
 | Insert silence | ⌘I |
 | Loop selection / toggle loop | ⌘L / ⌘⇧L |
 | Select all / deselect | ⌘A / Esc |
+| Quantise on/off | ⌘4 |
 | Undo / redo | ⌘Z / ⌘⇧Z |
 | Zoom in / out / fit | = / - / ⇧Z |
 | Toggle browser / clip detail | ⌘⌥B / ⌘⌥L |
