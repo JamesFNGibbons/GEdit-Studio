@@ -41,14 +41,15 @@ class ModelStore;
 namespace gedit::engine
 {
 
-/** True if every model in `models` is in `store` (an empty list is installed). Any thread except the
+/** True if every model in `models` is in `store` with its expected size (ai::ModelCatalogue::isInstalled;
+    an empty list is installed). Any thread except the
     audio thread. */
 bool areModelsInstalled(const std::vector<ai::ModelInfo>& models, const io::ModelStore& store);
 
 /** Background job: downloads the models a feature needs (e.g. the stems of one ai::StemQuality) into
     an io::ModelStore, one after another, with io::Downloader (resumable, SHA-256 verified).
 
-    Models already in the store are skipped. Progress is weighted by each model's size, and the
+    Models already in the store (with the expected size) are skipped. Progress is weighted by each model's size, and the
     job's status line names the model being downloaded. Cancelling keeps the partial download, so
     installing again resumes it.
 

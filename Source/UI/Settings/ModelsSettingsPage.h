@@ -71,6 +71,9 @@ public:
     /** Progress 0..1 of a download of model `fileName`, or a negative value once it has ended. */
     void setDownloadProgress(const juce::String& fileName, float progress);
 
+    /** Shows `message` in red under the list (e.g. a download that failed); empty hides it. */
+    void showError(const juce::String& message);
+
     /** The user asked to download `model` (a catalogue model that isn't installed). */
     std::function<void(const ai::ModelInfo& model)> onDownloadRequested;
     /** The user pressed "Open setup wizard". */
@@ -109,7 +112,6 @@ private:
     void deleteModel(const juce::String& fileName);
     void deleteAll();
     void setConfirmingDeleteAll(bool confirming);
-    void showError(const juce::String& message);
     juce::int64 getCatalogueSize() const;
 
     std::unique_ptr<io::ModelStore> store;

@@ -22,8 +22,10 @@
 
 #include "MainComponent.h"
 
+#include "AI/Separation/ModelCatalogue.h"
 #include "Core/TimeFormat.h"
 #include "Engine/ModelInstallJob.h"
+#include "Engine/StemSeparationJob.h"
 #include "IO/ModelStore.h"
 #include "UI/Settings/AudioSettingsPage.h"
 #include "UI/Settings/GeneralSettingsPage.h"
@@ -169,6 +171,36 @@ MainComponent::MainComponent()
     // Sections: Studio is today's whole layout; the rest show placeholders until they're built.
     // The last section shown comes back on the next launch.
     sections.setPanel(ui::Section::studio, *studioPanel);
+    sections.setPanel(ui::Section::stems, stemsPanel);
+    stemsPanel.onSeparate = [this](const ui::StemSeparationRequest& r) { separateStems(r); };
+    stemsPanel.onCancel = [this]
+    {
+        jobQueue.cancel(stemJob);
+        stemImporter.cancelAll();
+    };
+    updateStemsPanel();
+
+    // The stems setup wizard covers the panel on first run, and whenever Separate is pressed for a
+    // quality whose models aren't downloaded.
+    for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
+        stemsWizard.setModels(quality, ai::ModelCatalogue::getModelsFor(quality));
+    stemsWizard.onInstallRequested = [this](ai::StemQuality quality) { installStemModels(quality); };
+    stemsWizard.onCancel = [this]
+    {
+        if (modelInstallJob != 0)
+            jobQueue.cancel(modelInstallJob);
+        else
+            stemsWizard.setInstallResult(core::Job::cancelledResult());
+    };
+    stemsWizard.onDismissed = [this] { stemsPanel.setOverlay(nullptr); };
+    stemsWizard.onFinished = [this]
+    {
+        stemsPanel.setQuality(stemsWizard.getSelectedQuality());
+        stemsPanel.setOverlay(nullptr);
+    };
+    if (!areStemModelsInstalled(ai::StemQuality::ultra) && !areStemModelsInstalled(ai::StemQuality::fast))
+        showStemsWizard(ui::StemsSetupWizard::Step::welcome);
+
     sections.onSectionRequested = [this](ui::Section s) { showSection(s); };
     controlBar.onSectionChosen = [this](ui::Section s) { showSection(s); };
     {
@@ -223,6 +255,7 @@ MainComponent::~MainComponent()
     jobQueue.cancelAll();
     decodeQueue.removeListener(this);
     trackLoader.cancelAll();
+    stemImporter.cancelAll();
 #if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu(nullptr);
 #endif
@@ -455,6 +488,158 @@ void MainComponent::filesDroppedOnArrangement(const juce::Array<juce::File>& fil
     // Until a file sets the tempo, beats don't mean much: the first file goes on the first bar line.
     // The beat was snapped to a bar by the arrangement when quantise is on.
     addAudioTracks(files, insertIndex, edit.hasSource() ? std::optional<double>(beat) : std::nullopt, intoTrack);
+}
+
+// --- stems ----------------------------------------------------------------------------------
+void MainComponent::updateStemsPanel()
+{
+    const model::Track* track = nullptr;
+    if (const auto selected = editorState.getSelectedTrack())
+        track = edit.findTrack(*selected);
+    // An empty track has nothing to separate: fall back to the first track with audio.
+    if (track == nullptr || track->clips.empty())
+    {
+        track = nullptr;
+        for (const auto& t : edit.getTracks())
+            if (!t.clips.empty())
+            {
+                track = &t;
+                break;
+            }
+    }
+    const auto* source = track != nullptr ? edit.findSource(track->clips.front().sourceId) : nullptr;
+    if (track == nullptr || source == nullptr)
+    {
+        stemsPanel.setTrack(std::nullopt);
+        return;
+    }
+    stemsPanel.setTrack(ui::StemsPanel::TrackInfo{track->id, track->name, source->file, track->colour});
+}
+
+bool MainComponent::areStemModelsInstalled(ai::StemQuality quality) const
+{
+    return engine::areModelsInstalled(ai::ModelCatalogue::getModelsFor(quality), modelStore);
+}
+
+void MainComponent::showStemsWizard(ui::StemsSetupWizard::Step step, std::optional<ai::StemQuality> quality)
+{
+    if (modelInstallJob == 0)
+    {
+        if (quality)
+            stemsWizard.setSelectedQuality(*quality);
+        stemsWizard.showStep(step);
+    }
+    stemsPanel.setOverlay(&stemsWizard);
+}
+
+void MainComponent::installStemModels(ai::StemQuality quality)
+{
+    if (modelInstallJob != 0)
+        return;
+
+    auto job = std::make_unique<engine::ModelInstallJob>(ai::ModelCatalogue::getModelsFor(quality), modelStore);
+    const auto safe = juce::Component::SafePointer<MainComponent>(this);
+    job->onProgress = [safe](int index, float progress, double, const juce::String&)
+    {
+        if (safe != nullptr)
+            safe->stemsWizard.setDownloadProgress(index, progress);
+    };
+    job->onFinished = [safe](juce::Result result)
+    {
+        if (safe == nullptr)
+            return;
+        safe->modelInstallJob = 0;
+        safe->stemsWizard.setInstallResult(result);
+        if (safe->settingsWindow != nullptr)
+            if (auto* page = dynamic_cast<ui::ModelsSettingsPage*>(
+                    safe->settingsWindow->findPage(ui::ModelsSettingsPage::pageId)))
+                page->refresh();
+    };
+    modelInstallJob = engine::ModelInstallJob::start(jobQueue, std::move(job));
+}
+
+void MainComponent::separateStems(const ui::StemSeparationRequest& request)
+{
+    const auto& track = stemsPanel.getTrack();
+    if (!track || request.stems.empty() || stemsPanel.isBusy())
+        return;
+
+    if (!areStemModelsInstalled(request.quality))
+    {
+        showStemsWizard(ui::StemsSetupWizard::Step::quality, request.quality);
+        return;
+    }
+    stemTrack = track->id;
+    stemsPanel.setBusy(true);
+    stemsPanel.setStatus("Separating " + track->file.getFileName() + "...");
+
+    engine::StemSeparationRequest job{request.audioFile, request.quality, request.stems};
+    stemJob = jobQueue.add(
+        std::make_unique<engine::StemSeparationJob>(
+            std::move(job),
+            [safe = juce::Component::SafePointer<MainComponent>(this)](engine::StemSeparationResult result)
+            {
+                if (safe == nullptr)
+                    return;
+                safe->stemJob = 0;
+                if (result.result.failed())
+                {
+                    safe->stemsPanel.setBusy(false);
+                    if (!core::Job::isCancelledResult(result.result))
+                        safe->stemsPanel.setStatus(result.result.getErrorMessage(), true);
+                    else
+                        safe->stemsPanel.setStatus("Cancelled.");
+                    return;
+                }
+                std::vector<std::pair<juce::String, juce::File>> files;
+                for (const auto& stem : result.stems)
+                    files.emplace_back(ai::getStemName(stem.stem), stem.file);
+                safe->importStems(safe->stemTrack, std::move(files));
+            }),
+        {}, [this](double progress, const juce::String&) { stemsPanel.setProgress(static_cast<float>(progress)); });
+}
+
+void MainComponent::importStems(const juce::Uuid& trackId, std::vector<std::pair<juce::String, juce::File>> stemFiles)
+{
+    const auto* track = edit.findTrack(trackId);
+    if (track == nullptr || stemFiles.empty())
+    {
+        stemsPanel.setBusy(false);
+        return;
+    }
+    engine.stopPreview();
+
+    std::vector<engine::StemImporter::StemFile> stems;
+    for (auto& [name, file] : stemFiles)
+        stems.push_back({name, std::move(file)});
+
+    stemsPanel.setBusy(true);
+    stemsPanel.setProgress(-1.0f);
+    stemsPanel.setStatus("Adding stems to the arrangement...");
+    statusBar.setMessage("Adding stems below " + track->name + "...");
+    stemImporter.importStems(trackId, std::move(stems),
+                             [this](const engine::StemImporter::Outcome& outcome)
+                             {
+                                 stemsPanel.setBusy(false);
+                                 if (outcome.cancelled)
+                                 {
+                                     stemsPanel.setStatus("Cancelled.");
+                                     statusBar.setMessage({});
+                                     return;
+                                 }
+                                 if (!outcome.errors.isEmpty())
+                                 {
+                                     stemsPanel.setStatus(outcome.errors.joinIntoString(" "), true);
+                                     statusBar.setMessage(outcome.errors.joinIntoString(" "));
+                                 }
+                                 else
+                                 {
+                                     const auto added = juce::String(static_cast<int>(outcome.tracks.size()));
+                                     stemsPanel.setStatus("Added " + added +
+                                                          (outcome.tracks.size() == 1 ? " stem." : " stems."));
+                                     statusBar.setMessage({});
+                                 }
+                             });
 }
 
 void MainComponent::insertTrack()
@@ -832,26 +1017,32 @@ void MainComponent::showSettings(const juce::String& pageId)
         settingsWindow->addPage(std::move(general));
         settingsWindow->addPage(std::make_unique<ui::AudioSettingsPage>(engine.getDeviceManager()));
 
-        // The models' catalogue comes from ai::ModelCatalogue once separation lands (setCatalogue per
-        // quality); until then the page lists whatever is in the folder.
-        auto models = std::make_unique<ui::ModelsSettingsPage>(io::ModelStore::getDefaultFolder());
-        models->onOpenWizard = [this] { showSection(ui::Section::stems); };
+        auto models = std::make_unique<ui::ModelsSettingsPage>(modelStore.getFolder());
+        for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
+            models->setCatalogue(quality, ai::ModelCatalogue::getModelsFor(quality));
+        models->onOpenWizard = [this]
+        {
+            showSection(ui::Section::stems);
+            showStemsWizard(ui::StemsSetupWizard::Step::welcome);
+        };
         models->onDownloadRequested = [this, page = juce::Component::SafePointer<ui::ModelsSettingsPage>(models.get())](
                                           const ai::ModelInfo& model)
         {
-            auto job = std::make_unique<engine::ModelInstallJob>(std::vector<ai::ModelInfo>{model}, io::ModelStore());
+            auto job = std::make_unique<engine::ModelInstallJob>(std::vector<ai::ModelInfo>{model}, modelStore);
             const auto fileName = model.fileName;
             job->onProgress = [page, fileName](int, float progress, double, const juce::String&)
             {
                 if (page != nullptr)
                     page->setDownloadProgress(fileName, progress);
             };
-            job->onFinished = [page, fileName](const juce::Result&)
+            job->onFinished = [page, fileName](juce::Result result)
             {
                 if (page == nullptr)
                     return;
                 page->setDownloadProgress(fileName, -1.0f);
                 page->refresh();
+                if (result.failed() && !core::Job::isCancelledResult(result))
+                    page->showError(result.getErrorMessage());
             };
             page->setDownloadProgress(fileName, 0.0f);
             engine::ModelInstallJob::start(jobQueue, std::move(job));
@@ -975,7 +1166,7 @@ void MainComponent::analyseSource(const juce::Uuid& sourceId, bool applyGrid)
 
     const auto file = source->file;
     const auto gridWhenStarted = getSourceGrid(*source);
-    auto job = std::make_unique<engine::AnalysisJob>(audioFormats, file);
+    auto job = std::make_unique<engine::AnalysisJob>(audioFormats, &analysisCache, file);
     const auto result = job->getResult();
 
     juce::Component::SafePointer<MainComponent> safe(this);
@@ -1016,28 +1207,34 @@ void MainComponent::analysisFinished(const juce::Uuid& sourceId, const juce::Fil
     else
         message << "Detected " << juce::String(analysis.bpm, 2) << " BPM";
 
-    // Only touch the grid if the user hasn't changed it while the analysis ran.
-    if (applyGrid && confident && getSourceGrid(*source) == gridWhenStarted)
+    // Only touch the grid if the user hasn't changed it while the analysis ran. The key is the
+    // file's own, so it is always stored; both go in one undo step.
+    const bool applyTempo = applyGrid && confident && getSourceGrid(*source) == gridWhenStarted;
+    const auto key = analysis.key
+                         ? std::optional<model::SourceKey>(model::SourceKey{analysis.key->tonic, analysis.key->isMinor})
+                         : std::nullopt;
+    const bool wasSaved = !hasUnsavedChanges();
+    edit.beginGesture(applyTempo ? "Detect Tempo and Key" : "Detect Key");
+    if (applyTempo)
     {
-        const bool wasSaved = !hasUnsavedChanges();
-        edit.beginGesture("Detect Tempo");
         // The file's own tempo and bar 1; a first file's detected tempo also becomes the project's
         // (setSourceGrid already does that while the project follows it, which makes this a no-op).
         edit.setSourceGrid(sourceId, analysis.bpm, analysis.firstBeatSeconds);
         if (isPrimary)
             edit.setBeatGrid(
                 model::BeatGrid(analysis.bpm, analysis.firstBeatSeconds, edit.getBeatGrid().getBeatsPerBar()));
-        edit.endGesture();
-        if (wasSaved && isPrimary)
-            savedState = edit.getProjectState(); // detection on load isn't an unsaved change
-        updateTitle();
+    }
+    edit.setSourceKey(sourceId, key, analysis.keyConfidence);
+    edit.endGesture();
+    if (wasSaved && isPrimary)
+        savedState = edit.getProjectState(); // detection on load isn't an unsaved change
+    updateTitle();
+
+    if (applyTempo)
         message << ", bar 1 at "
                 << core::timeformat::formatMinSec(analysis.firstBeatSeconds, core::timeformat::Precision::milliseconds);
-    }
     else if (analysis.hasTempo() && !confident)
-    {
         message << " (low confidence, grid not changed)";
-    }
 
     if (analysis.key && analysis.keyConfidence >= minimumKeyConfidence)
         message << " - key " << analysis.key->getName() << " (" << analysis.key->getCamelot() << ")";
@@ -1210,9 +1407,14 @@ void MainComponent::editChanged()
 
     commandManager.commandStatusChanged();
     updateTitle();
+    updateStemsPanel();
 }
 
-void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandManager.commandStatusChanged(); }
+void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*)
+{
+    commandManager.commandStatusChanged();
+    updateStemsPanel();
+}
 
 // --- commands -------------------------------------------------------------------------------
 void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)

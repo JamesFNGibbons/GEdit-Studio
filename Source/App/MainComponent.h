@@ -26,9 +26,11 @@
 #include "DSP/Analysis/TrackAnalyser.h"
 #include "Engine/AnalysisJob.h"
 #include "Engine/AudioEngine.h"
+#include "Engine/StemImporter.h"
 #include "Engine/TrackLoader.h"
 #include "IO/AppSettings.h"
 #include "IO/AudioFormats.h"
+#include "IO/ModelStore.h"
 #include "IO/Project/ProjectSerialiser.h"
 #include "IO/Project/RecoveryStore.h"
 #include "Model/Edit.h"
@@ -47,6 +49,8 @@
 #include "UI/Settings/SettingsWindow.h"
 #include "UI/SourceThumbnails.h"
 #include "UI/StatusBar.h"
+#include "UI/Stems/StemsPanel.h"
+#include "UI/Stems/StemsSetupWizard.h"
 
 namespace gedit::app
 {
@@ -185,6 +189,21 @@ private:
     void filesDroppedOnArrangement(const juce::Array<juce::File>& files, int insertIndex,
                                    std::optional<juce::Uuid> intoTrack, double beat);
     void insertTrack();
+    /** Put separated stems below `trackId`, lined up with its clips (one undo step): the files are
+        decoded in the background, then added with model::Edit::addTracksMirroring. Each pair is the
+        stem's track name and its file. */
+    void importStems(const juce::Uuid& trackId, std::vector<std::pair<juce::String, juce::File>> stemFiles);
+    /** The Stems panel asked for a separation of the track it shows. */
+    void separateStems(const ui::StemSeparationRequest& request);
+    /** Show the selected track (or the first) in the Stems panel. */
+    void updateStemsPanel();
+    /** Show the stems setup wizard over the Stems panel, on `step` unless a model install is running
+        (then it stays on the download). */
+    void showStemsWizard(ui::StemsSetupWizard::Step step, std::optional<ai::StemQuality> quality = {});
+    /** Download `quality`'s models for the wizard (engine::ModelInstallJob). */
+    void installStemModels(ai::StemQuality quality);
+    /** True if every model `quality` needs is installed. */
+    bool areStemModelsInstalled(ai::StemQuality quality) const;
     /** Name for the title bar and prompts: the first source's file name. */
     juce::String getEditName() const;
     void openProject(const juce::File& file);
@@ -231,6 +250,8 @@ private:
     model::EditorState editorState;
     io::AppSettings settings;
     io::AudioFormats audioFormats;
+    /** Tempo, grid and key results of files analysed before; outlives the job queues that use it. */
+    const io::AnalysisCache analysisCache;
     engine::AudioEngine engine{edit, audioFormats};
     /** Reopens the audio device chosen in Settings > Audio, and saves every change to it. */
     ui::AudioDeviceSettings audioDeviceSettings{engine.getDeviceManager(), settings};
@@ -248,6 +269,10 @@ private:
     ui::OverviewStrip overview{edit, editorState, engine};
     ui::OverviewHeader overviewHeader{edit, engine};
     ui::StatusBar statusBar;
+    ui::StemsPanel stemsPanel;
+    /** Shown over stemsPanel (StemsPanel::setOverlay) until the models for the chosen quality are in. */
+    ui::StemsSetupWizard stemsWizard;
+    io::ModelStore modelStore; // the default models folder
 
     /** The Studio section: holds the browser, overview, arrangement, clip detail and mixer, laid
         out by layoutStudio(). */
@@ -303,7 +328,13 @@ private:
     /** Decoding of dropped and opened audio files has its own queue, so a long analysis on the one
         above never holds up a drop, and several dropped files decode side by side. */
     core::JobQueue decodeQueue{2};
-    engine::TrackLoader trackLoader{engine, edit, decodeQueue}; // destroyed before decodeQueue
+    engine::TrackLoader trackLoader{engine, edit, decodeQueue};   // destroyed before decodeQueue
+    engine::StemImporter stemImporter{engine, edit, decodeQueue}; // destroyed before decodeQueue
+    /** The separation running for the Stems panel (0: none), and the track it is for. */
+    core::JobQueue::JobId stemJob = 0;
+    juce::Uuid stemTrack;
+    /** The model download running for the stems wizard (0: none). */
+    core::JobQueue::JobId modelInstallJob = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };

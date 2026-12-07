@@ -26,11 +26,16 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
 #include <optional>
 #include <vector>
 
 namespace gedit::dsp::analysis
 {
+
+/** Receives analysis progress, 0..1, on the thread doing the analysis. It is called often (every few ms of work), so
+    it must be cheap. */
+using ProgressCallback = std::function<void(float)>;
 
 /** Compact features of a whole track, computed in one streaming pass by FeatureExtractor and shared by the tempo,
     beat and key detectors. Its size grows with the track's length but not with its sample rate: about 16 MB per hour
@@ -110,12 +115,12 @@ public:
     explicit FeatureExtractor(Options optionsToUse) : options(optionsToUse) {}
 
     /** Extracts features from all channels of `audio` (downmixed). Returns nothing if the input is empty or invalid,
-        or if `shouldCancel` becomes true. `progress` (optional) rises from 0 to Options::progressScale as the audio
-        is consumed.
+        or if `shouldCancel` becomes true. `onProgress` (optional) is called with values rising from 0 to
+        Options::progressScale as the audio is consumed.
         Any thread except the audio thread. */
     std::optional<AnalysisFeatures> extract(const juce::AudioBuffer<float>& audio, double sampleRate,
                                             const std::atomic<bool>* shouldCancel = nullptr,
-                                            std::atomic<float>* progress = nullptr) const;
+                                            const ProgressCallback& onProgress = {}) const;
 
 private:
     Options options;

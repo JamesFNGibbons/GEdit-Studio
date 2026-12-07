@@ -1,0 +1,291 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "UI/Stems/StemsPanel.h"
+
+#include "UI/Theme.h"
+
+#include <initializer_list>
+
+namespace gedit::ui
+{
+
+namespace
+{
+constexpr int qualityRadioGroup = 4201;
+constexpr int labelGap = 6, groupGap = 18;
+constexpr int titleHeight = 34, subtitleHeight = 20;
+constexpr int labelHeight = 14, hintHeight = 18, statusHeight = 18;
+constexpr int segmentWidth = 110, vocalsWidth = 110, instrumentalWidth = 140;
+
+juce::String qualityHintFor(ai::StemQuality quality)
+{
+    return quality == ai::StemQuality::ultra ? "Cleanest separation: several models combined. Takes longer."
+                                             : "One model, one pass. Quicker, a little less clean.";
+}
+
+void styleSegment(juce::TextButton& b)
+{
+    b.setClickingTogglesState(true);
+    b.setRadioGroupId(qualityRadioGroup, juce::dontSendNotification);
+    b.setWantsKeyboardFocus(false);
+}
+} // namespace
+
+StemsPanel::StemsPanel()
+{
+    styleSegment(ultraButton);
+    styleSegment(fastButton);
+    ultraButton.setConnectedEdges(juce::Button::ConnectedOnRight);
+    fastButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
+    ultraButton.setToggleState(true, juce::dontSendNotification);
+    ultraButton.setTooltip("Ultra: the best separation, combining several models. Slower.");
+    fastButton.setTooltip("Fast: one model, one pass. Quicker, with a little more bleed between stems.");
+    ultraButton.onClick = [this] { repaint(); };
+    fastButton.onClick = [this] { repaint(); };
+
+    for (auto* t : {&vocalsToggle, &instrumentalToggle})
+    {
+        t->setToggleState(true, juce::dontSendNotification);
+        t->setWantsKeyboardFocus(false);
+        t->onClick = [this] { updateControls(); };
+    }
+    vocalsToggle.setTooltip("Vocals: the singing and spoken parts, on a track of their own.");
+    instrumentalToggle.setTooltip("Instrumental: everything but the vocals, on a track of its own.");
+
+    separateButton.setColour(juce::TextButton::buttonColourId, theme::accent);
+    separateButton.setColour(juce::TextButton::textColourOffId, theme::textOnAccent);
+    separateButton.setWantsKeyboardFocus(false);
+    separateButton.setTooltip("Separate the track into the ticked stems. Each stem lands on a new track below "
+                              "it, lined up with every clip.");
+    separateButton.onClick = [this]
+    {
+        if (onSeparate && track && !busy)
+            onSeparate(getRequest());
+    };
+
+    progressBar.setColour(juce::ProgressBar::foregroundColourId, theme::accent);
+    progressBar.setColour(juce::ProgressBar::backgroundColourId, theme::control);
+    progressBar.setTooltip("How far the separation has got.");
+
+    cancelButton.setWantsKeyboardFocus(false);
+    cancelButton.setTooltip("Stop separating. Nothing is added to the arrangement.");
+    cancelButton.onClick = [this]
+    {
+        if (onCancel)
+            onCancel();
+    };
+
+    for (auto* c :
+         std::initializer_list<juce::Component*>{&ultraButton, &fastButton, &vocalsToggle, &instrumentalToggle,
+                                                 &separateButton, &progressBar, &cancelButton})
+        addChildComponent(c);
+    updateControls();
+}
+
+void StemsPanel::setTrack(std::optional<TrackInfo> t)
+{
+    const auto same =
+        t.has_value() == track.has_value() &&
+        (!t || (t->id == track->id && t->name == track->name && t->file == track->file && t->colour == track->colour));
+    if (same)
+        return;
+    track = std::move(t);
+    updateControls();
+    repaint();
+}
+
+void StemsPanel::setBusy(bool b)
+{
+    if (busy == b)
+        return;
+    busy = b;
+    if (busy)
+        progress = -1.0;
+    updateControls();
+    repaint();
+}
+
+void StemsPanel::setProgress(float p) { progress = p < 0.0f ? -1.0 : juce::jlimit(0.0, 1.0, static_cast<double>(p)); }
+
+void StemsPanel::setStatus(const juce::String& s, bool isError)
+{
+    status = s;
+    statusIsError = isError;
+    repaint(statusArea);
+}
+
+StemSeparationRequest StemsPanel::getRequest() const
+{
+    StemSeparationRequest request;
+    if (track)
+        request.audioFile = track->file;
+    request.quality = fastButton.getToggleState() ? ai::StemQuality::fast : ai::StemQuality::ultra;
+    if (vocalsToggle.getToggleState())
+        request.stems.push_back(ai::Stem::vocals);
+    if (instrumentalToggle.getToggleState())
+        request.stems.push_back(ai::Stem::instrumental);
+    return request;
+}
+
+void StemsPanel::updateControls()
+{
+    const bool hasTrack = track.has_value();
+    for (auto* c :
+         std::initializer_list<juce::Component*>{&ultraButton, &fastButton, &vocalsToggle, &instrumentalToggle})
+    {
+        c->setVisible(hasTrack);
+        c->setEnabled(!busy);
+    }
+    separateButton.setVisible(hasTrack && !busy);
+    separateButton.setEnabled(vocalsToggle.getToggleState() || instrumentalToggle.getToggleState());
+    progressBar.setVisible(hasTrack && busy);
+    cancelButton.setVisible(hasTrack && busy);
+}
+
+void StemsPanel::setQuality(ai::StemQuality quality)
+{
+    (quality == ai::StemQuality::fast ? fastButton : ultraButton).setToggleState(true, juce::dontSendNotification);
+    repaint();
+}
+
+void StemsPanel::setOverlay(juce::Component* newOverlay)
+{
+    if (overlay == newOverlay)
+        return;
+    if (overlay != nullptr)
+        removeChildComponent(overlay);
+    overlay = newOverlay;
+    if (overlay != nullptr)
+    {
+        addAndMakeVisible(*overlay);
+        overlay->setBounds(getLocalBounds());
+    }
+    repaint();
+}
+
+void StemsPanel::resized()
+{
+    if (overlay != nullptr)
+        overlay->setBounds(getLocalBounds());
+
+    const auto bounds = getLocalBounds();
+    emptyArea = bounds.withSizeKeepingCentre(juce::jmin(theme::stemsPanelWidth, bounds.getWidth() - 40), 80);
+
+    const auto width = juce::jmin(theme::stemsPanelWidth, bounds.getWidth() - 2 * theme::stemsPadding);
+    constexpr int height = titleHeight + subtitleHeight + groupGap + theme::stemsSourceCardHeight + groupGap +
+                           labelHeight + labelGap + theme::stemsRowHeight + hintHeight + groupGap + labelHeight +
+                           labelGap + theme::stemsRowHeight + groupGap + theme::stemsSeparateHeight + 10 + statusHeight;
+    auto column = bounds.withSizeKeepingCentre(width, juce::jmin(height, bounds.getHeight()));
+
+    titleArea = column.removeFromTop(titleHeight);
+    subtitleArea = column.removeFromTop(subtitleHeight);
+    column.removeFromTop(groupGap);
+    sourceCard = column.removeFromTop(theme::stemsSourceCardHeight);
+    column.removeFromTop(groupGap);
+
+    qualityLabel = column.removeFromTop(labelHeight);
+    column.removeFromTop(labelGap);
+    auto qualityRow = column.removeFromTop(theme::stemsRowHeight);
+    ultraButton.setBounds(qualityRow.removeFromLeft(segmentWidth));
+    fastButton.setBounds(qualityRow.removeFromLeft(segmentWidth));
+    qualityHint = column.removeFromTop(hintHeight).withTrimmedTop(4);
+    column.removeFromTop(groupGap);
+
+    stemsLabel = column.removeFromTop(labelHeight);
+    column.removeFromTop(labelGap);
+    auto stemsRow = column.removeFromTop(theme::stemsRowHeight);
+    vocalsToggle.setBounds(stemsRow.removeFromLeft(vocalsWidth));
+    instrumentalToggle.setBounds(stemsRow.removeFromLeft(instrumentalWidth));
+    column.removeFromTop(groupGap);
+
+    auto actionRow = column.removeFromTop(theme::stemsSeparateHeight);
+    separateButton.setBounds(actionRow);
+    cancelButton.setBounds(actionRow.removeFromRight(theme::stemsCancelWidth));
+    actionRow.removeFromRight(10);
+    progressBar.setBounds(actionRow.withSizeKeepingCentre(actionRow.getWidth(), theme::stemsProgressHeight));
+    column.removeFromTop(10);
+    statusArea = column.removeFromTop(statusHeight);
+}
+
+void StemsPanel::paint(juce::Graphics& g)
+{
+    g.fillAll(theme::stemsBackground);
+
+    if (!track)
+    {
+        auto area = emptyArea;
+        g.setColour(theme::text);
+        g.setFont(theme::font(theme::stemsTitleHeight, true));
+        g.drawText("Stems", area.removeFromTop(titleHeight), juce::Justification::centred, true);
+        g.setColour(theme::textDim);
+        g.setFont(theme::font(theme::stemsTextHeight));
+        g.drawFittedText("Add a track in Studio, then come back here to split it into vocals and instrumental.", area,
+                         juce::Justification::centredTop, 2, 1.0f);
+        return;
+    }
+
+    g.setColour(theme::text);
+    g.setFont(theme::font(theme::stemsTitleHeight, true));
+    g.drawText("Stems", titleArea, juce::Justification::bottomLeft, true);
+    g.setColour(theme::textDim);
+    g.setFont(theme::font(theme::stemsTextHeight));
+    g.drawText("Split a track into parts. Each stem lands on its own track, lined up with the original.", subtitleArea,
+               juce::Justification::centredLeft, true);
+
+    // The source card: the track's colour, its name and its file.
+    const auto card = sourceCard.toFloat();
+    g.setColour(theme::stemsCard);
+    g.fillRoundedRectangle(card, theme::cornerRadius * 2.0f);
+    g.setColour(theme::stemsCardOutline);
+    g.drawRoundedRectangle(card.reduced(0.5f), theme::cornerRadius * 2.0f, 1.0f);
+    auto inner = sourceCard.reduced(theme::stemsPadding - 4, 9);
+    g.setColour(track->colour);
+    g.fillRoundedRectangle(inner.removeFromLeft(5).toFloat(), 2.5f);
+    inner.removeFromLeft(12);
+    g.setColour(theme::textDim);
+    g.setFont(theme::font(theme::stemsLabelHeight, true).withExtraKerningFactor(0.1f));
+    g.drawText("TRACK", inner.removeFromTop(14), juce::Justification::centredLeft, true);
+    g.setColour(theme::text);
+    g.setFont(theme::font(theme::stemsTextHeight + 2.0f, true));
+    g.drawText(track->name, inner.removeFromTop(20), juce::Justification::centredLeft, true);
+    g.setColour(theme::textDim);
+    g.setFont(theme::font(theme::stemsHintHeight));
+    g.drawText(track->file.getFileName(), inner, juce::Justification::centredLeft, true);
+
+    g.setColour(theme::textDim);
+    g.setFont(theme::font(theme::stemsLabelHeight, true).withExtraKerningFactor(0.1f));
+    g.drawText("QUALITY", qualityLabel, juce::Justification::centredLeft, true);
+    g.drawText("STEMS", stemsLabel, juce::Justification::centredLeft, true);
+
+    g.setFont(theme::font(theme::stemsHintHeight));
+    g.drawText(qualityHintFor(getRequest().quality), qualityHint, juce::Justification::centredLeft, true);
+
+    if (status.isNotEmpty())
+    {
+        g.setColour(statusIsError ? theme::stemsError : theme::textDim);
+        g.setFont(theme::font(theme::stemsHintHeight));
+        g.drawText(status, statusArea, juce::Justification::centredLeft, true);
+    }
+}
+
+} // namespace gedit::ui

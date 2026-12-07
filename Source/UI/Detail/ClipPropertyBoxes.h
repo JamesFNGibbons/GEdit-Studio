@@ -24,6 +24,7 @@
 
 #include "Model/Edit.h"
 #include "UI/Widgets/ColourSwatch.h"
+#include "UI/Widgets/KeyChip.h"
 #include "UI/Widgets/NumberBox.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -90,7 +91,7 @@ private:
 };
 
 //==============================================================================================
-/** "Sample" box: source file facts, tempo (BPM, ÷2 / ×2), the clip's source Start/End, and the
+/** "Sample" box: source file facts and its detected key, tempo (BPM, ÷2 / ×2), the clip's source Start/End, and the
     first downbeat ("Set 1.1.1" + nudge). */
 class SampleBox : public PropertyBox
 {
@@ -109,13 +110,16 @@ private:
     /** Set the clip's source tempo and bar 1 (the project grid for the first source). */
     void setSourceGrid(std::optional<double> bpm, std::optional<double> firstBeatSeconds);
     void nudgeFirstBeat(double direction);
+    /** Places the key chip at the right of the file row and gives the file name the rest. */
+    void layoutFileRow();
     void wrapInGesture(NumberBox&, const juce::String& name);
 
     model::Edit& edit;
     std::optional<juce::Uuid> clipId;
 
     juce::String fileName, infoText;
-    juce::Rectangle<int> fileRow, infoRow, bpmCaption, startCaption, endCaption;
+    KeyChip keyChip;
+    juce::Rectangle<int> fileRow, fileNameArea, infoRow, bpmCaption, startCaption, endCaption;
 
     NumberBox bpmBox, startBox, endBox;
     juce::TextButton halveButton, doubleButton, setFirstBeatButton, nudgeLeftButton, nudgeRightButton;

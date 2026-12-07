@@ -78,7 +78,7 @@ void OverviewHeader::timerCallback()
     {
         elapsedText = std::move(elapsed);
         remainingText = std::move(remaining);
-        repaint(titleRow());
+        repaint(timesArea);
     }
 }
 
@@ -89,7 +89,7 @@ juce::Rectangle<int> OverviewHeader::titleRow() const
 
 juce::String OverviewHeader::getTooltip()
 {
-    if (titleRow().contains(getMouseXYRelative()) && elapsedText.isNotEmpty())
+    if (timesArea.contains(getMouseXYRelative()) && elapsedText.isNotEmpty())
         return "Time played and time left in the whole mix, from the playhead to the end of the last clip";
     return {};
 }
@@ -111,22 +111,40 @@ void OverviewHeader::paint(juce::Graphics& g)
     if (elapsedText.isEmpty())
         return;
 
-    // Right-aligned: played, then what's left, dimmer, so the two read as a pair.
     const auto font = theme::monoFont(theme::overviewTimeFontHeight);
+    g.setFont(font);
+    if (timesOnOwnRow)
+    {
+        // Under "Mix": played on the left, what's left on the right (dimmer), like a DJ deck.
+        g.setColour(theme::text);
+        g.drawText(elapsedText, timesArea, juce::Justification::centredLeft, false);
+        g.setColour(theme::textDim);
+        g.drawText(remainingText, timesArea, juce::Justification::centredRight, false);
+        return;
+    }
+
+    // Too short for a row of their own: right-aligned beside "Mix", played then what's left.
     const auto widthOf = [&font](const juce::String& text)
     { return juce::roundToInt(std::ceil(juce::GlyphArrangement::getStringWidth(font, text))) + 1; };
-    g.setFont(font);
+    auto area = timesArea;
     g.setColour(theme::textDim);
-    g.drawText(remainingText, row.removeFromRight(widthOf(remainingText)), juce::Justification::centredRight, false);
-    row.removeFromRight(theme::overviewHeaderPadding * 2);
+    g.drawText(remainingText, area.removeFromRight(widthOf(remainingText)), juce::Justification::centredRight, false);
+    area.removeFromRight(theme::overviewHeaderPadding * 2);
     g.setColour(theme::text);
-    g.drawText(elapsedText, row.removeFromRight(widthOf(elapsedText)), juce::Justification::centredRight, false);
+    g.drawText(elapsedText, area.removeFromRight(widthOf(elapsedText)), juce::Justification::centredRight, false);
 }
 
 void OverviewHeader::resized()
 {
     auto r = getLocalBounds().reduced(theme::overviewHeaderPadding);
-    r.removeFromTop(theme::overviewHeaderRow + theme::overviewHeaderPadding);
+    const auto title = r.removeFromTop(theme::overviewHeaderRow);
+
+    // The times get their own row under "Mix" when the box is tall enough for it and the buttons.
+    timesOnOwnRow =
+        r.getHeight() >= theme::overviewTimeRow + 2 * theme::overviewHeaderPadding + theme::overviewHeaderRow;
+    timesArea = timesOnOwnRow ? r.removeFromTop(theme::overviewTimeRow) : title;
+
+    r.removeFromTop(theme::overviewHeaderPadding);
     auto row = r.removeFromTop(theme::overviewHeaderRow);
     const auto half = (row.getWidth() - theme::overviewHeaderPadding) / 2;
     wholeButton.setBounds(row.removeFromLeft(half));

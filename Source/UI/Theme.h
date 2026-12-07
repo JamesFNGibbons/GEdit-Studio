@@ -114,10 +114,11 @@ constexpr int minTrackHeight = 40;
 constexpr int mixerStripWidth = 78;
 constexpr int panelGap = 2;
 constexpr float overviewPhrase16LineWidth = 2.0f;
-constexpr int overviewHeight = 58;
+constexpr int overviewHeight = 72;       // tall enough for the header's times row
 constexpr int overviewHeaderPadding = 4; // the overview's header box above the track headers
 constexpr int overviewHeaderRow = 20;
-constexpr float overviewTimeFontHeight = 11.0f; // played / left times in the overview header
+constexpr float overviewTimeFontHeight = 12.5f; // played / left times in the overview header
+constexpr int overviewTimeRow = 16;             // their row under "Mix"
 constexpr int overviewTimeRefreshHz = 15;
 constexpr float cornerRadius = 2.0f;
 
@@ -161,6 +162,22 @@ constexpr int comingSoonButtonHeight = 26;
 
 // --- Settings window -----------------------------------------------------------------------------
 // UI/Settings/SettingsWindow: a sidebar of pages on the left, the selected page on the right.
+inline const juce::Colour stemsBackground{0xff1a1c20};
+inline const juce::Colour stemsCard{0xff23262b};        // the source card and option groups
+inline const juce::Colour stemsCardOutline{0xff30343a}; // their 1px border
+inline const juce::Colour stemsError{0xffff6b5e};       // the status line when something failed
+constexpr int stemsPanelWidth = 520;                    // the column of controls, centred
+constexpr int stemsPadding = 16;
+constexpr int stemsSourceCardHeight = 64;
+constexpr int stemsRowHeight = 28;      // a quality segment or a stem checkbox
+constexpr int stemsSeparateHeight = 40; // the Separate button
+constexpr int stemsProgressHeight = 14;
+constexpr int stemsCancelWidth = 84;
+constexpr float stemsTitleHeight = 24.0f;
+constexpr float stemsLabelHeight = 10.5f; // the small capitals over each group
+constexpr float stemsTextHeight = 13.0f;
+constexpr float stemsHintHeight = 11.5f;
+
 inline const juce::Colour settingsSidebar{0xff1b1d21};
 inline const juce::Colour settingsSidebarHover{0x0fffffff};
 inline const juce::Colour settingsSidebarSelected{0x26ffa53d}; // accent, faint
@@ -228,6 +245,22 @@ constexpr int modelsDiskBarHeight = 8;
 constexpr int modelsButtonWidth = 86;
 constexpr int modelsButtonHeight = 24;
 constexpr int modelsStatusWidth = 92;
+
+// --- Musical key ---------------------------------------------------------------------------------
+// The key chip (UI/Widgets/KeyChip) in the clip detail and the track headers. Each Camelot number
+// has its own hue going round the wheel, as on DJ software, so compatible keys look alike.
+constexpr float keyChipFontHeight = 11.0f;
+constexpr int keyChipHeight = 15;
+constexpr int keyChipPadding = 5;        // text inset from the chip's sides
+constexpr int keyChipDotSize = 6;        // the Camelot-coloured dot before the text
+constexpr float keyChipDimAlpha = 0.45f; // a low-confidence key is drawn this faint
+
+/** The colour of Camelot number 1..12 (1A/1B share it). */
+inline juce::Colour camelotColour(int camelotNumber)
+{
+    const auto step = static_cast<float>((juce::jlimit(1, 12, camelotNumber) - 1) % 12);
+    return juce::Colour::fromHSV(step / 12.0f, 0.55f, 0.9f, 1.0f);
+}
 
 inline juce::Font font(float height = 13.0f, bool bold = false)
 {

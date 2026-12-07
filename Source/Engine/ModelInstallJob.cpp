@@ -22,6 +22,7 @@
 
 #include "Engine/ModelInstallJob.h"
 
+#include "AI/Separation/ModelCatalogue.h"
 #include "IO/Downloader.h"
 #include "IO/ModelStore.h"
 
@@ -31,7 +32,7 @@ namespace gedit::engine
 bool areModelsInstalled(const std::vector<ai::ModelInfo>& models, const io::ModelStore& store)
 {
     for (const auto& model : models)
-        if (!store.contains(model.fileName))
+        if (!ai::ModelCatalogue::isInstalled(model, store))
             return false;
     return true;
 }
@@ -116,7 +117,7 @@ juce::Result ModelInstallJob::run(core::JobContext& context)
         auto& progress = modelProgress[static_cast<size_t>(i)];
         currentModel.store(i);
 
-        if (store.contains(model.fileName))
+        if (ai::ModelCatalogue::isInstalled(model, store))
         {
             progress.store(1.0f);
             context.setProgress(getOverallProgress());

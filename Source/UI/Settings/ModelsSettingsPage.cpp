@@ -22,6 +22,7 @@
 
 #include "UI/Settings/ModelsSettingsPage.h"
 
+#include "AI/Separation/ModelCatalogue.h"
 #include "IO/ModelStore.h"
 #include "UI/Stems/ModelText.h"
 #include "UI/Theme.h"
@@ -360,9 +361,15 @@ void ModelsSettingsPage::refresh()
     for (auto& entry : entries)
     {
         const auto& fileName = entry.info.fileName;
-        entry.status = store->contains(fileName)
-                           ? Status::installed
-                           : (store->hasPartialDownload(fileName) ? Status::partial : Status::notInstalled);
+        // A catalogue model of the wrong size is an unfinished copy: it counts as partial.
+        const auto installed =
+            entry.inCatalogue ? ai::ModelCatalogue::isInstalled(entry.info, *store) : store->contains(fileName);
+        if (installed)
+            entry.status = Status::installed;
+        else if (store->hasPartialDownload(fileName) || store->contains(fileName))
+            entry.status = Status::partial;
+        else
+            entry.status = Status::notInstalled;
         entry.sizeOnDisk = store->getSizeOnDisk(fileName);
         entry.colour = palette[colourIndex % palette.size()];
         if (entry.sizeOnDisk > 0)

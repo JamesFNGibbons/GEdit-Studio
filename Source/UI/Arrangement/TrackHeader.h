@@ -26,6 +26,7 @@
 #include "Model/EditorState.h"
 #include "UI/Mixer/TrackMixControls.h"
 #include "UI/Widgets/ColourSwatch.h"
+#include "UI/Widgets/KeyChip.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -38,8 +39,8 @@ namespace gedit::ui
 {
 
 /** One track's header on the right of its lane (Ableton keeps them there): a title bar in the
-    track colour with a colour swatch and the name (double-click to rename), then the track
-    activator, Solo, volume and pan, and a small meter.
+    track colour with a colour swatch, the name (double-click to rename) and the Camelot key of the
+    track's file when it has one, then the track activator, Solo, volume and pan, and a small meter.
 
     Click selects the track (Shift/Cmd adds to the selection), right-click opens the track menu,
     and dragging the header up or down reorders tracks (reported through onReorderDrag /
@@ -76,6 +77,8 @@ private:
     TrackMixControls mix;
     ColourSwatch swatch;
     juce::Label name;
+    /** The key of the file the track plays, if all its clips come from one file with a known key. */
+    KeyChip keyChip{KeyChip::Style::compact};
     juce::Colour colour;
     bool selected = false;
     bool reordering = false;

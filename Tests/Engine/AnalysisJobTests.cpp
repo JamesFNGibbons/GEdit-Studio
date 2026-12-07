@@ -27,6 +27,9 @@
 #include "../DSP/Analysis/SyntheticTracks.h"
 #include "../IO/Detail/TestHelpers.h"
 
+#include <algorithm>
+#include <vector>
+
 namespace gedit::engine
 {
 
@@ -54,7 +57,7 @@ public:
 
         beginTest("Decodes the file and finds tempo and bar 1");
         {
-            AnalysisJob job(formats, file);
+            AnalysisJob job(formats, nullptr, file);
             const auto result = job.getResult();
             core::JobContext context;
             const auto outcome = job.run(context);
@@ -62,15 +65,81 @@ public:
             expectWithinAbsoluteError(result->bpm, 124.0, 0.05);
             expectWithinAbsoluteError(result->firstBeatSeconds, spec.firstDownbeat(), 0.01);
             expectWithinAbsoluteError(context.getProgress(), 1.0, 1e-9);
+            expect(!job.wasFromCache());
+        }
+
+        beginTest("A cache miss analyses with real progress and saves; a hit returns the same result without decoding");
+        {
+            const io::AnalysisCache cache(dir.getChild("Analysis"));
+
+            AnalysisJob cold(formats, &cache, file);
+            std::vector<double> coldProgress;
+            core::JobContext coldContext([&] { coldProgress.push_back(coldContext.getProgress()); });
+            const auto coldStart = juce::Time::getMillisecondCounterHiRes();
+            expect(cold.run(coldContext).wasOk());
+            const auto coldMs = juce::Time::getMillisecondCounterHiRes() - coldStart;
+            expect(!cold.wasFromCache());
+            expect(cache.getFileFor(*io::ContentHash::ofFile(file)).existsAsFile());
+
+            expect(std::is_sorted(coldProgress.begin(), coldProgress.end()), "progress went backwards");
+            const auto countIn = [&coldProgress](double low, double high)
+            {
+                return std::count_if(coldProgress.begin(), coldProgress.end(),
+                                     [low, high](double p) { return p > low && p < high; });
+            };
+            expect(countIn(0.0, 0.4) >= 2, "expected decoding progress below 0.4");
+            expect(countIn(0.4, 1.0) >= 10, "expected the analyser's own progress between 0.4 and 1");
+            expectWithinAbsoluteError(coldContext.getProgress(), 1.0, 1e-9);
+
+            // A copy under another name has the same content, so it hits.
+            const auto copy = dir.getChild("renamed copy.wav");
+            expect(file.copyFileTo(copy));
+            AnalysisJob warm(formats, &cache, copy);
+            std::vector<double> warmProgress;
+            core::JobContext warmContext([&] { warmProgress.push_back(warmContext.getProgress()); });
+            const auto warmStart = juce::Time::getMillisecondCounterHiRes();
+            expect(warm.run(warmContext).wasOk());
+            const auto warmMs = juce::Time::getMillisecondCounterHiRes() - warmStart;
+            expect(warm.wasFromCache());
+            logMessage("  cold analysis " + juce::String(coldMs, 1) + " ms, cache hit " + juce::String(warmMs, 1) +
+                       " ms");
+
+            // No decoding or analysis progress: straight to done.
+            expect(std::none_of(warmProgress.begin(), warmProgress.end(), [](double p) { return p > 0.0 && p < 1.0; }));
+            expectWithinAbsoluteError(warmContext.getProgress(), 1.0, 1e-9);
+
+            const auto& a = *cold.getResult();
+            const auto& b = *warm.getResult();
+            JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // a cached result must be identical
+            expect(a.bpm == b.bpm && a.tempoConfidence == b.tempoConfidence);
+            expect(a.firstBeatSeconds == b.firstBeatSeconds && a.beatTimes == b.beatTimes);
+            expect(a.downbeatFromAccents == b.downbeatFromAccents && a.downbeatConfidence == b.downbeatConfidence);
+            expect(a.audioStartSeconds == b.audioStartSeconds);
+            expect(a.key == b.key && a.keyConfidence == b.keyConfidence);
+            expect(a.tempoCandidates.size() == b.tempoCandidates.size());
+            JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+
+            // Other options miss the cache and are analysed afresh.
+            dsp::analysis::AnalysisOptions noKey;
+            noKey.detectKey = false;
+            AnalysisJob other(formats, &cache, file, noKey);
+            core::JobContext otherContext;
+            expect(other.run(otherContext).wasOk());
+            expect(!other.wasFromCache());
+            expect(!other.getResult()->key.has_value());
         }
 
         beginTest("A missing file fails with the decoder's message; cancelling is reported as such");
         {
-            AnalysisJob missing(formats, dir.getChild("nope.wav"));
-            core::JobContext context;
-            expect(missing.run(context).failed());
+            const io::AnalysisCache cache(dir.getChild("Analysis"));
+            for (const auto* c : {static_cast<const io::AnalysisCache*>(nullptr), &cache})
+            {
+                AnalysisJob missing(formats, c, dir.getChild("nope.wav"));
+                core::JobContext context;
+                expect(missing.run(context).failed());
+            }
 
-            AnalysisJob cancelled(formats, file);
+            AnalysisJob cancelled(formats, nullptr, file);
             core::JobContext cancelledContext;
             cancelledContext.cancel();
             expect(core::Job::isCancelledResult(cancelled.run(cancelledContext)));

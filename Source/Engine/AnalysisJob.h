@@ -24,6 +24,7 @@
 
 #include "Core/Jobs/Job.h"
 #include "DSP/Analysis/TrackAnalyser.h"
+#include "IO/Analysis/AnalysisCache.h"
 #include "IO/AudioFormats.h"
 
 #include <juce_core/juce_core.h>
@@ -33,16 +34,23 @@
 namespace gedit::engine
 {
 
-/** Background job: decode an audio file and detect its tempo, beat grid and key.
+/** Background job: detect an audio file's tempo, beat grid and key, from the analysis cache if it has them.
 
     Run it on the app's core::JobQueue. Keep getResult() before handing the job to the queue and
-    read it in the completion callback once the job has succeeded. The file is decoded at its own
-    sample rate; the decoded audio is freed as soon as the analysis is done. */
+    read it in the completion callback once the job has succeeded.
+
+    With a cache, the file's content hash is computed on the worker and the cache is checked first: a hit
+    finishes at once without decoding. On a miss the file is decoded at its own sample rate (progress 0 to
+    0.4), analysed (0.4 to 1.0, following the analyser's own progress) and the result is saved to the cache.
+    The decoded audio is freed as soon as the analysis is done. */
 class AnalysisJob : public core::Job
 {
 public:
-    AnalysisJob(io::AudioFormats& formats, juce::File file, dsp::analysis::AnalysisOptions options = {});
+    /** `cache` may be nullptr (always analyse); it must outlive the job. Any thread. */
+    AnalysisJob(io::AudioFormats& formats, const io::AnalysisCache* cache, juce::File file,
+                dsp::analysis::AnalysisOptions options = {});
 
+    /** Worker thread. */
     juce::Result run(core::JobContext& context) override;
 
     /** The file being analysed. Any thread. */
@@ -51,11 +59,19 @@ public:
     /** Filled in when run() succeeds. Read it on the message thread after completion. */
     std::shared_ptr<const dsp::analysis::TrackAnalysis> getResult() const noexcept { return result; }
 
+    /** True once run() has succeeded with a result from the cache. Read it after completion. */
+    bool wasFromCache() const noexcept { return fromCache; }
+
 private:
+    /** Decodes and analyses the file (the cache-miss path). Worker thread. */
+    juce::Result analyse(core::JobContext& context, dsp::analysis::TrackAnalysis& analysis) const;
+
     io::AudioFormats& formats;
+    const io::AnalysisCache* cache;
     juce::File file;
     dsp::analysis::AnalysisOptions options;
     std::shared_ptr<dsp::analysis::TrackAnalysis> result = std::make_shared<dsp::analysis::TrackAnalysis>();
+    bool fromCache = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AnalysisJob)
 };

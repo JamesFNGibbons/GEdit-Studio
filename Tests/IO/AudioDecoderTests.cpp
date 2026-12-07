@@ -119,6 +119,31 @@ public:
             expectLessThan(worst, 0.02f);
         }
 
+        beginTest("High-quality resampling 48k to 44.1k matches an ideal sine to float precision");
+        {
+            TestDirectory dir;
+            const auto file = dir.getChild("sine48.wav");
+            constexpr double frequency = 1000.0;
+            writeFile(file, makeSines({frequency, frequency}, 24000, 48000.0), 48000.0); // 0.5 s
+
+            DecodedAudio out;
+            const auto result = decoder.decode(file, 44100.0, out, nullptr, {}, ResampleQuality::high);
+            expect(result.wasOk(), result.getErrorMessage());
+            expectWithinAbsoluteError(out.sampleRate, 44100.0, 1.0e-9);
+            expectEquals(out.buffer.getNumSamples(), 22050);
+
+            // The sinc resampler has no latency to round, so away from the edges (where the file's
+            // abrupt start and end ring) it lands on the ideal sine almost exactly.
+            const auto ideal = makeSines({frequency}, 22050, 44100.0);
+            float worst = 0.0f;
+            for (int i = 500; i < 21550; ++i)
+                worst = juce::jmax(worst, std::abs(out.buffer.getSample(1, i) - ideal.getSample(0, i)));
+            expectLessThan(worst, 1.0e-5f);
+
+            const std::atomic<bool> cancel{true};
+            expect(decoder.decode(file, 44100.0, out, &cancel, {}, ResampleQuality::high).failed());
+        }
+
         beginTest("The sound starts at the first sample within 60 dB of the peak, at any decode rate");
         {
             TestDirectory dir;

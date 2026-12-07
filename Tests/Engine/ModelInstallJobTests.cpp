@@ -74,7 +74,11 @@ public:
             const io::ModelStore store(dir.getChild("Models"));
             const std::vector<ai::ModelInfo> models{makeModel(dir, "a", 30'000, 1), makeModel(dir, "b", 90'000, 2),
                                                     makeModel(dir, "c", 10, 3)};
-            expect(store.write("b.onnx", makeBytes(5, 9)).wasOk()); // "installed" already: left alone
+            // "b" is installed already (the right size, so it counts) and is left alone; "c" is there
+            // but the wrong size, so it is downloaded again.
+            const auto installedB = makeBytes(90'000, 9);
+            expect(store.write("b.onnx", installedB).wasOk());
+            expect(store.write("c.onnx", makeBytes(3, 9)).wasOk());
             expect(!areModelsInstalled(models, store));
             expect(areModelsInstalled({}, store));
 
@@ -84,7 +88,10 @@ public:
             const auto result = job.run(context);
             expect(result.wasOk(), result.getErrorMessage());
             expect(areModelsInstalled(models, store));
-            expectEquals(store.getFile("b.onnx").getSize(), juce::int64{5});
+            juce::MemoryBlock b;
+            expect(store.read("b.onnx", b).wasOk());
+            expect(b == installedB);
+            expectEquals(store.getFile("c.onnx").getSize(), juce::int64{10});
             expectEquals(store.getFile("a.onnx").getSize(), juce::int64{30'000});
             for (int i = 0; i < 3; ++i)
                 expectEquals(job.getModelProgress(i), 1.0f);

@@ -43,7 +43,8 @@ namespace gedit::ui
 {
 
 /** The box above the track headers, beside the overview strip: names the strip, shows how much of the
-    mix has played and how much is left (from the playhead to the end of the last clip), and switches
+    mix has played and how much is left (from the playhead to the end of the last clip) on a row under
+    the name (beside it when the box is too short), and switches
     the strip between showing the whole mix and following the arrangement's zoom. The times are polled
     from the engine a few times a second. Owned by the main component; the edit and engine must outlive
     it. Message thread only. */
@@ -75,6 +76,8 @@ private:
     const engine::AudioEngine& engine;
     ToggleTextButton wholeButton, followButton;
     juce::String elapsedText, remainingText;
+    juce::Rectangle<int> timesArea; // their own row under "Mix", or the title row when space is short
+    bool timesOnOwnRow = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OverviewHeader)
 };

@@ -1,0 +1,126 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#pragma once
+
+#include "AI/Stems.h"
+#include "Core/Jobs/Job.h"
+
+#include <juce_core/juce_core.h>
+
+#include <functional>
+#include <memory>
+#include <vector>
+
+namespace gedit::ai
+{
+class Separator;
+}
+
+namespace gedit::engine
+{
+
+/** What to separate. An empty `stems` means vocals and instrumental. */
+struct StemSeparationRequest
+{
+    juce::File audioFile;
+    ai::StemQuality quality = ai::StemQuality::ultra;
+    std::vector<ai::Stem> stems;
+};
+
+/** One separated stem: a float32 WAV at the source's sample rate and length, sample-aligned with it. */
+struct SeparatedStem
+{
+    ai::Stem stem;
+    juce::File file;
+};
+
+/** How a separation ended. On failure (or cancellation, core::Job::isCancelledResult()) `stems` is
+    empty. */
+struct StemSeparationResult
+{
+    juce::Result result = juce::Result::ok();
+    std::vector<SeparatedStem> stems;
+};
+
+/** Where stems are cached and which separator makes them. The defaults are the app's; tests replace
+    them. */
+struct StemSeparationOptions
+{
+    /** Creates the separator for a quality. Empty: the ai::ModelCatalogue model, read from the
+        default io::ModelStore, run on CoreML (CPU fallback). Worker thread. */
+    using SeparatorFactory = std::function<juce::Result(ai::StemQuality, std::unique_ptr<ai::Separator>&)>;
+
+    juce::File cacheFolder;         // empty: StemSeparationJob::getDefaultCacheFolder()
+    SeparatorFactory makeSeparator; // empty: the catalogue's model
+    juce::String modelId;           // cache key when makeSeparator is set; else the catalogue's id
+};
+
+/** Background job: split an audio file into stems (vocals and instrumental today) and write them as
+    float32 WAVs into the stem cache, "GEdit Studio Stems/<content hash>-<model id>/vocals.wav" ...
+    next to the other caches. A repeat run on the same audio and model reuses the cached files.
+
+    The file is decoded at its own rate, resampled to the model's rate (44.1 kHz) with
+    dsp::SincResampler, separated, and the stems resampled back and cut to the source's exact length.
+    Vocals + instrumental equal the decoded source (to float rounding): the instrumental is computed
+    as source minus vocals at the source's rate.
+
+    Add it to the app's core::JobQueue; progress, status and cancel go through its JobContext.
+    `onFinished` is called exactly once, on the message thread, when run() ends (also on failure and
+    cancellation). */
+class StemSeparationJob final : public core::Job
+{
+public:
+    /** Any thread. */
+    StemSeparationJob(StemSeparationRequest, std::function<void(StemSeparationResult)> onFinished);
+
+    /** As above, with a different cache folder or separator (tests). Any thread. */
+    StemSeparationJob(StemSeparationRequest, std::function<void(StemSeparationResult)> onFinished,
+                      StemSeparationOptions options);
+
+    /** Does the work and posts the result to the message thread. Worker thread. */
+    juce::Result run(core::JobContext& context) override;
+
+    /** The work of run(), returning the result instead of posting it. Worker thread. */
+    static StemSeparationResult separate(const StemSeparationRequest& request, const StemSeparationOptions& options,
+                                         core::JobContext& context);
+
+    /** The default separator: the catalogue's first model for `quality`, read from the default
+        io::ModelStore, on CoreML with a CPU fallback. Fails if the model isn't installed. Worker
+        thread. */
+    static juce::Result makeCatalogueSeparator(ai::StemQuality quality, std::unique_ptr<ai::Separator>& separator);
+
+    /** "GEdit Studio Stems" next to the settings file. Any thread. */
+    static juce::File getDefaultCacheFolder();
+
+    /** File name of a stem in a cache folder: "vocals.wav". Any thread. */
+    static juce::String getStemFileName(ai::Stem stem);
+
+private:
+    StemSeparationRequest request;
+    std::function<void(StemSeparationResult)> onFinished;
+    StemSeparationOptions options;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StemSeparationJob)
+};
+
+} // namespace gedit::engine

@@ -176,6 +176,62 @@ public:
             expectEquals(e.getSources().size(), static_cast<size_t>(2));
         }
 
+        beginTest("Stems: tracks mirroring a track line up with it, below it, as one undo step");
+        {
+            Edit e;
+            const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            const auto mix = e.addTrackWithFile(tmp.getChildFile("mix.wav"), 60.0, BeatGrid(124.0, 0.4, 4));
+            const auto other = e.addTrackWithFile(tmp.getChildFile("fx.wav"), 10.0, BeatGrid(124.0, 0.0, 4));
+            const auto split = e.splitAt(16.0, {mix});
+            const auto right = split[0];
+            e.setClipGain(right, -4.5f);
+            e.setClipFade(right, FadeEdge::in, 0.25);
+            e.moveClip(right, 20.0); // a gap, then the right part
+            const auto before = e.getProjectState();
+            const auto originalClips = e.findTrack(mix)->clips;
+            const auto mixSource = *e.findSource(originalClips.front().sourceId);
+
+            const auto stems = e.addTracksMirroring(mix, {{"Vocals", tmp.getChildFile("vox.wav"), 60.0},
+                                                          {"Instrumental", tmp.getChildFile("inst.wav"), 60.0}});
+            expectEquals(stems.size(), static_cast<size_t>(2));
+            const auto& tracks = e.getTracks();
+            expectEquals(tracks.size(), static_cast<size_t>(4));
+            expect(tracks[0].id == mix);
+            expect(tracks[1].id == stems[0] && tracks[1].name == "Vocals");
+            expect(tracks[2].id == stems[1] && tracks[2].name == "Instrumental");
+            expect(tracks[3].id == other);
+
+            for (size_t t = 1; t <= 2; ++t)
+            {
+                const auto& clips = tracks[t].clips;
+                expectEquals(clips.size(), originalClips.size());
+                const auto* source = e.findSource(clips.front().sourceId);
+                expect(source != nullptr && source->id != mixSource.id);
+                expectNear(source->bpm, mixSource.bpm);
+                expectNear(source->firstBeatSeconds, mixSource.firstBeatSeconds);
+                for (size_t i = 0; i < clips.size(); ++i)
+                {
+                    const auto& a = originalClips[i];
+                    const auto& b = clips[i];
+                    expect(b.id != a.id && b.sourceId == source->id);
+                    expectNear(b.timelineStartBeats, a.timelineStartBeats);
+                    expectNear(b.sourceStartSeconds, a.sourceStartSeconds);
+                    expectNear(b.sourceEndSeconds, a.sourceEndSeconds);
+                    expectNear(e.getClipEndBeats(b), e.getClipEndBeats(a));
+                    expect(b.fadeIn == a.fadeIn && b.fadeOut == a.fadeOut);
+                    expectEquals(b.gainDb, a.gainDb);
+                }
+            }
+            expect(tracks[0].clips == originalClips); // the original is untouched
+
+            e.undo();
+            expect(e.getProjectState() == before); // one step
+            e.redo();
+            expectEquals(e.getTracks().size(), static_cast<size_t>(4));
+
+            expect(e.addTracksMirroring(juce::Uuid(), {{"Vocals", tmp.getChildFile("vox.wav"), 60.0}}).empty());
+        }
+
         beginTest("Multitrack: time edits apply to every track; clips move between tracks");
         {
             Edit e;
@@ -493,6 +549,50 @@ public:
             const auto& c = e.getTracks()[1].clips.front();
             expectNear(c.timelineStartBeats + (0.25 - c.sourceStartSeconds) / 0.5, 8.0); // still on bar 3
             expectNear(e.getBeatGrid().getFirstBeatSeconds(), 0.0); // the project grid is untouched
+        }
+
+        beginTest("A source's key is set undoably and touches nothing else");
+        {
+            Edit e;
+            load(e);
+            const auto sourceId = e.getSources()[0].id;
+            expect(!e.getSources()[0].key.has_value());
+            const auto before = e.getProjectState();
+
+            e.setSourceKey(sourceId, SourceKey{7, false}, 0.61234);
+            expect(e.getSources()[0].key == SourceKey{7, false});
+            expectNear(e.getSources()[0].keyConfidence, 0.612); // kept to three decimals
+            auto after = e.getProjectState();
+            after.sources[0].key.reset();
+            after.sources[0].keyConfidence = 0.0;
+            expect(after == before); // only the key changed
+
+            e.undo();
+            expect(e.getProjectState() == before);
+            e.redo();
+            expect(e.getSources()[0].key == SourceKey{7, false});
+
+            // Setting the same key again is no new undo step; clearing it is one.
+            e.setSourceKey(sourceId, SourceKey{7, false}, 0.61234);
+            e.undo();
+            expect(!e.getSources()[0].key.has_value());
+            e.redo();
+            e.setSourceKey(sourceId, std::nullopt, 0.9);
+            expect(!e.getSources()[0].key.has_value());
+            expectNear(e.getSources()[0].keyConfidence, 0.0);
+
+            // Detection sets the key in the same gesture as the grid: one undo step undoes both.
+            Edit g;
+            load(g);
+            const auto id = g.getSources()[0].id;
+            const auto start = g.getProjectState();
+            g.beginGesture("Detect Tempo and Key");
+            g.setSourceGrid(id, 124.0, 0.4);
+            g.setSourceKey(id, SourceKey{9, true}, 0.5);
+            g.endGesture();
+            expect(g.getSources()[0].key.has_value());
+            g.undo();
+            expect(g.getProjectState() == start);
         }
 
         beginTest("New source gives one full-length clip");
