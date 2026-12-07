@@ -106,6 +106,7 @@ public:
         std::vector<Source> sources;
         std::vector<Track> tracks;
         LoopRegion loop;
+        MasterMix master;
 
         bool operator==(const ProjectState&) const = default;
     };
@@ -169,6 +170,12 @@ public:
 
     /** True if a track should be heard, given every track's mute and solo state. */
     static bool isAudible(const Track& track, const std::vector<Track>& allTracks) noexcept;
+
+    // --- master -------------------------------------------------------------------------------
+    const MasterMix& getMaster() const noexcept { return state.master; }
+    /** Set the master volume (applied to the mix of every track), limited to the TrackMix volume
+        range. Undoable. */
+    void setMasterVolume(float volumeDb);
 
     // --- grid ---------------------------------------------------------------------------------
     const BeatGrid& getBeatGrid() const noexcept { return state.grid; }

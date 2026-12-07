@@ -80,7 +80,8 @@ ChannelStrip::ChannelStrip(model::Edit& e, model::EditorState& s) : edit(e), edi
     panKnob.setRange(-1.0, 1.0, 0.01);
     panKnob.setDoubleClickReturnValue(true, 0.0);
     panKnob.setColour(juce::Slider::rotarySliderFillColourId, theme::accent);
-    panKnob.setColour(juce::Slider::rotarySliderOutlineColourId, theme::control);
+    // Darker than both the strip and its selected fill, so the knob's track shows on either.
+    panKnob.setColour(juce::Slider::rotarySliderOutlineColourId, theme::background);
     panKnob.setTooltip("Track pan: drag to change, double-click to centre");
     panKnob.onValueChange = [this] { edit.setTrackPan(mix.getTrackId(), static_cast<float>(panKnob.getValue())); };
     panKnob.onDragStart = [this] { edit.beginGesture("Track Pan"); };

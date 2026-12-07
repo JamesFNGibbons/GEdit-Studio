@@ -394,6 +394,82 @@ public:
             expectWithinAbsoluteError(r.buffer.getSample(0, 0), g * src(0), 1.0e-6f);
         }
 
+        beginTest("Master volume scales the mix but not the track meters or the metronome");
+        {
+            const int n = 200;
+            const auto tracks = std::vector<model::Track>{track({clip(0.0, 10.0, 0.0, 0.0f, 0)}, -6.0f),
+                                                          track({clip(0.0, 10.0, 0.0, 0.0f, 1)})};
+            const auto master = [&](float db)
+            { return ArrangementSnapshot::create(sourcesModel(), tracks, model::BeatGrid(120.0), {}, {db}); };
+
+            const auto unity = snapTracks(tracks);
+            expectEquals(unity->masterGain, 1.0f);
+
+            // The engine and export take the edit's master volume through fromEdit.
+            model::Edit edit;
+            edit.setMasterVolume(-6.0f);
+            expectWithinAbsoluteError(ArrangementSnapshot::fromEdit(edit)->masterGain,
+                                      juce::Decibels::decibelsToGain(-6.0f), 1.0e-7f);
+
+            const auto down = master(-12.0f);
+            const auto m = juce::Decibels::decibelsToGain(-12.0f);
+            const auto g = juce::Decibels::decibelsToGain(-6.0f);
+            expectWithinAbsoluteError(down->masterGain, m, 1.0e-7f);
+
+            RenderScratch scratch;
+            scratch.prepare(n, 2);
+            const auto r = render(*down, both, scratch, 4.0, n);
+            for (int i : {0, 100, 199})
+                expectSample(r.buffer, i, m * (g + 2.0f) * at(i));
+            // Track meters are pre-master.
+            expectWithinAbsoluteError(scratch.tracks[0].peak[0], g * at(n - 1), 1.0e-6f);
+            expectWithinAbsoluteError(scratch.tracks[1].peak[0], 2.0f * at(n - 1), 1.0e-6f);
+
+            // At the minimum the output is silent, but the tracks are still metered.
+            const auto off = master(model::TrackMix::minVolumeDb);
+            expectEquals(off->masterGain, 0.0f);
+            RenderScratch offScratch;
+            offScratch.prepare(n, 2);
+            const auto silent = render(*off, both, offScratch, 4.0, n);
+            expectEquals(silent.buffer.getMagnitude(0, n), 0.0f);
+            expect(offScratch.tracks[1].peak[0] > 0.0f);
+
+            // The metronome isn't affected.
+            const auto click = master(model::TrackMix::minVolumeDb);
+            RenderScratch clickScratch;
+            clickScratch.prepare(n, 2);
+            const auto clicks = render(*click, both, clickScratch, 0.0, n, true);
+            expect(clicks.buffer.getMagnitude(0, n) > 0.0f);
+        }
+
+        beginTest("Master volume changes ramp across a block instead of stepping");
+        {
+            const int n = 1000;
+            const auto tracks = std::vector<model::Track>{track({clip(0.0, 10.0, 0.0)})};
+            const auto loud = snapTracks(tracks);
+            const auto off = ArrangementSnapshot::create(sourcesModel(), tracks, model::BeatGrid(120.0), {},
+                                                         {model::TrackMix::minVolumeDb});
+            RenderScratch scratch;
+            scratch.prepare(n, 1);
+
+            auto r = render(*loud, both, scratch, 4.0, n);
+            expectSample(r.buffer, n - 1, at(n - 1));
+
+            const auto from = 4.0 + n / samplesPerBeat;
+            const auto src = [&](int i) { return ramp(4.0 * samplesPerBeat + n + i); };
+            r = render(*off, both, scratch, from, n);
+            expectWithinAbsoluteError(r.buffer.getSample(0, 0), src(0), 0.01f * src(0));
+            expectWithinAbsoluteError(r.buffer.getSample(0, n / 2), 0.5f * src(n / 2), 0.01f * src(n / 2));
+            expect(std::abs(r.buffer.getSample(0, n - 1)) < 0.002f * src(n - 1));
+            r = render(*off, both, scratch, from + n / samplesPerBeat, n);
+            expectEquals(r.buffer.getMagnitude(0, n), 0.0f);
+
+            // Back up: fades in from silence.
+            r = render(*loud, both, scratch, from, n);
+            expect(std::abs(r.buffer.getSample(0, 0)) < 0.002f * src(0));
+            expectWithinAbsoluteError(r.buffer.getSample(0, n - 1), src(n - 1), 0.01f * src(n - 1));
+        }
+
         beginTest("Each track's post-fader peak is measured");
         {
             const int n = 200;

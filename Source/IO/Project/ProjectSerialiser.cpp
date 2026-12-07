@@ -132,6 +132,10 @@ juce::var ProjectSerialiser::toJson(const model::Edit::ProjectState& project, co
     set(loop, "endBeats", project.loop.range.end);
     set(loop, "enabled", project.loop.enabled);
     set(root, "loop", loop);
+
+    auto master = makeObject();
+    set(master, "volumeDb", static_cast<double>(project.master.volumeDb));
+    set(root, "master", master);
     return root;
 }
 
@@ -268,6 +272,10 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
         return damaged(projectFile, "invalid loop");
     project.loop.range = {*loopStart, *loopEnd};
     project.loop.enabled = static_cast<bool>(loop["enabled"]);
+
+    // Optional (older files have no master): 0 dB.
+    project.master.volumeDb = juce::jlimit(model::TrackMix::minVolumeDb, model::TrackMix::maxVolumeDb,
+                                           static_cast<float>(number(copy["master"], "volumeDb").value_or(0.0)));
 
     const auto* tracks = copy["tracks"].getArray();
     if (tracks == nullptr)

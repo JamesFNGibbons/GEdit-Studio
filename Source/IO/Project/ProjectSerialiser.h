@@ -53,6 +53,8 @@ struct ProjectLoadReport
       relative to the project file are stored. On load the relative path wins, so a project folder
       can be moved or shared together with its audio.
     - Tracks hold their mixer settings and clips; clips refer to sources by id.
+    - `master` holds the master channel's settings (`volumeDb`). It is optional: files saved before
+      it existed load at 0 dB, so adding it didn't need a new version.
     - Everything is stored as plain numbers and strings, so the files diff well in version control.
 
     Version history: 1 = one source and one list of clips; 2 = sources and tracks.
