@@ -67,6 +67,19 @@ double forEachSegment(const ArrangementSnapshot& snapshot, double t, int numSamp
     return t;
 }
 
+dsp::FadeShape toShape(model::FadeCurve curve) noexcept
+{
+    return curve == model::FadeCurve::equalPower ? dsp::FadeShape::equalPower : dsp::FadeShape::linear;
+}
+
+/** A region edge's fade: the given one, or the linear anti-click fade if it is shorter than that. */
+void setFade(double& seconds, dsp::FadeShape& shape, double wantedSeconds, dsp::FadeShape wantedShape) noexcept
+{
+    const bool tooShort = wantedSeconds < antiClickFadeSeconds;
+    seconds = tooShort ? antiClickFadeSeconds : wantedSeconds;
+    shape = tooShort ? dsp::FadeShape::linear : wantedShape;
+}
+
 /** The RenderScratch::tracks entry a snapshot track uses, or -1. */
 int slotFor(size_t trackIndex, const ArrangementRenderer::Options& options, const RenderScratch& scratch) noexcept
 {
@@ -123,6 +136,7 @@ ArrangementSnapshot::create(const std::vector<model::Source>& sources, const std
                 return static_cast<int>(i);
         return -1;
     };
+    const auto sourceLengthOf = [&](int index) { return sources[static_cast<size_t>(index)].lengthSeconds; };
 
     s->tracks.reserve(tracks.size());
     for (const auto& t : tracks)
@@ -133,6 +147,8 @@ ArrangementSnapshot::create(const std::vector<model::Source>& sources, const std
         track.pan = juce::jlimit(-1.0f, 1.0f, t.mix.pan);
         track.audible = model::Edit::isAudible(t, tracks);
         track.regions.reserve(t.clips.size());
+        std::vector<const model::Clip*> regionClips; // the clip each region plays
+        regionClips.reserve(t.clips.size());
 
         for (const auto& c : t.clips)
         {
@@ -146,26 +162,53 @@ ArrangementSnapshot::create(const std::vector<model::Source>& sources, const std
             r.sourceEndSeconds = c.sourceEndSeconds;
             r.timelineStartSeconds = c.timelineStartBeats * s->secondsPerBeat;
             r.gain = juce::Decibels::decibelsToGain(c.gainDb, -100.0f);
+            setFade(r.fadeInSeconds, r.fadeInShape, c.fadeIn.seconds, toShape(c.fadeIn.curve));
+            setFade(r.fadeOutSeconds, r.fadeOutShape, c.fadeOut.seconds, toShape(c.fadeOut.curve));
             track.regions.push_back(r);
+            regionClips.push_back(&c);
         }
 
-        // Two clips that butt up against each other on the timeline and continue the same audio at
-        // the same gain (e.g. an untouched split) play as one: no fades between them, so the split is
-        // silent.
         constexpr double tolerance = 1.0e-7;
         for (size_t i = 1; i < track.regions.size(); ++i)
         {
             auto& prev = track.regions[i - 1];
             auto& cur = track.regions[i];
-            const bool seamless = prev.sourceIndex == cur.sourceIndex &&
-                                  std::abs(prev.getEndSeconds() - cur.timelineStartSeconds) < tolerance &&
-                                  std::abs(prev.sourceEndSeconds - cur.sourceStartSeconds) < tolerance &&
-                                  juce::approximatelyEqual(prev.gain, cur.gain);
-            if (seamless)
+            if (std::abs(prev.getEndSeconds() - cur.timelineStartSeconds) >= tolerance)
+                continue; // a gap: each edge keeps its own fade
+
+            const auto& prevClip = *regionClips[i - 1];
+            const auto& curClip = *regionClips[i];
+            const auto outgoing = prevClip.fadeOut.seconds; // inside prev, before the boundary
+            const auto incoming = curClip.fadeIn.seconds;   // inside cur, after the boundary
+
+            if (outgoing <= 0.0 && incoming <= 0.0)
             {
-                prev.fadeOut = false;
-                cur.fadeIn = false;
+                // Two clips that continue the same audio at the same gain (e.g. an untouched split)
+                // play as one: no fades between them, so the split is silent.
+                const bool seamless = prev.sourceIndex == cur.sourceIndex &&
+                                      std::abs(prev.sourceEndSeconds - cur.sourceStartSeconds) < tolerance &&
+                                      juce::approximatelyEqual(prev.gain, cur.gain);
+                if (seamless)
+                {
+                    prev.fadeOutSeconds = 0.0;
+                    cur.fadeInSeconds = 0.0;
+                }
+                continue;
             }
+
+            // A crossfade (see the class comment): each side plays on into the other from the audio
+            // its source has beyond the clip's edge.
+            const auto shape = toShape(incoming >= outgoing ? curClip.fadeIn.curve : prevClip.fadeOut.curve);
+            const auto tail = juce::jmax(0.0, sourceLengthOf(prev.sourceIndex) - prev.sourceEndSeconds);
+            const auto head = juce::jmax(0.0, cur.sourceStartSeconds);
+            const auto after = juce::jmin(incoming, tail);
+            const auto before = juce::jmin(outgoing, head);
+
+            prev.sourceEndSeconds += after;
+            setFade(prev.fadeOutSeconds, prev.fadeOutShape, outgoing + after, shape);
+            cur.sourceStartSeconds -= before;
+            cur.timelineStartSeconds -= before;
+            setFade(cur.fadeInSeconds, cur.fadeInShape, before + incoming, shape);
         }
 
         s->tracks.push_back(std::move(track));
@@ -309,7 +352,6 @@ void ArrangementRenderer::renderRegions(const ArrangementSnapshot::Track& track,
 {
     const auto sr = sampleRate;
     const auto t1 = t0 + numSamples;
-    const auto fadeLen = fadeSeconds * sr;
 
     for (const auto& r : track.regions)
     {
@@ -336,17 +378,21 @@ void ArrangementRenderer::renderRegions(const ArrangementSnapshot::Track& track,
         const int i0 = juce::jmax(0, static_cast<int>(std::ceil(cs - t0)));
         const int i1 = juce::jmin(numSamples, static_cast<int>(std::ceil(ce - t0)));
         const auto srcBase = r.sourceStartSeconds * source->sampleRate;
+        const auto fadeInLen = r.fadeInSeconds * sr;
+        const auto fadeOutLen = r.fadeOutSeconds * sr;
 
         for (int i = i0; i < i1; ++i)
         {
             const auto T = t0 + i;
             const auto d = T - cs; // output samples into the clip
 
+            // The fade-out is measured back from the region's end, mirroring the fade-in, so the two
+            // sides of a crossfade (which share the same stretch) are exact complements.
             auto g = r.gain;
-            if (r.fadeIn && d < fadeLen)
-                g *= static_cast<float>(d / fadeLen);
-            if (r.fadeOut && ce - T < fadeLen)
-                g *= static_cast<float>((ce - T) / fadeLen);
+            if (d < fadeInLen)
+                g *= dsp::fadeGainAt(r.fadeInShape, d, fadeInLen);
+            if (ce - T < fadeOutLen)
+                g *= dsp::fadeGainAt(r.fadeOutShape, ce - T, fadeOutLen);
 
             const auto pos = srcBase + d * rateRatio;
             const auto idx = static_cast<int>(std::floor(pos));

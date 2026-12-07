@@ -51,6 +51,12 @@ std::optional<double> number(const juce::var& object, const char* key)
 
 juce::var makeObject() { return juce::var(new juce::DynamicObject()); }
 
+/** How a fade curve is spelled in project files. */
+juce::String curveName(model::FadeCurve curve)
+{
+    return curve == model::FadeCurve::equalPower ? "equalPower" : "linear";
+}
+
 void set(juce::var& object, const juce::Identifier& key, const juce::var& value)
 {
     object.getDynamicObject()->setProperty(key, value);
@@ -67,7 +73,21 @@ juce::var clipToJson(const model::Clip& c)
     set(clip, "sourceEndSeconds", c.sourceEndSeconds);
     set(clip, "timelineStartBeats", c.timelineStartBeats);
     set(clip, "gainDb", static_cast<double>(c.gainDb));
+    set(clip, "fadeInSeconds", c.fadeIn.seconds);
+    set(clip, "fadeInCurve", curveName(c.fadeIn.curve));
+    set(clip, "fadeOutSeconds", c.fadeOut.seconds);
+    set(clip, "fadeOutCurve", curveName(c.fadeOut.curve));
     return clip;
+}
+
+/** A fade read from a clip's JSON. Both fields are optional (files from before fades have neither). */
+model::ClipFade fadeFromJson(const juce::var& clip, const char* secondsKey, const char* curveKey)
+{
+    model::ClipFade fade;
+    fade.seconds = juce::jmax(0.0, number(clip, secondsKey).value_or(0.0));
+    fade.curve = clip[curveKey].toString() == curveName(model::FadeCurve::equalPower) ? model::FadeCurve::equalPower
+                                                                                      : model::FadeCurve::linear;
+    return fade;
 }
 
 juce::Uuid uuidOrNew(const juce::var& v)
@@ -317,6 +337,9 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
             clip.sourceEndSeconds = *end;
             clip.timelineStartBeats = *position;
             clip.gainDb = static_cast<float>(number(c, "gainDb").value_or(0.0));
+            clip.fadeIn = fadeFromJson(c, "fadeInSeconds", "fadeInCurve");
+            clip.fadeOut = fadeFromJson(c, "fadeOutSeconds", "fadeOutCurve");
+            clip.clampFades();
             track.clips.push_back(clip);
         }
         project.tracks.push_back(track);
