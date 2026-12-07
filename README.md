@@ -1,13 +1,51 @@
 # GEdit Studio
 
-An open-source, Ableton-inspired editor for making quick DJ edits. Load a track, set its beat grid,
-chop it on the grid, and rearrange or cut sections to make shorter, mix-ready versions.
+An open-source workstation for **DJ edits, extended mixes, mashups and remixes**, and for **restoring older music**.
+It combines an Ableton-style arrangement view, DJ editing tools and a restoration suite, with AI stem separation,
+restoration and mastering planned. It is not a full DAW: it aims to be the best tool for those jobs.
 
-Built with C++20 and [JUCE](https://juce.com).
+Built in C++20 with [JUCE](https://juce.com). Licensed GPL-3.0-or-later.
+
+| Create | Restore | Master |
+|---|---|---|
+| Edits, extended mixes, mashups, stems and remixes | Repair vinyl, tape, old MP3s and damaged recordings | Professional tone and loudness, without forcing one loudness on everything |
+
+Restore an old record, split it into stems, build the edit and master it, all in one workflow.
 
 ## Status
 
-Early but usable. The layout follows Ableton Live's arrangement workflow:
+GEdit Studio is in **v1.0 Foundation**: early, but usable for single-track DJ edits. Multitrack arrangement
+and a mixer view are in progress. [ROADMAP.md](ROADMAP.md) has the full plan, and the
+[project board](https://github.com/users/JamesFNGibbons/projects/3) shows what's being worked on.
+
+What works today:
+
+- **Arrangement editing** in the style of Ableton's arrangement view: a beat grid with quantise and snapping,
+  split, cut/copy/paste, duplicate, delete and insert time, trims, clip gain and colour, a loop region,
+  and full undo/redo
+- **Automatic tempo, downbeat and key detection** when you load a track (shown in Camelot notation too),
+  running in the background
+- **Project files** (`.gedit`) that find their audio again after a move, plus **autosave and crash recovery**
+- **Audio export** to WAV, AIFF or FLAC (16/24/32-bit float), for the whole arrangement, the loop or a selection
+- **Browser** with places, search and preview
+- **Playback engine** with sample-accurate looping, anti-click fades and a metronome
+
+### Release plan
+
+| Release | Focus |
+|---|---|
+| **v1.0 Foundation** | Multitrack arrangement, mixer, editing, project files, export, background jobs |
+| **v1.1 Tempo & Key** | Beat and key analysis, time stretching and pitch shifting |
+| **v1.2 Stems** | AI stem separation (vocals, drums, bass, instruments) |
+| **v1.3 Restore** | De-click, de-crackle, de-hiss, de-hum, de-clip, restoration presets, A/B |
+| **v1.4 Master** | Loudness metering, EQ, dynamics, limiter, mastering assistant |
+| **v2.0 DJ Production** | Extended intros and outros, loop extension, transitions, mashups, cue export |
+| **v2.1 Effects & Plugins** | Creative effects, device chains, automation, VST3, MIDI |
+| **v3.0 Library** | Music library, metadata, duplicates, quality checks, batch processing |
+
+## Using it
+
+The layout follows Ableton Live's arrangement view:
 
 - **Control bar**: tap tempo, tempo field (drag or type), ÷2/×2, metronome, quantise + grid size, bars.beats.16ths
   position, play/stop/loop, loop start/length, follow, CPU and output meter
@@ -86,11 +124,11 @@ listed before it:
 
 ```
 Source/
-  Core/     gedit::core    concurrency (LockFreePublisher), formatting, small utilities
-  Model/    gedit::model   Edit (undoable arrangement), Clip, BeatGrid, EditorState
-  DSP/      gedit::dsp     effect framework, effects and DSP primitives
-  IO/       gedit::io      decoding, writing/export, atomic file writes, app settings
-  Engine/   gedit::engine  AudioEngine (device, transport, preview) and ArrangementRenderer
+  Core/     gedit::core    background jobs, concurrency (LockFreePublisher), time formatting
+  Model/    gedit::model   Edit (undoable arrangement), Track, Clip, Source, BeatGrid, EditorState
+  DSP/      gedit::dsp     effect framework, effects, DSP primitives, tempo/beat/key analysis
+  IO/       gedit::io      decoding, export, project files, crash recovery, atomic writes, settings
+  Engine/   gedit::engine  AudioEngine (device, transport, preview), ArrangementRenderer, offline render, jobs
   UI/       gedit::ui      Theme, LookAndFeel, ControlBar, Arrangement/, Browser/, Detail/, Widgets/
   App/      gedit::app     entry point, main window, commands and menus
 Tests/<Layer>/             JUCE UnitTest suites, one file per class
@@ -102,7 +140,11 @@ threading and style.
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md) and the [project board](https://github.com/users/JamesFNGibbons/projects/3).
+[ROADMAP.md](ROADMAP.md) covers the vision, the releases, the engineering requirements and the technology choices.
+The work is tracked as [milestones](https://github.com/JamesFNGibbons/GEdit-Studio/milestones), one epic issue per
+system (label [`epic`](https://github.com/JamesFNGibbons/GEdit-Studio/labels/epic)) and the
+[project board](https://github.com/users/JamesFNGibbons/projects/3). Issues labelled
+[`good first issue`](https://github.com/JamesFNGibbons/GEdit-Studio/labels/good%20first%20issue) are a good place to start.
 
 ## Contributing
 

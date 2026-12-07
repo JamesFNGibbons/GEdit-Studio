@@ -36,13 +36,20 @@ Systems are built in order rather than all at once.
 
 ### Already in place
 
-- C++20, CMake and JUCE 9; layered architecture, coding standards, CI, GPL licensing.
-- Ableton-style arrangement for one track: beat grid with manual BPM/first beat, quantise and snapping, split,
-  delete, duplicate, insert/delete time, trims, clip gain, loop region, undo/redo, follow, zoom, resizable waveforms.
+- C++20, CMake and JUCE 9; layered architecture, coding standards, CI on macOS and Linux, GPL licensing.
+- Ableton-style arrangement: beat grid, quantise and snapping, split, cut/copy/paste, duplicate, delete/insert time,
+  trims, clip gain, loop region, undo/redo, follow, zoom, resizable waveforms.
+- Multitrack model and project format v2 (tracks, per-track volume, pan, mute and solo); the engine and UI
+  are in progress ([#13](https://github.com/JamesFNGibbons/GEdit-Studio/issues/13),
+  [#14](https://github.com/JamesFNGibbons/GEdit-Studio/issues/14),
+  [#97](https://github.com/JamesFNGibbons/GEdit-Studio/issues/97)).
+- `.gedit` project files with relinking, autosave and crash recovery.
+- Background job queue; automatic BPM, downbeat and key detection on load.
+- Offline rendering and an export dialog (WAV, AIFF, FLAC; whole arrangement, loop or selection).
 - Playback engine with lock-free arrangement snapshots, sample-accurate loop, anti-click fades, metronome.
 - File browser with places, search and preview.
-- Frameworks: `dsp` effects (parameters, smoothing, chains, registry, gain), `io` (decoding, atomic writes, audio
-  file export, settings).
+- Frameworks: `dsp` effects (parameters, smoothing, chains, registry, gain), `io` (decoding, atomic writes, export,
+  settings, projects).
 
 ## Main sections
 
