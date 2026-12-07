@@ -24,9 +24,9 @@
 
 #include "ChannelStrip.h"
 
+#include "ChannelMeter.h"
 #include "Model/Edit.h"
 #include "Model/EditorState.h"
-#include "UI/Widgets/LevelMeter.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -46,7 +46,7 @@ namespace gedit::ui
     master volume and output meter on the right.
 
     Follows the edit (strips are added, removed, reordered and refreshed on every change, including
-    undo) and the track selection. Meters refresh at ~30 Hz only while the mixer is showing.
+    undo) and the track selection. Meters refresh at 60 Hz only while the mixer is showing.
     Message thread. */
 class MixerView : public juce::Component,
                   private model::Edit::Listener,

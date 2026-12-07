@@ -61,8 +61,6 @@ public:
         volume.onDragEnd = [this] { edit.endGesture(); };
         addAndMakeVisible(volume);
 
-        meter.setVertical(true);
-        meter.setTooltip("Master output level");
         addAndMakeVisible(meter);
 
         update();
@@ -76,6 +74,8 @@ public:
         volume.setValue(db, juce::dontSendNotification);
     }
 
+    /** Linear sample peaks of what goes to the audio device: the arrangement after the master
+        volume, plus the metronome and browser preview. */
     void updateMeter(const engine::AudioEngine& eng) { meter.setLevels(eng.getOutputLevel(0), eng.getOutputLevel(1)); }
 
     void paint(juce::Graphics& g) override
@@ -99,16 +99,14 @@ public:
         volume.setBounds(r.removeFromBottom(18));
         r.removeFromBottom(4);
         r.removeFromTop(34 + 10 + 18 + 6); // level with the track strips' faders
-        meter.setBounds(r.removeFromRight(10));
-        r.removeFromRight(4);
-        fader.setBounds(r);
+        ChannelMeter::layoutBesideFader(r, fader, meter);
     }
 
 private:
     model::Edit& edit;
     juce::Slider fader{juce::Slider::LinearVertical, juce::Slider::NoTextBox};
     NumberBox volume;
-    LevelMeter meter;
+    ChannelMeter meter{"Master output (post-fader)"};
 };
 
 // =============================================================================================
@@ -209,8 +207,10 @@ void MixerView::parentHierarchyChanged() { updateTimer(); }
 
 void MixerView::updateTimer()
 {
+    // 60 Hz: the engine's meter levels fall back between reads (0.3 s time constant), so the
+    // faster we read, the closer a short peak reads to its true value (within 0.5 dB at 60 Hz).
     if (isShowing())
-        startTimerHz(30);
+        startTimerHz(60);
     else
         stopTimer();
 }
