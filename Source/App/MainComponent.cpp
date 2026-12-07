@@ -946,7 +946,7 @@ void MainComponent::analyseSource(const juce::Uuid& sourceId, bool applyGrid)
 
     const auto file = source->file;
     const auto gridWhenStarted = getSourceGrid(*source);
-    auto job = std::make_unique<engine::AnalysisJob>(audioFormats, file);
+    auto job = std::make_unique<engine::AnalysisJob>(audioFormats, &analysisCache, file);
     const auto result = job->getResult();
 
     juce::Component::SafePointer<MainComponent> safe(this);
