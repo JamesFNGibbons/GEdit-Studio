@@ -105,14 +105,6 @@ Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) to get starte
 [GOVERNANCE.md](GOVERNANCE.md) for how decisions are made. Everyone taking part follows the
 [Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
-## Roadmap
-
-- [ ] Export the edit to WAV/AIFF (whole arrangement or loop region)
-- [ ] Automatic BPM and downbeat detection
-- [ ] Alt-drag to copy clips, clip fade handles
-- [ ] Multiple tracks (e.g. an acapella over the instrumental)
-- [ ] Save and load projects (`.gedit`)
-
 ## Licence
 
 Copyright (C) 2026 James Gibbons.
