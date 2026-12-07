@@ -132,6 +132,16 @@ public:
             expect(!e.getUndoManager().canRedo());
         }
 
+        beginTest("A downbeat just before the file starts keeps the whole file");
+        {
+            Edit e;
+            load(e);
+            e.setBeatGrid(BeatGrid(120.0, -0.02, 4)); // an untouched clip is laid out again
+            const auto& c = e.getClips().front();
+            expectNear(c.sourceStartSeconds, 0.0);
+            expectNear(c.timelineStartBeats, 0.04); // 20 ms after bar 1 at 0.5 s per beat
+        }
+
         beginTest("New source gives one full-length clip");
         {
             Edit e;

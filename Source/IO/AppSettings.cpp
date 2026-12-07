@@ -28,7 +28,7 @@ namespace gedit::io
 namespace
 {
 /** Keys must be dotted and namespaced ("browser.userPlaces"); see docs/CODING_STANDARDS.md §7. */
-bool isNamespacedKey(const juce::String& key) noexcept
+[[maybe_unused]] bool isNamespacedKey(const juce::String& key) noexcept // only used in jasserts
 {
     return key.containsChar('.') && !key.startsWithChar('.') && !key.endsWithChar('.');
 }

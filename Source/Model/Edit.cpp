@@ -39,11 +39,16 @@ Clip makeInitialClip(const juce::File& file, double lengthSeconds, const BeatGri
 {
     // Start the clip on the earliest beat line in the file, and place it so the grid's
     // first downbeat falls on a bar line of the timeline.
+    // A downbeat slightly before the file starts (tempo detection can put it a few ms early) keeps
+    // the audio from 0 and places it just after bar 1, rather than skipping the first beat.
     const auto spb = grid.secondsPerBeat();
-    const auto beatsBeforeDownbeat = std::floor(grid.getFirstBeatSeconds() / spb + eps);
-    const auto sourceStart = juce::jmax(0.0, grid.getFirstBeatSeconds() - beatsBeforeDownbeat * spb);
+    const auto firstBeat = grid.getFirstBeatSeconds();
+    const auto beatsBeforeDownbeat = firstBeat < 0.0 ? 0.0 : std::floor(firstBeat / spb + eps);
+    const auto beatLine = firstBeat - beatsBeforeDownbeat * spb;
+    const auto sourceStart = juce::jmax(0.0, beatLine);
     const auto bpb = grid.getBeatsPerBar();
-    const auto offset = std::fmod(static_cast<double>(bpb) - std::fmod(beatsBeforeDownbeat, bpb), bpb);
+    const auto offset =
+        std::fmod(static_cast<double>(bpb) - std::fmod(beatsBeforeDownbeat, bpb), bpb) + (sourceStart - beatLine) / spb;
 
     Clip c;
     c.name = file.getFileNameWithoutExtension();
