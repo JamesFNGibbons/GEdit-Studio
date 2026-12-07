@@ -117,6 +117,32 @@ public:
             expectLessThan(worst, 0.02f);
         }
 
+        beginTest("The sound starts at the first sample within 60 dB of the peak, at any decode rate");
+        {
+            TestDirectory dir;
+            const auto file = dir.getChild("leadin.wav");
+            // Half a second of -90 dB dither, then a tone on the right channel only from sample 22050.
+            auto signal = makeSines({440.0, 440.0}, 44100, 44100.0);
+            juce::Random random(3);
+            for (int i = 0; i < 22050; ++i)
+                for (int ch = 0; ch < 2; ++ch)
+                    signal.setSample(ch, i, (random.nextFloat() - 0.5f) * 6.0e-5f);
+            signal.clear(0, 22050, 22050);
+            signal.setSample(1, 22050, 0.0f); // a sine starts at zero: the next sample is the first sound
+            writeFile(file, signal, 44100.0);
+
+            for (const auto rate : {0.0, 48000.0})
+            {
+                DecodedAudio out;
+                expect(decoder.decode(file, rate, out).wasOk());
+                expectWithinAbsoluteError(out.soundStartSeconds, 22051.0 / 44100.0, 1.0e-9);
+            }
+
+            juce::AudioBuffer<float> silence(2, 100);
+            silence.clear();
+            expectEquals(DecodedAudio::findSoundStart(silence, 44100.0), 0.0);
+        }
+
         beginTest("Missing, unreadable and non-audio files fail with a message");
         {
             TestDirectory dir;

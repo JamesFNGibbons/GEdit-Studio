@@ -39,6 +39,10 @@ struct Source
     double lengthSeconds = 0.0;
     double bpm = 0.0; ///< the file's own tempo; 0 = unknown
     double firstBeatSeconds = 0.0;
+    /** Where the file's sound starts (io::DecodedAudio::soundStartSeconds), measured when it is
+        decoded; 0 if unknown. Whole beats of silence before bar 1 are left out of the file's first
+        clip, so a silent lead-in doesn't push its bar 1 onto the timeline's bar 2. Not saved. */
+    double soundStartSeconds = 0.0;
 
     JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // exact compare is intended (change detection)
     bool operator==(const Source&) const = default;

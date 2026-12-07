@@ -95,6 +95,24 @@ public:
             }
             expect(std::isfinite(energy) && energy < 10.0);
         }
+
+        beginTest("Group delays: the low band lags by about 2.4 ms, the others by much less");
+        {
+            for (const auto r : {44100.0, 48000.0, 96000.0})
+            {
+                BandSplitter splitter;
+                splitter.prepare(r);
+                const auto delays = splitter.getGroupDelays();
+                const auto ms = [r](double samples) { return samples / r * 1000.0; };
+                logMessage(juce::String(r) + " Hz: low " + juce::String(ms(delays.low), 3) + " ms, mid " +
+                           juce::String(ms(delays.mid), 3) + " ms, high " + juce::String(ms(delays.high), 3) + " ms");
+                // A 4th-order Linkwitz-Riley low-pass at 200 Hz: sqrt(2) / (pi * 200) = 2.25 ms at DC, rising
+                // towards the crossover.
+                expect(ms(delays.low) > 2.2 && ms(delays.low) < 2.8);
+                expect(ms(delays.mid) > 0.0 && ms(delays.mid) < 0.6);
+                expect(ms(delays.high) > 0.0 && ms(delays.high) < 0.2);
+            }
+        }
     }
 
 private:

@@ -174,6 +174,63 @@ public:
                 expectWithinAbsoluteError(wave.summarise(0.5, 1.0).getRms(), 0.7f / std::sqrt(2.0f), 0.05f);
             }
         }
+
+        beginTest("Each band's energy is shifted back by its filter delay, so it lines up with the sound");
+        {
+            // A Hann-windowed burst in each band, analysed with one-sample bins: the centre of the band's
+            // energy must sit at the centre of the burst (uncorrected, the low band's is ~2.4 ms late).
+            const std::pair<double, int> cases[] = {{60.0, 0}, {700.0, 1}, {6000.0, 2}};
+            for (const auto& [frequency, band] : cases)
+            {
+                const auto start = 4410, length = static_cast<int>(0.06 * rate);
+                std::vector<float> signal(static_cast<size_t>(start + length + 8820), 0.0f);
+                for (int i = 0; i < length; ++i)
+                {
+                    const auto window = 0.5 - 0.5 * std::cos(juce::MathConstants<double>::twoPi * i / length);
+                    signal[static_cast<size_t>(start + i)] = static_cast<float>(
+                        0.8 * window * std::sin(juce::MathConstants<double>::twoPi * frequency * i / rate));
+                }
+
+                BandWaveformAnalyser analyser;
+                analyser.prepare(rate, 1.0 / rate);
+                analyser.process(signal.data(), nullptr, static_cast<int>(signal.size()));
+                const auto wave = analyser.finish();
+                expectEquals(static_cast<int>(wave.bins.size()), static_cast<int>(signal.size()));
+
+                double sum = 0.0, moment = 0.0;
+                for (size_t i = 0; i < wave.bins.size(); ++i)
+                {
+                    const auto& bin = wave.bins[i];
+                    const auto energy = static_cast<double>(band == 0 ? bin.low : band == 1 ? bin.mid : bin.high);
+                    sum += energy;
+                    moment += energy * static_cast<double>(i);
+                }
+                const auto centreMs = (moment / sum - (start + length / 2.0)) / rate * 1000.0;
+                expectWithinAbsoluteError(centreMs, 0.0, 0.1, "band " + juce::String(band));
+            }
+        }
+
+        beginTest("The peak is not delayed, and bins still cover exactly the input");
+        {
+            BandWaveformAnalyser analyser;
+            analyser.prepare(rate, 1.0 / rate);
+            expectGreaterThan(analyser.getAlignmentDelay(), 0);
+            std::vector<float> click(500, 0.0f);
+            click[7] = 0.5f;
+            analyser.process(click.data(), nullptr, 3);
+            analyser.process(click.data() + 3, nullptr, 497);
+            const auto wave = analyser.finish();
+            expectEquals(static_cast<int>(wave.bins.size()), 500);
+            for (size_t i = 0; i < wave.bins.size(); ++i)
+                expectEquals(wave.bins[i].peak, i == 7 ? 0.5f : 0.0f);
+
+            // Less input than the delay still gives one bin per sample.
+            analyser.prepare(rate, 1.0 / rate);
+            analyser.process(click.data(), nullptr, 2);
+            expectEquals(static_cast<int>(analyser.finish().bins.size()), 2);
+            analyser.prepare(rate, 1.0 / rate);
+            expect(analyser.finish().bins.empty());
+        }
     }
 
 private:

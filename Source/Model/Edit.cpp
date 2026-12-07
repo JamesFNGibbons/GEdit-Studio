@@ -36,8 +36,15 @@ constexpr double minClipBeats = 1.0 / 64.0;
 
 double clipEnd(const Clip& c, double spb) { return c.timelineStartBeats + c.getSourceLengthSeconds() / spb; }
 
-/** The first clip for a file: it starts on the earliest beat line in the file, and the file's bar 1
-    lands on `downbeatAt` (beats) or, by default, on the first bar line of the timeline it fits on.
+/** Sound starting at most this long before bar 1 doesn't make a pickup beat: it is the first
+    milliseconds of the downbeat itself (a kick's attack begins a little before the detected beat). */
+constexpr double pickupToleranceSeconds = 0.03;
+
+/** The first clip for a file: it starts on the earliest beat line in the file that isn't in the
+    silence before the sound starts, and the file's bar 1 lands on `downbeatAt` (beats) or, by default,
+    on the first bar line of the timeline it fits on. So a file whose music starts on bar 1 after a
+    silent lead-in puts its bar 1 (and so its phrases) on the timeline's bar 1, while a pickup that
+    has sound in it is kept and pushes bar 1 to the next bar line.
 
     A downbeat slightly before the file starts (tempo detection can put it a few ms early) keeps the
     audio from 0 and places it just after the bar line, rather than skipping the first beat. */
@@ -46,7 +53,13 @@ Clip makeInitialClip(const Source& source, const BeatGrid& grid, std::optional<d
     const auto spb = grid.secondsPerBeat();
     const auto fileSpb = source.bpm > 0.0 ? 60.0 / source.bpm : spb;
     const auto firstBeat = source.firstBeatSeconds;
-    const auto beatsBeforeDownbeat = firstBeat < 0.0 ? 0.0 : std::floor(firstBeat / fileSpb + eps);
+    auto beatsBeforeDownbeat = firstBeat < 0.0 ? 0.0 : std::floor(firstBeat / fileSpb + eps);
+
+    // Only the beats before bar 1 that hold sound.
+    const auto pickupSeconds = firstBeat - juce::jmax(0.0, source.soundStartSeconds) - pickupToleranceSeconds;
+    const auto pickupBeats = pickupSeconds > 0.0 ? std::ceil(pickupSeconds / fileSpb - eps) : 0.0;
+    beatsBeforeDownbeat = juce::jmin(beatsBeforeDownbeat, pickupBeats);
+
     auto sourceStart = juce::jmax(0.0, firstBeat - beatsBeforeDownbeat * fileSpb);
 
     // Timeline beats from the clip's start to the file's bar 1 (the file plays at its own speed).
@@ -78,7 +91,7 @@ bool isUntouched(const Track& track, const Source& source)
     const auto& c = track.clips.front();
     const auto fileSpb = source.bpm > 0.0 ? 60.0 / source.bpm : 0.5;
     return c.sourceId == source.id && std::abs(c.sourceEndSeconds - source.lengthSeconds) < 1.0e-6 &&
-           c.sourceStartSeconds < juce::jmax(fileSpb, 2.0) + eps;
+           c.sourceStartSeconds < juce::jmax(0.0, source.soundStartSeconds) + juce::jmax(fileSpb, 2.0) + eps;
 }
 
 /** Re-lay out a track's single untouched clip, keeping its identity and settings. */
@@ -176,12 +189,13 @@ void Edit::beginGesture(const juce::String& name)
 void Edit::endGesture() { gestureDepth = juce::jmax(0, gestureDepth - 1); }
 
 // --- project --------------------------------------------------------------------------------
-void Edit::setSource(const juce::File& file, double lengthSeconds)
+void Edit::setSource(const juce::File& file, double lengthSeconds, double soundStartSeconds)
 {
     state = {};
     if (lengthSeconds > 0.0)
     {
         Source source{juce::Uuid(), file, lengthSeconds, state.grid.getBpm(), state.grid.getFirstBeatSeconds()};
+        source.soundStartSeconds = soundStartSeconds;
         auto track = makeTrack(state, file.getFileNameWithoutExtension());
         auto clip = makeInitialClip(source, state.grid);
         clip.colour = track.colour;
@@ -313,7 +327,8 @@ void insertTrack(std::vector<Track>& tracks, Track track, std::optional<int> ind
 } // namespace
 
 juce::Uuid Edit::addTrackWithFile(const juce::File& file, double lengthSeconds, std::optional<BeatGrid> fileGrid,
-                                  std::optional<double> downbeatAtBeats, std::optional<int> insertIndex)
+                                  std::optional<double> downbeatAtBeats, std::optional<int> insertIndex,
+                                  double soundStartSeconds)
 {
     juce::Uuid trackId;
     if (lengthSeconds <= 0.0)
@@ -322,7 +337,7 @@ juce::Uuid Edit::addTrackWithFile(const juce::File& file, double lengthSeconds, 
     modify("Add Track",
            [&](State& s)
            {
-               Source source{juce::Uuid(), file, lengthSeconds, 0.0, 0.0};
+               Source source{juce::Uuid(), file, lengthSeconds, 0.0, 0.0, soundStartSeconds};
                if (s.sources.empty())
                {
                    // The first file sets the project grid.

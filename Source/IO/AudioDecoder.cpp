@@ -25,6 +25,7 @@
 #include "IO/AudioFormats.h"
 #include "IO/Detail/Resample.h"
 
+#include <cmath>
 #include <limits>
 
 namespace gedit::io
@@ -51,6 +52,31 @@ juce::Result cancelled(const juce::File& file)
     return juce::Result::fail("Loading " + quoted(file) + " was cancelled.");
 }
 } // namespace
+
+double DecodedAudio::findSoundStart(const juce::AudioBuffer<float>& buffer, double sampleRate) noexcept
+{
+    const auto numSamples = buffer.getNumSamples();
+    if (numSamples <= 0 || buffer.getNumChannels() <= 0 || !(sampleRate > 0.0))
+        return 0.0;
+
+    const auto peak = buffer.getMagnitude(0, numSamples);
+    if (peak <= 0.0f)
+        return 0.0;
+
+    const auto threshold = peak * juce::Decibels::decibelsToGain(soundThresholdDb);
+    auto first = numSamples;
+    for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
+    {
+        const auto* data = buffer.getReadPointer(ch);
+        for (int i = 0; i < first; ++i)
+            if (std::abs(data[i]) >= threshold)
+            {
+                first = i;
+                break;
+            }
+    }
+    return static_cast<double>(first) / sampleRate;
+}
 
 juce::Result AudioDecoder::decode(const juce::File& file, double targetSampleRate, DecodedAudio& out,
                                   const std::atomic<bool>* cancel) const
@@ -98,6 +124,7 @@ juce::Result AudioDecoder::decode(const juce::File& file, double targetSampleRat
     result.lengthSeconds = static_cast<double>(len) / fileRate;
     result.sourceChannels = static_cast<int>(reader->numChannels);
     result.sourceSampleRate = fileRate;
+    result.soundStartSeconds = DecodedAudio::findSoundStart(decoded, fileRate);
 
     if (resampling)
     {

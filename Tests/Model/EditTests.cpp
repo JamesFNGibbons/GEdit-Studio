@@ -342,6 +342,44 @@ public:
             expectNear(c.timelineStartBeats, 2.0);
         }
 
+        beginTest("A silent lead-in before bar 1 is left out, so the file's bar 1 is the timeline's bar 1");
+        {
+            // 134 BPM, a bar of silence, then the music starts on bar 1 (its first sample 3 ms early).
+            const auto spb = 60.0 / 134.0;
+            const auto bar1 = 4.0 * spb + 0.003;
+            Edit e;
+            e.setSource(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("song.wav"), 180.0,
+                        bar1 - 0.003);
+            e.setBeatGrid(BeatGrid(134.0, bar1, 4));
+            const auto& c = e.getClips().front();
+            expectNear(c.sourceStartSeconds, bar1);
+            expectNear(c.timelineStartBeats, 0.0);
+            // Without knowing where the sound starts, the silent bar is kept and bar 1 goes to bar 2.
+            Edit unknown;
+            unknown.setSource(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("song.wav"),
+                              180.0);
+            unknown.setBeatGrid(BeatGrid(134.0, bar1, 4));
+            expectNear(unknown.getClips().front().timelineStartBeats + bar1 / spb -
+                           unknown.getClips().front().sourceStartSeconds / spb,
+                       4.0);
+
+            // Still untouched: a new tempo lays it out again.
+            e.setBpm(133.0);
+            expectNear(e.getClips().front().sourceStartSeconds, bar1);
+            expectNear(e.getClips().front().timelineStartBeats, 0.0);
+        }
+
+        beginTest("Sound before bar 1 is kept as a pickup from the beat line it starts on");
+        {
+            // 120 BPM; bar 1 at 3.0 s; sound from 1.8 s: the beats at 1.5, 2.0 and 2.5 s are a pickup.
+            Edit e;
+            e.addTrackWithFile(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("pick.wav"), 60.0,
+                               BeatGrid(120.0, 3.0, 4), std::nullopt, std::nullopt, 1.8);
+            const auto& c = e.getClips().front();
+            expectNear(c.sourceStartSeconds, 1.5);
+            expectNear(c.timelineStartBeats, 1.0); // three beats before bar 1, which lands on beat 4
+        }
+
         beginTest("Split keeps total length, undo restores");
         {
             Edit e;

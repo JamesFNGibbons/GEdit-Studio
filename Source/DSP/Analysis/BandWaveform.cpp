@@ -87,6 +87,19 @@ void BandWaveformAnalyser::prepare(double sampleRate, double binSeconds, juce::i
     sampleRate = juce::jmax(1.0, sampleRate);
     samplesPerBin = juce::jmax(1, juce::roundToInt(binSeconds * sampleRate));
     splitter.prepare(sampleRate);
+    splitter.reset();
+
+    // Delay the peak and each band so they all match the latest band.
+    const auto delays = splitter.getGroupDelays();
+    const auto low = juce::jmax(0, juce::roundToInt(delays.low));
+    const auto mid = juce::jmax(0, juce::roundToInt(delays.mid));
+    const auto high = juce::jmax(0, juce::roundToInt(delays.high));
+    alignment = juce::jmax(low, mid, high);
+    toSkip = alignment;
+    peakDelay.setLength(alignment);
+    lowDelay.setLength(alignment - low);
+    midDelay.setLength(alignment - mid);
+    highDelay.setLength(alignment - high);
 
     result = {};
     result.binSeconds = samplesPerBin / sampleRate;
@@ -107,16 +120,32 @@ void BandWaveformAnalyser::process(const float* left, const float* right, int nu
     {
         const auto l = left[i];
         const auto r = right != nullptr ? right[i] : l;
-        binPeak = juce::jmax(binPeak, std::abs(l), std::abs(r));
-
-        const auto bands = splitter.process(0.5f * (l + r));
-        sumLow += static_cast<double>(bands.low) * bands.low;
-        sumMid += static_cast<double>(bands.mid) * bands.mid;
-        sumHigh += static_cast<double>(bands.high) * bands.high;
-
-        if (++samplesInBin == samplesPerBin)
-            flushBin();
+        processSample(juce::jmax(std::abs(l), std::abs(r)), 0.5f * (l + r));
     }
+}
+
+void BandWaveformAnalyser::processSample(float peak, float mono)
+{
+    const auto bands = splitter.process(mono);
+    const auto alignedPeak = peakDelay.process(peak);
+    const auto low = lowDelay.process(bands.low * bands.low);
+    const auto mid = midDelay.process(bands.mid * bands.mid);
+    const auto high = highDelay.process(bands.high * bands.high);
+
+    // The first aligned samples are from before the input began.
+    if (toSkip > 0)
+    {
+        --toSkip;
+        return;
+    }
+
+    binPeak = juce::jmax(binPeak, alignedPeak);
+    sumLow += static_cast<double>(low);
+    sumMid += static_cast<double>(mid);
+    sumHigh += static_cast<double>(high);
+
+    if (++samplesInBin == samplesPerBin)
+        flushBin();
 }
 
 void BandWaveformAnalyser::flushBin()
@@ -131,6 +160,12 @@ void BandWaveformAnalyser::flushBin()
 
 BandWaveform BandWaveformAnalyser::finish()
 {
+    // Run on through silence for as long as the analysis lags, so the bins cover exactly the input
+    // and the last ones get the energy still inside the filters.
+    if (toSkip < alignment)
+        for (int i = 0; i < alignment; ++i)
+            processSample(0.0f, 0.0f);
+
     if (samplesInBin > 0)
         flushBin();
     auto out = std::move(result);

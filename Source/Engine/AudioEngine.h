@@ -71,7 +71,7 @@ public:
                                   std::optional<int> insertIndex = std::nullopt, juce::Uuid* newTrackId = nullptr);
 
     /** Decode every source a project uses, before Edit::loadProjectState. Each source's lengthSeconds
-        is replaced with the decoded length. On failure nothing changes and the message names the
+        and soundStartSeconds are replaced with the decoded ones. On failure nothing changes and the message names the
         file. Stops playback. Message thread. */
     juce::Result prepareProject(model::Edit::ProjectState& project);
 

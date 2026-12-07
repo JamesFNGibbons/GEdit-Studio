@@ -43,6 +43,7 @@ struct CachedSource
 {
     std::shared_ptr<const SourceAudio> audio;
     double lengthSeconds = 0.0;
+    double soundStartSeconds = 0.0; // io::DecodedAudio::soundStartSeconds
 };
 
 /** Decode a whole file to a stereo buffer at `targetRate` (the file's own rate if targetRate <= 0). */
@@ -59,6 +60,7 @@ juce::Result decodeSource(const io::AudioDecoder& decoder, const juce::File& fil
     audio->sampleRate = decoded.sampleRate;
     out.audio = std::move(audio);
     out.lengthSeconds = decoded.lengthSeconds;
+    out.soundStartSeconds = decoded.soundStartSeconds;
     return juce::Result::ok();
 }
 
@@ -138,7 +140,7 @@ public:
 
         owner.stop();
         owner.setPositionBeats(0.0);
-        owner.edit.setSource(file, decoded.lengthSeconds); // -> editChanged -> new state
+        owner.edit.setSource(file, decoded.lengthSeconds, decoded.soundStartSeconds); // -> editChanged -> new state
         return juce::Result::ok();
     }
 
@@ -157,8 +159,8 @@ public:
         }
 
         // -> editChanged -> new state (playback carries on: the audio thread picks it up seamlessly)
-        const auto id =
-            owner.edit.addTrackWithFile(file, decoded.lengthSeconds, std::nullopt, downbeatAtBeats, insertIndex);
+        const auto id = owner.edit.addTrackWithFile(file, decoded.lengthSeconds, std::nullopt, downbeatAtBeats,
+                                                    insertIndex, decoded.soundStartSeconds);
         if (newTrackId != nullptr)
             *newTrackId = id;
         return juce::Result::ok();
@@ -182,7 +184,11 @@ public:
         owner.stop();
         owner.setPositionBeats(0.0);
         for (auto& source : project.sources)
-            source.lengthSeconds = decoded[source.file.getFullPathName()].lengthSeconds;
+        {
+            const auto& entry = decoded[source.file.getFullPathName()];
+            source.lengthSeconds = entry.lengthSeconds;
+            source.soundStartSeconds = entry.soundStartSeconds;
+        }
         for (auto& [key, entry] : decoded)
             cache[key] = std::move(entry);
         failedFiles.clear();
