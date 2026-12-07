@@ -322,6 +322,22 @@ void Edit::setSourceGrid(const juce::Uuid& sourceId, double bpm, double firstBea
            });
 }
 
+void Edit::setSourceKey(const juce::Uuid& sourceId, std::optional<SourceKey> key, double confidence)
+{
+    modify("Detect Key",
+           [&](State& s)
+           {
+               for (auto& src : s.sources)
+               {
+                   if (src.id != sourceId)
+                       continue;
+                   src.key = key;
+                   // Three decimals are plenty, and they survive a save and load exactly.
+                   src.keyConfidence = key ? std::round(juce::jlimit(0.0, 1.0, confidence) * 1000.0) / 1000.0 : 0.0;
+               }
+           });
+}
+
 void Edit::removeUnusedSources(State& s)
 {
     std::erase_if(s.sources,

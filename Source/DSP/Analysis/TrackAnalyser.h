@@ -23,6 +23,7 @@
 #pragma once
 
 #include "DSP/Analysis/BeatTracker.h"
+#include "DSP/Analysis/FeatureExtractor.h"
 #include "DSP/Analysis/KeyDetector.h"
 #include "DSP/Analysis/MusicalKey.h"
 #include "DSP/Analysis/TempoDetector.h"
@@ -36,6 +37,11 @@
 namespace gedit::dsp::analysis
 {
 
+/** The version of the analysis output. Results cached on disk (io::AnalysisCache) are keyed by it, so **bump it
+    whenever a change to the analysers changes what they find for the same audio** (a new detector, a tuned threshold,
+    a fixed bug), or the app keeps showing results from the old code. */
+inline constexpr int analyserVersion = 1;
+
 /** Settings for TrackAnalyser. */
 struct AnalysisOptions
 {
@@ -46,6 +52,10 @@ struct AnalysisOptions
 
     /** Analysis runs on a mono copy decimated to at least this rate. */
     double analysisSampleRate = 11025.0;
+
+    /** A short id that differs whenever any option differs (16 hex digits), so results analysed with other options
+        can be told apart, e.g. in a cache key. Covers every field: extend it when adding one. Any thread. */
+    juce::String getFingerprint() const;
 };
 
 /** Everything TrackAnalyser finds out about a track. Plain data. */
@@ -98,10 +108,11 @@ public:
         still be empty (bpm 0, no key) when the audio has no beat or no tonal content.
 
         Fails with a user-readable message when the audio is empty, shorter than one second, silent, or when
-        `shouldCancel` becomes true (checked regularly). `progress` (optional) is set from 0 to 1.
-        Any thread except the audio thread. */
+        `shouldCancel` becomes true (checked regularly). `onProgress` (optional) is called on this thread with values
+        rising from 0 to 1. Any thread except the audio thread. */
     juce::Result analyse(const juce::AudioBuffer<float>& audio, double sampleRate, TrackAnalysis& result,
-                         const std::atomic<bool>* shouldCancel = nullptr, std::atomic<float>* progress = nullptr) const;
+                         const std::atomic<bool>* shouldCancel = nullptr,
+                         const ProgressCallback& onProgress = {}) const;
 
 private:
     AnalysisOptions options;
@@ -110,6 +121,6 @@ private:
 /** Convenience wrapper: TrackAnalyser(options).analyse(...). Any thread except the audio thread. */
 juce::Result analyseTrack(const juce::AudioBuffer<float>& audio, double sampleRate, const AnalysisOptions& options,
                           TrackAnalysis& result, const std::atomic<bool>* shouldCancel = nullptr,
-                          std::atomic<float>* progress = nullptr);
+                          const ProgressCallback& onProgress = {});
 
 } // namespace gedit::dsp::analysis

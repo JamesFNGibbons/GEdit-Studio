@@ -24,8 +24,20 @@
 
 #include <juce_core/juce_core.h>
 
+#include <optional>
+
 namespace gedit::model
 {
+
+/** A file's musical key as stored in the document: the tonic's pitch class and major or minor.
+    dsp::analysis::MusicalKey gives it its names ("A minor", "8A"). */
+struct SourceKey
+{
+    int tonic = 0; ///< pitch class, 0 = C ... 11 = B
+    bool isMinor = false;
+
+    bool operator==(const SourceKey&) const = default;
+};
 
 /** An audio file used by the edit. Clips refer to it by id.
 
@@ -45,6 +57,10 @@ struct Source
         decoded; 0 if unknown. Whole beats of silence before bar 1 are left out of the file's first
         clip, so a silent lead-in doesn't push its bar 1 onto the timeline's bar 2. Not saved. */
     double soundStartSeconds = 0.0;
+    /** The file's key as detected (Edit::setSourceKey); nullopt until it is known. */
+    std::optional<SourceKey> key = std::nullopt;
+    /** How sure the detection was of `key`, 0..1; below about 0.15 it is a guess. */
+    double keyConfidence = 0.0;
 
     JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // exact compare is intended (change detection)
     bool operator==(const Source&) const = default;

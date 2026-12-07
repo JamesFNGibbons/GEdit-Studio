@@ -55,6 +55,8 @@ struct ProjectLoadReport
     - Tracks hold their mixer settings and clips; clips refer to sources by id.
     - `master` holds the master channel's settings (`volumeDb`). It is optional: files saved before
       it existed load at 0 dB, so adding it didn't need a new version.
+    - A source's detected `key` ({`tonic` 0..11, `minor`, `confidence`}) is optional too: files saved
+      before keys were detected load with no key.
     - Everything is stored as plain numbers and strings, so the files diff well in version control.
 
     Version history: 1 = one source and one list of clips; 2 = sources and tracks.

@@ -120,6 +120,14 @@ juce::var ProjectSerialiser::toJson(const model::Edit::ProjectState& project, co
         set(source, "lengthSeconds", s.lengthSeconds);
         set(source, "bpm", s.bpm);
         set(source, "firstBeatSeconds", s.firstBeatSeconds);
+        if (s.key)
+        {
+            auto key = makeObject();
+            set(key, "tonic", s.key->tonic);
+            set(key, "minor", s.key->isMinor);
+            set(key, "confidence", s.keyConfidence);
+            set(source, "key", key);
+        }
         sources.add(source);
     }
     set(root, "sources", sources);
@@ -262,6 +270,14 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
         source.lengthSeconds = juce::jmax(0.0, number(s, "lengthSeconds").value_or(0.0));
         source.bpm = juce::jmax(0.0, number(s, "bpm").value_or(0.0));
         source.firstBeatSeconds = number(s, "firstBeatSeconds").value_or(0.0);
+        // Optional: files saved before keys were detected, or with an unreadable key, load with none.
+        if (const auto& key = s["key"]; key.getDynamicObject() != nullptr && key["tonic"].isInt() &&
+                                        key["minor"].isBool() && static_cast<int>(key["tonic"]) >= 0 &&
+                                        static_cast<int>(key["tonic"]) < 12)
+        {
+            source.key = model::SourceKey{static_cast<int>(key["tonic"]), static_cast<bool>(key["minor"])};
+            source.keyConfidence = juce::jlimit(0.0, 1.0, number(key, "confidence").value_or(0.0));
+        }
 
         // The relative path first (the project moved with its audio), then the absolute path.
         const auto relative = s["relativePath"].toString();

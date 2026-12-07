@@ -253,6 +253,43 @@ public:
             expect(file.existsAsFile());
         }
 
+        beginTest("A file's detected key round-trips; files saved without one load with none");
+        {
+            TestDirectory dir;
+            model::Edit edit;
+            edit.addTrackWithFile(dir.getChild("a.wav"), 60.0);
+            edit.addTrackWithFile(dir.getChild("b.wav"), 30.0);
+            edit.setSourceKey(edit.getSources()[0].id, model::SourceKey{9, true}, 0.4142135623730951);
+            const auto project = edit.getProjectState();
+            const auto file = dir.getChild("key.gedit");
+
+            expect(ProjectSerialiser::save(project, file).wasOk());
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            expect(ProjectSerialiser::load(file, loaded, report).wasOk());
+            expect(loaded == project);
+            expect(loaded.sources[0].key == model::SourceKey{9, true});
+            expectWithinAbsoluteError(loaded.sources[0].keyConfidence, 0.414, 1e-12);
+            expect(!loaded.sources[1].key.has_value());
+
+            // An older file (no key) and a damaged key both load with no key.
+            auto json = ProjectSerialiser::toJson(project, file);
+            auto* source = json["sources"][0].getDynamicObject();
+            source->removeProperty("key");
+            model::Edit::ProjectState old;
+            expect(ProjectSerialiser::fromJson(json, file, old, report).wasOk());
+            expect(!old.sources[0].key.has_value());
+            expectEquals(old.sources[0].keyConfidence, 0.0);
+
+            auto badKey = juce::var(new juce::DynamicObject());
+            badKey.getDynamicObject()->setProperty("tonic", 12);
+            badKey.getDynamicObject()->setProperty("minor", true);
+            source->setProperty("key", badKey);
+            model::Edit::ProjectState damaged;
+            expect(ProjectSerialiser::fromJson(json, file, damaged, report).wasOk());
+            expect(!damaged.sources[0].key.has_value());
+        }
+
         beginTest("The project tempo and each file's own tempo round-trip separately");
         {
             TestDirectory dir;

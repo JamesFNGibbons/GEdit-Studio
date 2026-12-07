@@ -24,6 +24,9 @@
 
 #include "UI/Theme.h"
 
+#include <algorithm>
+#include <optional>
+
 namespace gedit::ui
 {
 
@@ -37,6 +40,7 @@ TrackHeader::TrackHeader(model::Edit& e, model::EditorState& s) : edit(e), edito
 {
     setOpaque(true);
     mix.addTo(*this);
+    addChildComponent(keyChip);
     mix.meter.setVertical(true);
 
     swatch.setTooltip("Track colour");
@@ -69,6 +73,25 @@ void TrackHeader::setTrack(const model::Track& track, int index)
     swatch.setSwatchColour(track.colour);
     if (!name.isBeingEdited())
         name.setText(track.name, juce::dontSendNotification);
+
+    // A track of one file shows that file's key.
+    std::optional<model::SourceKey> key;
+    double keyConfidence = 0.0;
+    if (!track.clips.empty())
+    {
+        const auto sourceId = track.clips.front().sourceId;
+        const bool oneFile = std::all_of(track.clips.begin(), track.clips.end(),
+                                         [&sourceId](const model::Clip& c) { return c.sourceId == sourceId; });
+        if (const auto* source = oneFile ? edit.findSource(sourceId) : nullptr)
+        {
+            key = source->key;
+            keyConfidence = source->keyConfidence;
+        }
+    }
+    const bool hadKey = keyChip.hasKey();
+    keyChip.setKey(key, keyConfidence);
+    if (keyChip.hasKey() != hadKey)
+        resized();
 
     const bool nowSelected = editorState.isTrackSelected(track.id);
     if (track.colour != colour || nowSelected != selected)
@@ -110,6 +133,12 @@ void TrackHeader::resized()
 
     auto title = r.removeFromTop(titleHeight);
     swatch.setBounds(title.removeFromLeft(titleHeight).reduced(4));
+    if (keyChip.hasKey())
+    {
+        const auto chipWidth = keyChip.getPreferredWidth();
+        title.removeFromRight(3);
+        keyChip.setBounds(title.removeFromRight(chipWidth).withSizeKeepingCentre(chipWidth, theme::keyChipHeight));
+    }
     name.setBounds(title.withTrimmedRight(2));
 
     r.reduce(4, 3);

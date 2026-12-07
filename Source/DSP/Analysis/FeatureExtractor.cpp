@@ -255,7 +255,7 @@ void finishEnvelopes(AnalysisFeatures& features)
 
 std::optional<AnalysisFeatures> FeatureExtractor::extract(const juce::AudioBuffer<float>& audio, double sampleRate,
                                                           const std::atomic<bool>* shouldCancel,
-                                                          std::atomic<float>* progress) const
+                                                          const ProgressCallback& onProgress) const
 {
     const auto numChannels = audio.getNumChannels();
     const auto numSamples = audio.getNumSamples();
@@ -315,9 +315,8 @@ std::optional<AnalysisFeatures> FeatureExtractor::extract(const juce::AudioBuffe
                 phase = 0;
         }
 
-        if (progress != nullptr)
-            progress->store(options.progressScale * static_cast<float>(start + count) / static_cast<float>(numSamples),
-                            std::memory_order_relaxed);
+        if (onProgress)
+            onProgress(options.progressScale * static_cast<float>(start + count) / static_cast<float>(numSamples));
     }
 
     finishEnvelopes(features);

@@ -40,14 +40,31 @@ bool cancelled(const std::atomic<bool>* flag) noexcept
 
 } // namespace
 
+juce::String AnalysisOptions::getFingerprint() const
+{
+    // FNV-1a over the options' text form: stable across runs and platforms.
+    const auto text = juce::String(tempo.minBpm, 6) + "|" + juce::String(tempo.maxBpm, 6) + "|" +
+                      juce::String(tempo.preferredBpm, 6) + "|" + juce::String(tempo.doubleTempoThreshold, 6) + "|" +
+                      juce::String(tempo.maxCandidates) + "|" + juce::String(beats.beatsPerBar) + "|" +
+                      juce::String(beats.accentThreshold, 6) + "|" + juce::String(static_cast<int>(keyProfile)) + "|" +
+                      juce::String(detectKey ? 1 : 0) + "|" + juce::String(analysisSampleRate, 6);
+    auto hash = static_cast<juce::uint64>(14695981039346656037ull);
+    for (const auto c : text.toStdString())
+    {
+        hash ^= static_cast<juce::uint8>(c);
+        hash *= 1099511628211ull;
+    }
+    return juce::String::toHexString(static_cast<juce::int64>(hash)).paddedLeft('0', 16);
+}
+
 juce::Result TrackAnalyser::analyse(const juce::AudioBuffer<float>& audio, double sampleRate, TrackAnalysis& result,
-                                    const std::atomic<bool>* shouldCancel, std::atomic<float>* progress) const
+                                    const std::atomic<bool>* shouldCancel, const ProgressCallback& onProgress) const
 {
     const auto cancelledResult = [] { return juce::Result::fail("Analysis was cancelled."); };
-    const auto report = [progress](float value)
+    const auto report = [&onProgress](float value)
     {
-        if (progress != nullptr)
-            progress->store(value, std::memory_order_relaxed);
+        if (onProgress)
+            onProgress(value);
     };
 
     if (audio.getNumChannels() <= 0 || audio.getNumSamples() <= 0 || !(sampleRate > 0.0))
@@ -57,7 +74,7 @@ juce::Result TrackAnalyser::analyse(const juce::AudioBuffer<float>& audio, doubl
 
     report(0.0f);
     const FeatureExtractor extractor(FeatureExtractor::Options{options.analysisSampleRate, extractionShare});
-    const auto features = extractor.extract(audio, sampleRate, shouldCancel, progress);
+    const auto features = extractor.extract(audio, sampleRate, shouldCancel, onProgress);
     if (cancelled(shouldCancel))
         return cancelledResult();
     if (!features.has_value())
@@ -109,9 +126,10 @@ juce::Result TrackAnalyser::analyse(const juce::AudioBuffer<float>& audio, doubl
 }
 
 juce::Result analyseTrack(const juce::AudioBuffer<float>& audio, double sampleRate, const AnalysisOptions& options,
-                          TrackAnalysis& result, const std::atomic<bool>* shouldCancel, std::atomic<float>* progress)
+                          TrackAnalysis& result, const std::atomic<bool>* shouldCancel,
+                          const ProgressCallback& onProgress)
 {
-    return TrackAnalyser(options).analyse(audio, sampleRate, result, shouldCancel, progress);
+    return TrackAnalyser(options).analyse(audio, sampleRate, result, shouldCancel, onProgress);
 }
 
 } // namespace gedit::dsp::analysis

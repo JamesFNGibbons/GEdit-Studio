@@ -946,7 +946,7 @@ void MainComponent::analyseSource(const juce::Uuid& sourceId, bool applyGrid)
 
     const auto file = source->file;
     const auto gridWhenStarted = getSourceGrid(*source);
-    auto job = std::make_unique<engine::AnalysisJob>(audioFormats, file);
+    auto job = std::make_unique<engine::AnalysisJob>(audioFormats, &analysisCache, file);
     const auto result = job->getResult();
 
     juce::Component::SafePointer<MainComponent> safe(this);
@@ -987,28 +987,34 @@ void MainComponent::analysisFinished(const juce::Uuid& sourceId, const juce::Fil
     else
         message << "Detected " << juce::String(analysis.bpm, 2) << " BPM";
 
-    // Only touch the grid if the user hasn't changed it while the analysis ran.
-    if (applyGrid && confident && getSourceGrid(*source) == gridWhenStarted)
+    // Only touch the grid if the user hasn't changed it while the analysis ran. The key is the
+    // file's own, so it is always stored; both go in one undo step.
+    const bool applyTempo = applyGrid && confident && getSourceGrid(*source) == gridWhenStarted;
+    const auto key = analysis.key
+                         ? std::optional<model::SourceKey>(model::SourceKey{analysis.key->tonic, analysis.key->isMinor})
+                         : std::nullopt;
+    const bool wasSaved = !hasUnsavedChanges();
+    edit.beginGesture(applyTempo ? "Detect Tempo and Key" : "Detect Key");
+    if (applyTempo)
     {
-        const bool wasSaved = !hasUnsavedChanges();
-        edit.beginGesture("Detect Tempo");
         // The file's own tempo and bar 1; a first file's detected tempo also becomes the project's
         // (setSourceGrid already does that while the project follows it, which makes this a no-op).
         edit.setSourceGrid(sourceId, analysis.bpm, analysis.firstBeatSeconds);
         if (isPrimary)
             edit.setBeatGrid(
                 model::BeatGrid(analysis.bpm, analysis.firstBeatSeconds, edit.getBeatGrid().getBeatsPerBar()));
-        edit.endGesture();
-        if (wasSaved && isPrimary)
-            savedState = edit.getProjectState(); // detection on load isn't an unsaved change
-        updateTitle();
+    }
+    edit.setSourceKey(sourceId, key, analysis.keyConfidence);
+    edit.endGesture();
+    if (wasSaved && isPrimary)
+        savedState = edit.getProjectState(); // detection on load isn't an unsaved change
+    updateTitle();
+
+    if (applyTempo)
         message << ", bar 1 at "
                 << core::timeformat::formatMinSec(analysis.firstBeatSeconds, core::timeformat::Precision::milliseconds);
-    }
     else if (analysis.hasTempo() && !confident)
-    {
         message << " (low confidence, grid not changed)";
-    }
 
     if (analysis.key && analysis.keyConfidence >= minimumKeyConfidence)
         message << " - key " << analysis.key->getName() << " (" << analysis.key->getCamelot() << ")";

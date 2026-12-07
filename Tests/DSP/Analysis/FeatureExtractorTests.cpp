@@ -120,11 +120,13 @@ public:
         {
             juce::AudioBuffer<float> audio(1, 44100 * 2);
             audio.clear();
-            std::atomic<float> progress{0.0f};
+            float progress = 0.0f;
             FeatureExtractor::Options options;
             options.progressScale = 0.5f;
-            expect(FeatureExtractor(options).extract(audio, 44100.0, nullptr, &progress).has_value());
-            expectWithinAbsoluteError(progress.load(), 0.5f, 1.0e-6f);
+            expect(FeatureExtractor(options)
+                       .extract(audio, 44100.0, nullptr, [&progress](float p) { progress = p; })
+                       .has_value());
+            expectWithinAbsoluteError(progress, 0.5f, 1.0e-6f);
         }
     }
 };

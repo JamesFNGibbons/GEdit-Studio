@@ -231,6 +231,8 @@ private:
     model::EditorState editorState;
     io::AppSettings settings;
     io::AudioFormats audioFormats;
+    /** Tempo, grid and key results of files analysed before; outlives the job queues that use it. */
+    const io::AnalysisCache analysisCache;
     engine::AudioEngine engine{edit, audioFormats};
     /** Reopens the audio device chosen in Settings > Audio, and saves every change to it. */
     ui::AudioDeviceSettings audioDeviceSettings{engine.getDeviceManager(), settings};
