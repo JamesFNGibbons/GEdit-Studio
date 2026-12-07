@@ -37,53 +37,20 @@ namespace gedit::engine
 
 namespace
 {
-/** Read a whole file into a stereo buffer at `targetRate` (or the file's own rate if targetRate <= 0). */
-std::shared_ptr<SourceAudio> decodeFile(juce::AudioFormatManager& formats, const juce::File& file, double targetRate,
-                                        double& lengthSeconds)
+/** Decode a whole file to a stereo buffer at `targetRate` (the file's own rate if targetRate <= 0). */
+std::shared_ptr<SourceAudio> decodeSource(const io::AudioDecoder& decoder, const juce::File& file, double targetRate,
+                                          double& lengthSeconds, juce::Result& result)
 {
-    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
-    if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0 ||
-        reader->lengthInSamples > std::numeric_limits<int>::max() / 4)
+    io::DecodedAudio decoded;
+    result = decoder.decode(file, targetRate, decoded);
+    if (result.failed())
         return nullptr;
 
-    const auto fileRate = reader->sampleRate;
-    const auto len = static_cast<int>(reader->lengthInSamples);
-    lengthSeconds = static_cast<double>(len) / fileRate;
-
-    juce::AudioBuffer<float> decoded(2, len);
-    decoded.clear();
-    if (!reader->read(&decoded, 0, len, 0, true, true))
-        return nullptr;
-    if (reader->numChannels == 1)
-        decoded.copyFrom(1, 0, decoded, 0, 0, len);
-
-    auto result = std::make_shared<SourceAudio>();
-
-    if (targetRate <= 0.0 || juce::approximatelyEqual(targetRate, fileRate))
-    {
-        result->buffer = std::move(decoded);
-        result->sampleRate = fileRate;
-        return result;
-    }
-
-    // Resample once, here, so the audio thread plays the buffer sample-for-sample.
-    const auto ratio = fileRate / targetRate; // input samples per output sample
-    const auto outLen = static_cast<int>(std::ceil(static_cast<double>(len) / ratio));
-    // Compensate the interpolator's own delay so source times stay exact.
-    const auto latency = static_cast<int>(std::lround(juce::LagrangeInterpolator::getBaseLatency() / ratio));
-
-    result->buffer.setSize(2, outLen);
-    result->sampleRate = targetRate;
-    std::vector<float> temp(static_cast<size_t>(outLen + latency));
-
-    for (int ch = 0; ch < 2; ++ch)
-    {
-        juce::LagrangeInterpolator interpolator;
-        interpolator.process(ratio, decoded.getReadPointer(ch), temp.data(), outLen + latency, len, 0);
-        result->buffer.copyFrom(ch, 0, temp.data() + latency, outLen);
-    }
-
-    return result;
+    auto audio = std::make_shared<SourceAudio>();
+    audio->buffer = std::move(decoded.buffer);
+    audio->sampleRate = decoded.sampleRate;
+    lengthSeconds = decoded.lengthSeconds;
+    return audio;
 }
 } // namespace
 
@@ -123,26 +90,27 @@ public:
     // --- message thread ---------------------------------------------------------------------
     void publishSnapshot() { snapshots.publish(ArrangementSnapshot::fromEdit(owner.edit)); }
 
-    bool loadSource(const juce::File& file)
+    juce::Result loadSource(const juce::File& file)
     {
         double lengthSeconds = 0.0;
-        auto audio = decodeFile(owner.formatManager, file, deviceRate.load(), lengthSeconds);
+        auto result = juce::Result::ok();
+        auto audio = decodeSource(owner.decoder, file, deviceRate.load(), lengthSeconds, result);
         if (audio == nullptr)
-            return false;
+            return result;
 
         owner.stop();
         owner.setPositionBeats(0.0);
         sourceFile = file;
         sources.publish(std::move(audio));
         owner.edit.setSource(file, lengthSeconds); // -> editChanged -> new snapshot
-        return true;
+        return juce::Result::ok();
     }
 
     void previewFile(const juce::File& file)
     {
         stopPreview();
 
-        std::unique_ptr<juce::AudioFormatReader> reader(owner.formatManager.createReaderFor(file));
+        std::unique_ptr<juce::AudioFormatReader> reader(owner.formats.createReaderFor(file));
         if (reader == nullptr || !deviceRunning.load())
             return; // no device: nothing would ever finish playing, so don't claim to be previewing
 
@@ -282,7 +250,8 @@ private:
 
         // Same file, new device rate: swap the audio only, the arrangement is untouched.
         double lengthSeconds = 0.0;
-        if (auto audio = decodeFile(owner.formatManager, sourceFile, deviceRate.load(), lengthSeconds))
+        auto result = juce::Result::ok();
+        if (auto audio = decodeSource(owner.decoder, sourceFile, deviceRate.load(), lengthSeconds, result))
             sources.publish(std::move(audio));
     }
 
@@ -311,9 +280,8 @@ private:
 };
 
 // =============================================================================================
-AudioEngine::AudioEngine(model::Edit& e) : edit(e)
+AudioEngine::AudioEngine(model::Edit& e, io::AudioFormats& f) : edit(e), formats(f), decoder(f)
 {
-    formatManager.registerBasicFormats();
     impl = std::make_unique<Impl>(*this);
     edit.addListener(this);
 }
@@ -324,7 +292,7 @@ AudioEngine::~AudioEngine()
     impl->shutdown();
 }
 
-bool AudioEngine::loadSource(const juce::File& file) { return impl->loadSource(file); }
+juce::Result AudioEngine::loadSource(const juce::File& file) { return impl->loadSource(file); }
 
 void AudioEngine::play() { playing = true; }
 void AudioEngine::stop() { playing = false; }

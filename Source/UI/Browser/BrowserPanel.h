@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include "IO/AppSettings.h"
+
 #include "BrowserTree.h"
 #include "BrowserWidgets.h"
 #include "FileSearch.h"
@@ -52,11 +54,13 @@ namespace gedit::ui
     - With preview on, selecting an audio file auditions it through AudioEngine::previewFile.
     - Double-click / Enter on an audio file calls onFileChosen; dragging one out starts a JUCE drag
       with description "file:<absolute path>" (the parent must be a DragAndDropContainer).
-    - User places, the selected place and the preview toggle persist in "GEdit Studio.settings". */
+    - User places, the selected place and the preview toggle persist in io::AppSettings
+      (keys browser.userPlaces, browser.selectedPlace, browser.previewOnSelect). */
 class BrowserPanel : public juce::Component, private juce::Timer, private juce::ListBoxModel
 {
 public:
-    explicit BrowserPanel(engine::AudioEngine&);
+    /** `settings` is the app's shared settings store; it must outlive the panel. */
+    BrowserPanel(engine::AudioEngine&, io::AppSettings& settings);
     ~BrowserPanel() override;
 
     /** Double-click / Enter on an audio file. */
@@ -107,6 +111,7 @@ private:
     juce::String searchStatusText() const;
 
     engine::AudioEngine& engine;
+    io::AppSettings& settings;
 
     juce::TextEditor searchBox;
     browser::PreviewButton previewButton;
@@ -115,7 +120,6 @@ private:
     browser::PreviewStrip previewStrip;
     browser::FileSearch search;
 
-    std::unique_ptr<juce::PropertiesFile> settings;
     std::vector<Place> places;
     int currentPlace = 0;
     juce::File selectedFile;

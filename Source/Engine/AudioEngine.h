@@ -22,6 +22,8 @@
 
 #pragma once
 
+#include "IO/AudioDecoder.h"
+#include "IO/AudioFormats.h"
 #include "Model/Edit.h"
 
 #include <juce_audio_utils/juce_audio_utils.h>
@@ -39,15 +41,18 @@ namespace gedit::engine
 class AudioEngine : private model::Edit::Listener
 {
 public:
-    explicit AudioEngine(model::Edit& edit);
+    /** `formats` is the app's shared format registry; it must outlive the engine. */
+    AudioEngine(model::Edit& edit, io::AudioFormats& formats);
     ~AudioEngine() override;
 
-    juce::AudioFormatManager& getFormatManager() noexcept { return formatManager; }
+    /** The app's shared audio format registry (readers, wildcards, the manager thumbnails need). */
+    io::AudioFormats& getAudioFormats() noexcept { return formats; }
     juce::AudioDeviceManager& getDeviceManager() noexcept { return deviceManager; }
 
     /** Decode the whole file into memory and make it the edit's source (calls edit.setSource).
-        Returns false if the file can't be read. Stops playback and moves to beat 0. */
-    bool loadSource(const juce::File& file);
+        On failure returns a Result with a message to show the user and leaves the current source
+        playing. On success stops playback and moves to beat 0. Message thread. */
+    juce::Result loadSource(const juce::File& file);
 
     void play();
     void stop();
@@ -74,7 +79,8 @@ private:
     void editChanged() override;
 
     model::Edit& edit;
-    juce::AudioFormatManager formatManager;
+    io::AudioFormats& formats;
+    io::AudioDecoder decoder;
     juce::AudioDeviceManager deviceManager;
 
     // Implementation detail; the engine implementation owns everything below.

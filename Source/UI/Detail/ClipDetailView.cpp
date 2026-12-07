@@ -79,7 +79,7 @@ void ClipDetailView::updateSourceInfo()
 
     // Only the header is read here, so this is quick even for long files.
     if (file.existsAsFile())
-        if (std::unique_ptr<juce::AudioFormatReader> reader{engine.getFormatManager().createReaderFor(file)})
+        if (std::unique_ptr<juce::AudioFormatReader> reader{engine.getAudioFormats().createReaderFor(file)})
         {
             sourceInfo.sampleRate = reader->sampleRate;
             sourceInfo.numChannels = static_cast<int>(reader->numChannels);

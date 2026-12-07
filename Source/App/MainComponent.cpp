@@ -157,9 +157,9 @@ void MainComponent::loadFile(const juce::File& file)
 {
     engine.stopPreview();
 
-    if (!engine.loadSource(file))
+    if (const auto result = engine.loadSource(file); result.failed())
     {
-        statusBar.setMessage("Couldn't open " + file.getFileName());
+        statusBar.setMessage(result.getErrorMessage());
         return;
     }
 
@@ -179,7 +179,7 @@ void MainComponent::openFileChooser()
 {
     fileChooser = std::make_unique<juce::FileChooser>("Open audio file",
                                                       juce::File::getSpecialLocation(juce::File::userMusicDirectory),
-                                                      engine.getFormatManager().getWildcardForAllFormats());
+                                                      engine.getAudioFormats().getReadWildcard());
 
     fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
                              [this](const juce::FileChooser& fc)

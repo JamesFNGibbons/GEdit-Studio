@@ -360,7 +360,7 @@ void ArrangementView::timerCallback()
 
 bool ArrangementView::isAudioFile(const juce::File& f) const
 {
-    auto wildcard = engine.getFormatManager().getWildcardForAllFormats();
+    auto wildcard = engine.getAudioFormats().getReadWildcard();
     if (wildcard.isEmpty())
         wildcard = "*.wav;*.aif;*.aiff;*.flac;*.mp3;*.ogg;*.m4a";
     return f.existsAsFile() && f.hasFileExtension(wildcard.removeCharacters("*"));

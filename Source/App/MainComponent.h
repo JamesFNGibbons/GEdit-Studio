@@ -23,6 +23,8 @@
 #pragma once
 
 #include "Engine/AudioEngine.h"
+#include "IO/AppSettings.h"
+#include "IO/AudioFormats.h"
 #include "Model/Edit.h"
 #include "Model/EditorState.h"
 #include "UI/Arrangement/ArrangementView.h"
@@ -124,15 +126,17 @@ private:
 
     model::Edit edit;
     model::EditorState editorState;
-    engine::AudioEngine engine{edit};
-    ui::SourceThumbnail thumbnail{engine.getFormatManager()};
+    io::AppSettings settings;
+    io::AudioFormats audioFormats;
+    engine::AudioEngine engine{edit, audioFormats};
+    ui::SourceThumbnail thumbnail{engine.getAudioFormats().getManager()};
 
     ui::GEditLookAndFeel lookAndFeel;
     juce::ApplicationCommandManager commandManager;
     juce::TooltipWindow tooltipWindow{nullptr, 600};
 
     ui::ControlBar controlBar{edit, editorState, engine};
-    ui::BrowserPanel browser{engine};
+    ui::BrowserPanel browser{engine, settings};
     ui::ArrangementView arrangement{edit, editorState, engine, thumbnail};
     ui::ClipDetailView detail{edit, editorState, engine, thumbnail};
     ui::StatusBar statusBar;

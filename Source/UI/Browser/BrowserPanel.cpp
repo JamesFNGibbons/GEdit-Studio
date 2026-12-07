@@ -37,9 +37,9 @@ constexpr int placesHeaderHeight = 18;
 constexpr int previewStripHeight = 40;
 constexpr int statusLineHeight = 16;
 
-const char* const keyUserPlaces = "browserUserPlaces";
-const char* const keySelectedPlace = "browserSelectedPlace";
-const char* const keyPreview = "browserPreviewOnSelect";
+const char* const keyUserPlaces = "browser.userPlaces";
+const char* const keySelectedPlace = "browser.selectedPlace";
+const char* const keyPreview = "browser.previewOnSelect";
 
 juce::String ellipsis() { return juce::String::fromUTF8("\xe2\x80\xa6"); }
 } // namespace
@@ -76,7 +76,10 @@ private:
 };
 
 //==============================================================================================
-BrowserPanel::BrowserPanel(engine::AudioEngine& e) : engine(e), previewStrip(e.getFormatManager())
+BrowserPanel::BrowserPanel(engine::AudioEngine& e, io::AppSettings& s)
+    : engine(e),
+      settings(s),
+      previewStrip(e.getAudioFormats().getManager())
 {
     // --- search field -------------------------------------------------------------------------
     searchBox.setFont(theme::font(12.0f));
@@ -120,7 +123,7 @@ BrowserPanel::BrowserPanel(engine::AudioEngine& e) : engine(e), previewStrip(e.g
     addAndMakeVisible(placesList);
 
     // --- tree ---------------------------------------------------------------------------------
-    tree.setAudioWildcard(engine.getFormatManager().getWildcardForAllFormats());
+    tree.setAudioWildcard(engine.getAudioFormats().getReadWildcard());
     tree.onSelectionChanged = [this](const juce::File& f) { selectionChanged(f); };
     tree.onFileChosen = [this](const juce::File& f)
     {
@@ -401,11 +404,10 @@ juce::File BrowserPanel::currentFolder() const
 // Settings
 void BrowserPanel::loadSettings()
 {
-    juce::PropertiesFile::Options options;
-    options.applicationName = "GEdit Studio";
-    options.filenameSuffix = ".settings";
-    options.osxLibrarySubFolder = "Application Support";
-    settings = std::make_unique<juce::PropertiesFile>(options);
+    // Settings written before the shared settings store existed used flat keys.
+    settings.migrateLegacyKey("browserUserPlaces", keyUserPlaces);
+    settings.migrateLegacyKey("browserSelectedPlace", keySelectedPlace);
+    settings.migrateLegacyKey("browserPreviewOnSelect", keyPreview);
 
     const auto home = juce::File::getSpecialLocation(juce::File::userHomeDirectory);
     places = {
@@ -415,7 +417,7 @@ void BrowserPanel::loadSettings()
         {"Home", home, false},
     };
 
-    for (const auto& path : juce::StringArray::fromLines(settings->getValue(keyUserPlaces)))
+    for (const auto& path : settings.getStringArray(keyUserPlaces))
     {
         if (!juce::File::isAbsolutePath(path))
             continue;
@@ -424,35 +426,27 @@ void BrowserPanel::loadSettings()
         places.push_back({folder.getFileName(), folder, true});
     }
 
-    const juce::File selected(juce::File::isAbsolutePath(settings->getValue(keySelectedPlace))
-                                  ? juce::File(settings->getValue(keySelectedPlace))
-                                  : juce::File());
+    const auto selectedPath = settings.getString(keySelectedPlace);
+    const juce::File selected(juce::File::isAbsolutePath(selectedPath) ? juce::File(selectedPath) : juce::File());
     currentPlace = 0;
     for (size_t i = 0; i < places.size(); ++i)
         if (places[i].folder == selected)
             currentPlace = static_cast<int>(i);
 
-    previewButton.setToggleState(settings->getBoolValue(keyPreview, false), juce::dontSendNotification);
+    previewButton.setToggleState(settings.getBool(keyPreview, false), juce::dontSendNotification);
 }
 
 void BrowserPanel::saveSettings()
 {
-    if (settings == nullptr)
-        return;
-
-    // Other parts of the app may share this settings file: pick up their latest values first so
-    // saving doesn't overwrite them with stale copies.
-    settings->reload();
-
     juce::StringArray userPlaces;
     for (const auto& p : places)
         if (p.userAdded)
             userPlaces.add(p.folder.getFullPathName());
 
-    settings->setValue(keyUserPlaces, userPlaces.joinIntoString("\n"));
-    settings->setValue(keySelectedPlace, currentFolder().getFullPathName());
-    settings->setValue(keyPreview, previewButton.getToggleState());
-    settings->saveIfNeeded();
+    settings.setStringArray(keyUserPlaces, userPlaces);
+    settings.setString(keySelectedPlace, currentFolder().getFullPathName());
+    settings.setBool(keyPreview, previewButton.getToggleState());
+    settings.saveIfNeeded();
 }
 
 //==============================================================================================
@@ -485,7 +479,7 @@ void BrowserPanel::startSearch()
 {
     tree.showSearchResults(currentFolder());
     tree.setEmptyText("Searching" + ellipsis());
-    search.start(currentFolder(), searchBox.getText().trim(), engine.getFormatManager().getWildcardForAllFormats(),
+    search.start(currentFolder(), searchBox.getText().trim(), engine.getAudioFormats().getReadWildcard(),
                  maxSearchResults);
 }
 
