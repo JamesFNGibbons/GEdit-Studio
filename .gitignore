@@ -1,0 +1,11 @@
+build/
+cmake-build-*/
+out/
+.cache/
+compile_commands.json
+.DS_Store
+*.xcodeproj/
+*.xcworkspace/
+.vscode/
+.idea/
+.claude/settings.local.json

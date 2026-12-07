@@ -1,0 +1,187 @@
+#include "Model/Edit.h"
+
+namespace gedit
+{
+
+class EditTests : public juce::UnitTest
+{
+public:
+    EditTests() : juce::UnitTest("Edit", "GEdit") {}
+
+    // 120 BPM: 1 beat = 0.5 s, so a 60 s source is 120 beats long.
+    static void load(Edit& e) { e.setSource(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("a.wav"), 60.0); }
+
+    void expectNear(double actual, double expected) { expectWithinAbsoluteError(actual, expected, 1e-9); }
+
+    void runTest() override
+    {
+        beginTest("New source gives one full-length clip");
+        {
+            Edit e;
+            load(e);
+            expectEquals(static_cast<int>(e.getClips().size()), 1);
+            expectNear(e.getLengthBeats(), 120.0);
+            expectEquals(e.getClips()[0].name, juce::String("a"));
+        }
+
+        beginTest("Initial clip aligns first downbeat to a bar");
+        {
+            Edit e;
+            load(e);
+            e.setFirstBeatSeconds(1.25); // downbeat 2.5 beats in -> clip starts on the beat at 0.25 s
+            const auto& c = e.getClips()[0];
+            expectNear(c.sourceStartSeconds, 0.25);
+            // Two beats precede the downbeat, so the clip starts at beat 2 and the downbeat lands on beat 4.
+            expectNear(c.timelineStartBeats, 2.0);
+        }
+
+        beginTest("Split keeps total length, undo restores");
+        {
+            Edit e;
+            load(e);
+            const auto right = e.splitAt(32.0);
+            expect(right.has_value());
+            expectEquals(static_cast<int>(e.getClips().size()), 2);
+            expectNear(e.getClips()[1].timelineStartBeats, 32.0);
+            expectNear(e.getClips()[1].sourceStartSeconds, 16.0);
+            expectNear(e.getLengthBeats(), 120.0);
+
+            expect(e.undo());
+            expectEquals(static_cast<int>(e.getClips().size()), 1);
+            expect(e.redo());
+            expectEquals(static_cast<int>(e.getClips().size()), 2);
+        }
+
+        beginTest("Split outside a clip does nothing");
+        {
+            Edit e;
+            load(e);
+            expect(!e.splitAt(0.0).has_value());
+            expect(!e.splitAt(200.0).has_value());
+            expect(!e.getUndoManager().canUndo());
+        }
+
+        beginTest("Clear range leaves a gap");
+        {
+            Edit e;
+            load(e);
+            e.clearRange({16.0, 32.0});
+            expectEquals(static_cast<int>(e.getClips().size()), 2);
+            expect(e.clipAt(20.0) == nullptr);
+            expectNear(e.getLengthBeats(), 120.0);
+        }
+
+        beginTest("Delete time closes the gap");
+        {
+            Edit e;
+            load(e);
+            e.deleteTime({16.0, 32.0});
+            expectEquals(static_cast<int>(e.getClips().size()), 2);
+            expectNear(e.getClips()[1].timelineStartBeats, 16.0);
+            expectNear(e.getClips()[1].sourceStartSeconds, 16.0);
+            expectNear(e.getLengthBeats(), 104.0);
+        }
+
+        beginTest("Duplicate time repeats the range");
+        {
+            Edit e;
+            load(e);
+            e.duplicateTime({0.0, 16.0});
+            expectNear(e.getLengthBeats(), 136.0);
+            const auto* copy = e.clipAt(16.0);
+            expect(copy != nullptr);
+            expectNear(copy->sourceStartSeconds, 0.0);
+            expectNear(e.clipAt(32.0)->sourceStartSeconds, 8.0);
+        }
+
+        beginTest("Insert silence pushes material right");
+        {
+            Edit e;
+            load(e);
+            e.insertSilence({8.0, 12.0});
+            expect(e.clipAt(10.0) == nullptr);
+            expectNear(e.getLengthBeats(), 124.0);
+        }
+
+        beginTest("Moving a clip overwrites what it lands on");
+        {
+            Edit e;
+            load(e);
+            e.splitAt(16.0);
+            e.splitAt(32.0);
+            const auto middle = e.getClips()[1].id;
+            e.moveClip(middle, 64.0); // beats 64..80 now play source 8..16 s
+            expectEquals(static_cast<int>(e.getClips().size()), 4);
+            expect(e.clipAt(20.0) == nullptr);
+            expect(e.clipAt(70.0)->id == middle);
+            expectNear(e.clipAt(80.0)->sourceStartSeconds, 40.0);
+            expectNear(e.getLengthBeats(), 120.0);
+        }
+
+        beginTest("Moving can't go before zero");
+        {
+            Edit e;
+            load(e);
+            e.splitAt(16.0);
+            e.moveClip(e.getClips()[1].id, -10.0);
+            expectNear(e.getClips()[0].timelineStartBeats, 0.0);
+            expectEquals(static_cast<int>(e.getClips().size()), 1);
+        }
+
+        beginTest("Trim start and end");
+        {
+            Edit e;
+            load(e);
+            const auto id = e.getClips()[0].id;
+            e.trimClipStart(id, 8.0);
+            expectNear(e.getClips()[0].timelineStartBeats, 8.0);
+            expectNear(e.getClips()[0].sourceStartSeconds, 4.0);
+            e.trimClipStart(id, -50.0); // clamps at source start
+            expectNear(e.getClips()[0].timelineStartBeats, 0.0);
+            e.trimClipEnd(id, 64.0);
+            expectNear(e.getLengthBeats(), 64.0);
+            e.trimClipEnd(id, 500.0); // clamps at source end
+            expectNear(e.getLengthBeats(), 120.0);
+        }
+
+        beginTest("Gesture folds into one undo step");
+        {
+            Edit e;
+            load(e);
+            e.splitAt(16.0);
+            const auto id = e.getClips()[1].id;
+            e.beginGesture("Drag");
+            for (int i = 1; i <= 10; ++i)
+                e.moveClip(id, 16.0 + i);
+            e.endGesture();
+            expectNear(e.findClip(id)->timelineStartBeats, 26.0);
+            e.undo();
+            expectNear(e.findClip(id)->timelineStartBeats, 16.0);
+        }
+
+        beginTest("Tempo change keeps edited clips in place in seconds");
+        {
+            Edit e;
+            load(e);
+            e.splitAt(16.0); // edited, so no re-layout
+            e.setBpm(60.0);  // 1 beat = 1 s
+            expectNear(e.getClips()[1].timelineStartBeats, 8.0);
+            expectNear(e.getLengthBeats(), 60.0);
+        }
+
+        beginTest("Loop region");
+        {
+            Edit e;
+            load(e);
+            e.setLoop({{4.0, 12.0}, true});
+            expect(e.getLoop().enabled);
+            e.setLoopEnabled(false);
+            expect(!e.getLoop().enabled);
+            expectNear(e.getLoop().range.end, 12.0);
+        }
+    }
+};
+
+static EditTests editTests;
+
+} // namespace gedit

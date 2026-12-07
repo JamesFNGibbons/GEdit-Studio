@@ -1,0 +1,169 @@
+#pragma once
+
+#include "BeatGrid.h"
+#include "Clip.h"
+
+#include <juce_data_structures/juce_data_structures.h>
+
+#include <functional>
+#include <optional>
+#include <vector>
+
+namespace gedit
+{
+
+/** A half-open range on the timeline, in beats. */
+struct BeatRange
+{
+    double start = 0.0;
+    double end = 0.0;
+
+    double length() const noexcept { return end - start; }
+    bool isEmpty() const noexcept { return end <= start; }
+    bool contains(double beat) const noexcept { return beat >= start && beat < end; }
+    JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // exact compare is intended (change detection)
+    bool operator==(const BeatRange&) const = default;
+    JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+};
+
+struct LoopRegion
+{
+    BeatRange range{0.0, 16.0};
+    bool enabled = false;
+    bool operator==(const LoopRegion&) const = default;
+};
+
+/** A DJ edit: one source track, its beat grid, the clips arranged on the timeline and the loop.
+
+    Everything that changes the edit goes through this class, is undoable, and notifies listeners
+    synchronously on the message thread. Clips are kept sorted by timeline start and never overlap:
+    operations that would overlap overwrite the clips underneath, as in Ableton's arrangement view.
+
+    By default each operation is its own undo step. Wrap a mouse drag in beginGesture()/endGesture()
+    to fold every change made during it into one undo step. */
+class Edit
+{
+public:
+    struct Listener
+    {
+        virtual ~Listener() = default;
+        virtual void editChanged() = 0;
+    };
+
+    Edit() = default;
+
+    void addListener(Listener* l) { listeners.add(l); }
+    void removeListener(Listener* l) { listeners.remove(l); }
+
+    // --- source -------------------------------------------------------------------------------
+    /** Set a new source, clear undo history and lay one clip over the whole file,
+        positioned so the grid's first downbeat lands on a bar line of the timeline. */
+    void setSource(const juce::File& file, double lengthSeconds);
+    const juce::File& getSourceFile() const noexcept { return sourceFile; }
+    double getSourceLengthSeconds() const noexcept { return sourceLengthSeconds; }
+    bool hasSource() const noexcept { return sourceLengthSeconds > 0.0; }
+
+    // --- grid ---------------------------------------------------------------------------------
+    const BeatGrid& getBeatGrid() const noexcept { return state.grid; }
+    void setBeatGrid(const BeatGrid& grid);
+    void setBpm(double bpm);
+    void setFirstBeatSeconds(double seconds);
+    double secondsPerBeat() const noexcept { return state.grid.secondsPerBeat(); }
+
+    // --- clips --------------------------------------------------------------------------------
+    const std::vector<Clip>& getClips() const noexcept { return state.clips; }
+    const Clip* findClip(const juce::Uuid& id) const;
+    std::optional<size_t> indexOf(const juce::Uuid& id) const;
+    /** The clip covering a timeline position, if any. */
+    const Clip* clipAt(double beat) const;
+
+    double getClipLengthBeats(const Clip& c) const noexcept { return c.getSourceLengthSeconds() / secondsPerBeat(); }
+    double getClipEndBeats(const Clip& c) const noexcept { return c.timelineStartBeats + getClipLengthBeats(c); }
+    BeatRange getClipRange(const Clip& c) const noexcept { return {c.timelineStartBeats, getClipEndBeats(c)}; }
+    /** End of the last clip, in beats. */
+    double getLengthBeats() const noexcept;
+
+    /** Replace the arrangement with one clip spanning the whole source (see setSource). */
+    void resetToSingleClip();
+
+    /** Split whichever clip covers `beat`. Returns the id of the new right-hand clip. */
+    std::optional<juce::Uuid> splitAt(double beat);
+    /** Split every clip that crosses either edge of the range (Ableton Cmd+E with a selection). */
+    void splitRange(BeatRange range);
+
+    void deleteClips(const juce::Array<juce::Uuid>& ids);
+    /** Clear audio inside the range, leaving a gap. */
+    void clearRange(BeatRange range);
+    /** Remove the range and pull everything after it left (Ableton "Delete Time"). */
+    void deleteTime(BeatRange range);
+    /** Insert a copy of the range straight after it, pushing later material right
+        (Ableton "Duplicate Time"). */
+    void duplicateTime(BeatRange range);
+    /** Insert silence at `range.start`, pushing later material right (Ableton "Insert Silence"). */
+    void insertSilence(BeatRange range);
+
+    /** Move a clip; it overwrites whatever it lands on. */
+    void moveClip(const juce::Uuid& id, double newStartBeats);
+    /** Move several clips by the same offset, keeping their spacing. */
+    void moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats);
+    /** Trim the left edge to a new timeline position (the audio under it stays put). */
+    void trimClipStart(const juce::Uuid& id, double newStartBeats);
+    /** Trim the right edge to a new timeline position. */
+    void trimClipEnd(const juce::Uuid& id, double newEndBeats);
+    /** Set which part of the source a clip plays, keeping its timeline start. */
+    void setClipSourceRange(const juce::Uuid& id, double sourceStartSeconds, double sourceEndSeconds);
+
+    void setClipGain(const juce::Uuid& id, float gainDb);
+    void setClipName(const juce::Uuid& id, const juce::String& name);
+    void setClipColour(const juce::Uuid& id, juce::Colour colour);
+
+    // --- loop ---------------------------------------------------------------------------------
+    const LoopRegion& getLoop() const noexcept { return state.loop; }
+    void setLoop(const LoopRegion& loop);
+    void setLoopEnabled(bool enabled);
+
+    // --- undo ---------------------------------------------------------------------------------
+    juce::UndoManager& getUndoManager() noexcept { return undoManager; }
+    bool undo() { return undoManager.undo(); }
+    bool redo() { return undoManager.redo(); }
+
+    void beginGesture(const juce::String& name);
+    void endGesture();
+
+    static constexpr double epsilon = 1.0e-9;
+
+private:
+    struct State
+    {
+        BeatGrid grid;
+        std::vector<Clip> clips;
+        LoopRegion loop;
+    };
+
+    class SnapshotAction;
+
+    /** Apply a change to a copy of the state and record it as an undoable step. */
+    void modify(const juce::String& actionName, const std::function<void(State&)>& change);
+    void restore(const State& s);
+    void notify();
+
+    // Pure helpers operating on a clip list.
+    static void sortClips(std::vector<Clip>&);
+    static std::optional<size_t> splitClipsAt(std::vector<Clip>&, double beat, double spb);
+    static void removeRange(std::vector<Clip>&, BeatRange, double spb);
+    static void shiftFrom(std::vector<Clip>&, double fromBeat, double delta);
+    static std::vector<Clip> copyRange(const std::vector<Clip>&, BeatRange, double spb);
+
+    juce::File sourceFile;
+    double sourceLengthSeconds = 0.0;
+    State state;
+
+    juce::UndoManager undoManager{0, 100};
+    int gestureDepth = 0;
+    juce::ListenerList<Listener> listeners;
+};
+
+/** Colours given to new clips, in order. */
+juce::Colour clipColourForIndex(int index);
+
+} // namespace gedit
