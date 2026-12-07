@@ -93,10 +93,13 @@ public:
         if (const auto path = juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT", {}); path.isNotEmpty())
         {
             // GEDIT_SNAPSHOT_COMMANDS="Mixer,Insert Audio Track" runs menu commands first.
+            // GEDIT_SNAPSHOT_COMMANDS_DELAY_MS runs them later (e.g. after tempo analysis).
             const auto commands = juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT_COMMANDS", {});
+            const auto commandsDelayMs = juce::jmax(
+                0, juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT_COMMANDS_DELAY_MS", "1500").getIntValue());
             if (commands.isNotEmpty())
                 juce::Timer::callAfterDelay(
-                    1500,
+                    commandsDelayMs,
                     [this, commands]
                     {
                         if (auto* content = dynamic_cast<MainComponent*>(mainWindow->getContentComponent()))
