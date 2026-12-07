@@ -22,10 +22,134 @@
 
 #include "MainComponent.h"
 
+#if JUCE_DEBUG
+#include "Core/Jobs/Job.h"
+#include "IO/AtomicFileWriter.h"
+#include "UI/Settings/ModelsSettingsPage.h"
+#include "UI/Settings/SettingsWindow.h"
+#include "UI/Stems/StemsSetupWizard.h"
+#include "UI/Theme.h"
+#endif
+
 #include <juce_gui_extra/juce_gui_extra.h>
 
 namespace gedit::app
 {
+
+#if JUCE_DEBUG
+namespace snapshot
+{
+namespace
+{
+// Dev aids for GEDIT_SNAPSHOT: made-up models, so the stems setup and Settings > Models can be
+// screenshotted without a model catalogue or a download.
+ai::ModelInfo fakeModel(const char* id, const char* name, juce::int64 megabytes)
+{
+    return {id,
+            name,
+            juce::String(id) + ".onnx",
+            "https://example.invalid/" + juce::String(id) + ".onnx",
+            {},
+            megabytes * 1'000'000};
+}
+
+std::vector<ai::ModelInfo> fakeModels(ai::StemQuality quality)
+{
+    if (quality == ai::StemQuality::fast)
+        return {fakeModel("htdemucs", "HTDemucs", 84)};
+    return {fakeModel("bs-roformer-sw", "BS-RoFormer SW", 610), fakeModel("mel-roformer-kim", "Mel-RoFormer Kim", 228),
+            fakeModel("htdemucs-ft", "HTDemucs Fine-tuned", 336), fakeModel("scnet-xl", "SCNet XL", 94)};
+}
+
+/** GEDIT_SNAPSHOT_WIZARD=welcome|quality|download|paused|failed|done: the stems setup wizard over the
+    window's content, below the control bar, on that step. */
+std::unique_ptr<ui::StemsSetupWizard> showWizard(juce::Component& content, const juce::String& stepName)
+{
+    auto wizard = std::make_unique<ui::StemsSetupWizard>();
+    for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
+        wizard->setModels(quality, fakeModels(quality));
+    content.addAndMakeVisible(*wizard);
+    wizard->setBounds(content.getLocalBounds().withTrimmedTop(ui::theme::controlBarHeight));
+
+    using Step = ui::StemsSetupWizard::Step;
+    if (stepName == "quality")
+        wizard->showStep(Step::quality);
+    else if (stepName == "download" || stepName == "paused" || stepName == "failed")
+    {
+        wizard->showStep(Step::download);
+        wizard->setDownloadProgress(1, 1.0f);
+        wizard->setDownloadProgress(2, 0.43f);
+        if (stepName == "paused")
+            wizard->setInstallResult(core::Job::cancelledResult());
+        else if (stepName == "failed")
+            wizard->setInstallResult(juce::Result::fail(
+                "Couldn't connect to download htdemucs-ft.onnx. Check your internet connection and try again."));
+    }
+    else if (stepName == "done")
+        wizard->setInstallResult(juce::Result::ok());
+    return wizard;
+}
+
+/** A model file that reports `bytes` without using them (sparse). */
+void writeFakeFile(const juce::File& file, juce::int64 bytes)
+{
+    [[maybe_unused]] const auto result = io::AtomicFileWriter::write(file,
+                                                                     [bytes](juce::OutputStream& out)
+                                                                     {
+                                                                         out.setPosition(bytes - 1);
+                                                                         out.writeByte(0);
+                                                                         return juce::Result::ok();
+                                                                     });
+}
+
+/** GEDIT_SNAPSHOT_SETTINGS=models[:confirm]: Settings > Models over a made-up models folder, with
+    the first Delete pressed for ":confirm". */
+void showModelsSettings(MainComponent& content, const juce::String& what)
+{
+    content.showSettings("models");
+    ui::SettingsWindow* window = nullptr;
+    for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+        if (auto* w = dynamic_cast<ui::SettingsWindow*>(juce::TopLevelWindow::getTopLevelWindow(i)))
+            window = w;
+    if (window == nullptr)
+        return;
+
+    auto* page = dynamic_cast<ui::ModelsSettingsPage*>(window->findPage(ui::ModelsSettingsPage::pageId));
+    if (page == nullptr)
+        return;
+
+    const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("GEditSnapshotModels");
+    folder.deleteRecursively();
+    constexpr juce::int64 mb = 1'000'000;
+    writeFakeFile(folder.getChildFile("bs-roformer-sw.onnx"), 610 * mb);
+    writeFakeFile(folder.getChildFile("mel-roformer-kim.onnx"), 228 * mb);
+    writeFakeFile(folder.getChildFile("htdemucs-ft.onnx.part"), 141 * mb);
+    writeFakeFile(folder.getChildFile("my-own-separator.onnx"), 47 * mb);
+    page->setFolder(folder);
+    for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
+        page->setCatalogue(quality, fakeModels(quality));
+
+    if (what.endsWith(":confirm"))
+        for (auto* row : page->getChildren())
+            for (auto* child : row->getChildren())
+                if (auto* button = dynamic_cast<juce::Button*>(child);
+                    button != nullptr && button->isVisible() && button->getButtonText() == "Delete")
+                {
+                    button->triggerClick();
+                    return;
+                }
+}
+
+void savePng(juce::Component& component, const juce::File& file)
+{
+    const auto image = component.createComponentSnapshot(component.getLocalBounds(), true, 2.0f);
+    file.deleteFile();
+    if (auto stream = file.createOutputStream())
+        juce::PNGImageFormat().writeImageToStream(image, *stream);
+}
+} // namespace
+} // namespace snapshot
+#endif
 
 class MainWindow : public juce::DocumentWindow
 {
@@ -105,6 +229,21 @@ public:
                         if (auto* content = dynamic_cast<MainComponent*>(mainWindow->getContentComponent()))
                             content->invokeCommandsNamed(juce::StringArray::fromTokens(commands, ",", {}));
                     });
+            // GEDIT_SNAPSHOT_WIZARD=<step> shows the stems setup wizard on that step.
+            if (const auto step = juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT_WIZARD", {});
+                step.isNotEmpty())
+                if (auto* content = mainWindow->getContentComponent())
+                    snapshotWizard = snapshot::showWizard(*content, step);
+            // GEDIT_SNAPSHOT_SETTINGS=models[:confirm] also saves Settings > Models as <name>-settings.png.
+            if (const auto settingsPage = juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT_SETTINGS", {});
+                settingsPage.isNotEmpty())
+                juce::Timer::callAfterDelay(500,
+                                            [this, settingsPage]
+                                            {
+                                                if (auto* content =
+                                                        dynamic_cast<MainComponent*>(mainWindow->getContentComponent()))
+                                                    snapshot::showModelsSettings(*content, settingsPage);
+                                            });
             // GEDIT_SNAPSHOT_DELAY_MS waits longer before the snapshot, for slow background work.
             const auto delayMs = juce::jmax(
                 2500, juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT_DELAY_MS", "2500").getIntValue());
@@ -120,6 +259,15 @@ public:
                         if (auto stream = out.createOutputStream())
                             juce::PNGImageFormat().writeImageToStream(image, *stream);
                     }
+                    for (int i = 0; i < juce::TopLevelWindow::getNumTopLevelWindows(); ++i)
+                        if (auto* settings =
+                                dynamic_cast<ui::SettingsWindow*>(juce::TopLevelWindow::getTopLevelWindow(i));
+                            settings != nullptr && settings->isVisible() && settings->getContentComponent() != nullptr)
+                        {
+                            const juce::File out(path);
+                            snapshot::savePng(*settings->getContentComponent(),
+                                              out.getSiblingFile(out.getFileNameWithoutExtension() + "-settings.png"));
+                        }
                     // A dialog open at the time (e.g. opened by GEDIT_SNAPSHOT_COMMANDS)
                     // is saved next to it as <name>-dialog.png.
                     if (auto* modal = juce::Component::getCurrentlyModalComponent())
@@ -142,7 +290,13 @@ public:
         if (mainWindow != nullptr)
             mainWindow->openFromCommandLine(commandLine);
     }
-    void shutdown() override { mainWindow = nullptr; }
+    void shutdown() override
+    {
+#if JUCE_DEBUG
+        snapshotWizard = nullptr;
+#endif
+        mainWindow = nullptr;
+    }
     void systemRequestedQuit() override
     {
         if (mainWindow == nullptr)
@@ -155,6 +309,9 @@ public:
 
 private:
     std::unique_ptr<MainWindow> mainWindow;
+#if JUCE_DEBUG
+    std::unique_ptr<ui::StemsSetupWizard> snapshotWizard; // GEDIT_SNAPSHOT_WIZARD only
+#endif
 };
 
 } // namespace gedit::app

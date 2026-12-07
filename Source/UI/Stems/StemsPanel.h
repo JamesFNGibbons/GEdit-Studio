@@ -74,6 +74,14 @@ public:
     /** A line under the button: what happened, or what went wrong (`isError` shows it in red). */
     void setStatus(const juce::String& status, bool isError = false);
 
+    /** Picks `quality` in the quality switch (e.g. the one just installed by the setup wizard). */
+    void setQuality(ai::StemQuality quality);
+
+    /** Shows `overlay` (the stems setup wizard) over the whole panel in place of its controls, or the
+        controls again for nullptr. The overlay isn't owned and must outlive its use here. */
+    void setOverlay(juce::Component* overlay);
+    juce::Component* getOverlay() const noexcept { return overlay; }
+
     /** The request the controls describe now (for the shown track). */
     StemSeparationRequest getRequest() const;
 
@@ -89,6 +97,7 @@ private:
     void updateControls();
 
     std::optional<TrackInfo> track;
+    juce::Component* overlay = nullptr;
     bool busy = false;
     double progress = -1.0; // read by progressBar
     juce::String status;

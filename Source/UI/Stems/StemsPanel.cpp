@@ -162,8 +162,32 @@ void StemsPanel::updateControls()
     cancelButton.setVisible(hasTrack && busy);
 }
 
+void StemsPanel::setQuality(ai::StemQuality quality)
+{
+    (quality == ai::StemQuality::fast ? fastButton : ultraButton).setToggleState(true, juce::dontSendNotification);
+    repaint();
+}
+
+void StemsPanel::setOverlay(juce::Component* newOverlay)
+{
+    if (overlay == newOverlay)
+        return;
+    if (overlay != nullptr)
+        removeChildComponent(overlay);
+    overlay = newOverlay;
+    if (overlay != nullptr)
+    {
+        addAndMakeVisible(*overlay);
+        overlay->setBounds(getLocalBounds());
+    }
+    repaint();
+}
+
 void StemsPanel::resized()
 {
+    if (overlay != nullptr)
+        overlay->setBounds(getLocalBounds());
+
     const auto bounds = getLocalBounds();
     emptyArea = bounds.withSizeKeepingCentre(juce::jmin(theme::stemsPanelWidth, bounds.getWidth() - 40), 80);
 
