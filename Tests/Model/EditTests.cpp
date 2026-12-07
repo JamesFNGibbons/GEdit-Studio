@@ -228,6 +228,41 @@ public:
             expectEquals(e.splitAt(40.0).size(), 2);
         }
 
+        beginTest("Multitrack: duplicating a range on one track leaves the others alone");
+        {
+            Edit e;
+            load(e); // track 0: beats 0..120
+            const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            e.addTrackWithFile(tmp.getChildFile("b.wav"), 30.0, BeatGrid(120.0, 0.0, 4)); // track 1: 0..60
+            const auto track1 = e.getTracks()[1].id;
+            const auto before = e.getTracks()[0].clips;
+
+            // The copy overwrites beats 16..32 of track 1; nothing after it moves.
+            const auto copies = e.duplicateRange({0.0, 16.0}, {track1});
+            expectEquals(copies.size(), 1);
+            const auto& clips = e.getTracks()[1].clips;
+            expectEquals(clips.size(), static_cast<size_t>(3));
+            expect(e.findTrackOfClip(copies.getFirst()) == &e.getTracks()[1]);
+            expectNear(clips[1].timelineStartBeats, 16.0);
+            expectNear(clips[1].sourceStartSeconds, 0.0);
+            expectNear(clips[2].timelineStartBeats, 32.0);
+            expectNear(clips[2].sourceStartSeconds, 16.0);
+            expectNear(e.getClipEndBeats(clips[2]), 60.0);
+
+            // Track 0 is untouched.
+            expectEquals(e.getTracks()[0].clips.size(), before.size());
+            expectNear(e.getTracks()[0].clips[0].timelineStartBeats, before[0].timelineStartBeats);
+            expectNear(e.getClipEndBeats(e.getTracks()[0].clips[0]), 120.0);
+
+            e.undo();
+            expectEquals(e.getTracks()[1].clips.size(), static_cast<size_t>(1));
+
+            // No tracks or an empty range: nothing changes.
+            expect(e.duplicateRange({0.0, 16.0}, {}).isEmpty());
+            expect(e.duplicateRange({8.0, 8.0}, {track1}).isEmpty());
+            expectEquals(e.getTracks()[1].clips.size(), static_cast<size_t>(1));
+        }
+
         beginTest("Multitrack: a file's track merged into an empty track");
         {
             Edit e;

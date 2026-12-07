@@ -763,10 +763,8 @@ std::optional<model::BeatRange> MainComponent::getActionRange() const
     return range;
 }
 
-void MainComponent::split()
+juce::Array<juce::Uuid> MainComponent::getActionTracks() const
 {
-    // Like Ableton: only the selected tracks (and those holding selected clips) are split. With nothing
-    // selected every track is.
     auto tracks = editorState.getSelectedTracks();
     for (const auto& id : editorState.getSelectedClips())
         if (const auto* track = edit.findTrackOfClip(id))
@@ -774,6 +772,13 @@ void MainComponent::split()
     if (tracks.isEmpty())
         for (const auto& track : edit.getTracks())
             tracks.add(track.id);
+    return tracks;
+}
+
+void MainComponent::split()
+{
+    // Like Ableton: only the selected tracks (and those holding selected clips) are split.
+    const auto tracks = getActionTracks();
 
     if (const auto& sel = editorState.getTimeSelection())
     {
@@ -1076,15 +1081,24 @@ void MainComponent::deleteTime()
 
 void MainComponent::duplicate()
 {
-    if (const auto range = getActionRange())
+    // Like Ableton, only the selected clips, or the time selection on its own tracks, are copied straight
+    // after themselves; other tracks are left alone. The selection moves onto the copy so Cmd+D repeats it.
+    const auto range = getActionRange();
+    if (!range)
+        return;
+
+    const model::BeatRange copy{range->end, range->end + range->length()};
+    if (!editorState.getTimeSelection())
     {
-        edit.duplicateTime(*range);
-        // Like Ableton, the selection moves onto the copy so Cmd+D repeats it again.
-        const model::BeatRange copy{range->end, range->end + range->length()};
-        editorState.clearClipSelection();
-        editorState.setTimeSelection(copy);
-        statusBar.setMessage("Duplicated time");
+        editorState.setSelectedClips(edit.copyClips(editorState.getSelectedClips(), range->length()));
+        statusBar.setMessage("Duplicated clip");
+        return;
     }
+
+    edit.duplicateRange(*range, getActionTracks());
+    editorState.clearClipSelection();
+    editorState.setTimeSelection(copy);
+    statusBar.setMessage("Duplicated selection");
 }
 
 void MainComponent::insertSilence()

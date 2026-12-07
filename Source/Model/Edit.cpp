@@ -859,6 +859,35 @@ void Edit::duplicateTime(BeatRange range)
            });
 }
 
+juce::Array<juce::Uuid> Edit::duplicateRange(BeatRange range, const juce::Array<juce::Uuid>& trackIds)
+{
+    juce::Array<juce::Uuid> copies;
+    if (range.isEmpty())
+        return copies;
+
+    modify("Duplicate",
+           [&](State& s)
+           {
+               const auto spb = s.grid.secondsPerBeat();
+               const BeatRange target{range.end, range.end + range.length()};
+               for (auto& t : s.tracks)
+               {
+                   if (!trackIds.contains(t.id))
+                       continue;
+
+                   auto pieces = copyRange(t.clips, range, spb);
+                   removeRange(t.clips, target, spb);
+                   for (auto& p : pieces)
+                   {
+                       p.timelineStartBeats += range.length();
+                       t.clips.push_back(p);
+                       copies.add(p.id);
+                   }
+               }
+           });
+    return copies;
+}
+
 void Edit::insertSilence(BeatRange range)
 {
     if (range.isEmpty())
