@@ -114,10 +114,11 @@ constexpr int minTrackHeight = 40;
 constexpr int mixerStripWidth = 78;
 constexpr int panelGap = 2;
 constexpr float overviewPhrase16LineWidth = 2.0f;
-constexpr int overviewHeight = 58;
+constexpr int overviewHeight = 72;       // tall enough for the header's times row
 constexpr int overviewHeaderPadding = 4; // the overview's header box above the track headers
 constexpr int overviewHeaderRow = 20;
-constexpr float overviewTimeFontHeight = 11.0f; // played / left times in the overview header
+constexpr float overviewTimeFontHeight = 12.5f; // played / left times in the overview header
+constexpr int overviewTimeRow = 16;             // their row under "Mix"
 constexpr int overviewTimeRefreshHz = 15;
 constexpr float cornerRadius = 2.0f;
 
