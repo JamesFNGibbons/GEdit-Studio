@@ -2,8 +2,8 @@
 # Copyright (C) 2026 James Gibbons
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Build, unit tests and source standards on every push and pull request, on macOS, Windows (MSVC)
-# and Linux. Each job uploads the built app and the test logs.
+# Build, unit tests and source standards on every push and pull request, on macOS and Linux.
+# Each job uploads the built app and the test logs.
 name: CI
 
 on:
@@ -16,16 +16,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest, ubuntu-latest]
+        os: [macos-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
 
     steps:
-      # Sources are checked out with LF everywhere (see .gitattributes); this makes it explicit on
-      # Windows runners, whose git defaults to core.autocrlf=true.
-      - name: Use LF line endings
-        if: runner.os == 'Windows'
-        run: git config --global core.autocrlf false
-
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # the standards check compares licence-header authors with the base revision
@@ -47,25 +41,12 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ninja
 
-      - name: Install Windows dependencies
-        if: runner.os == 'Windows'
-        run: choco install ninja --no-progress -y
-
-      # Puts MSVC (cl, link, the Windows SDK) on the PATH for Ninja.
-      - name: Set up MSVC
-        if: runner.os == 'Windows'
-        uses: ilammy/msvc-dev-cmd@v1
-        with:
-          arch: x64
-
       - name: Cache JUCE
         uses: actions/cache@v4
         with:
           path: build/_deps
           key: juce-${{ runner.os }}-${{ hashFiles('CMakeLists.txt') }}
 
-      # Configure and build run in the default shell: on Windows (pwsh) that keeps MSVC's link.exe
-      # ahead of Git Bash's /usr/bin/link on the PATH.
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
 
@@ -87,7 +68,6 @@ jobs:
           cd "build/GEditStudio_artefacts/Debug" || exit 0
           case "$RUNNER_OS" in
             macOS)   ditto -c -k --keepParent "GEdit Studio.app" "$GITHUB_WORKSPACE/dist/GEditStudio-macOS.zip" ;;
-            Windows) 7z a "$GITHUB_WORKSPACE/dist/GEditStudio-Windows.zip" "GEdit Studio.exe" ;;
             Linux)   tar -czf "$GITHUB_WORKSPACE/dist/GEditStudio-Linux.tar.gz" "GEdit Studio" ;;
           esac
 
