@@ -27,6 +27,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -35,10 +37,64 @@ namespace gedit::io
 
 namespace
 {
-void set(juce::DynamicObject& object, const juce::Identifier& key, const juce::var& value)
+/** The shortest decimal form of `value` that reads back as exactly the same double. */
+juce::String exactNumber(double value)
 {
-    object.setProperty(key, value);
+    if (!std::isfinite(value))
+        return "0";
+    char text[40] = {};
+    for (int digits = 15; digits <= 17; ++digits)
+    {
+        std::snprintf(text, sizeof(text), "%.*g", digits, value);
+        JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // exact compare is the point
+        if (std::strtod(text, nullptr) == value)
+            break;
+        JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+    }
+    return text;
 }
+
+/** Writes one flat JSON object, field by field. */
+class JsonWriter
+{
+public:
+    JsonWriter& field(const char* name)
+    {
+        text << (first ? "{\"" : ", \"") << name << "\": ";
+        first = false;
+        return *this;
+    }
+    JsonWriter& raw(const char* s)
+    {
+        text << s;
+        return *this;
+    }
+    JsonWriter& string(const juce::String& s)
+    {
+        text << '"' << s << '"';
+        return *this;
+    }
+    JsonWriter& number(double value)
+    {
+        text << exactNumber(value);
+        return *this;
+    }
+    JsonWriter& integer(int value)
+    {
+        text << value;
+        return *this;
+    }
+    JsonWriter& boolean(bool value)
+    {
+        text << (value ? "true" : "false");
+        return *this;
+    }
+    juce::String finish() const { return text + (first ? "{}" : "}"); }
+
+private:
+    juce::String text;
+    bool first = true;
+};
 
 /** A required finite number from `object`, or nullopt. */
 std::optional<double> number(const juce::var& object, const char* key)
@@ -111,37 +167,34 @@ juce::File AnalysisCache::getFileFor(const ContentHash& hash, const dsp::analysi
 juce::String AnalysisCache::serialise(const ContentHash& hash, const dsp::analysis::TrackAnalysis& a,
                                       const dsp::analysis::AnalysisOptions& options, int version)
 {
-    auto* root = new juce::DynamicObject();
-    const juce::var json(root);
-    set(*root, "format", formatName);
-    set(*root, "formatVersion", formatVersion);
-    set(*root, "analyserVersion", version);
-    set(*root, "options", options.getFingerprint());
-    set(*root, "hash", hash.toString());
+    // Written by hand rather than with juce::JSON, which rounds some doubles: a cached result must read back
+    // exactly as analysed. Every string written is plain ASCII that needs no escaping.
+    JsonWriter w;
+    w.field("format").string(formatName);
+    w.field("formatVersion").integer(formatVersion);
+    w.field("analyserVersion").integer(version);
+    w.field("options").string(options.getFingerprint());
+    w.field("hash").string(hash.toString());
 
-    set(*root, "bpm", a.bpm);
-    set(*root, "tempoConfidence", a.tempoConfidence);
-    juce::Array<juce::var> candidates;
-    for (const auto& c : a.tempoCandidates)
-        candidates.add(juce::Array<juce::var>{c.bpm, c.score});
-    set(*root, "tempoCandidates", candidates);
-    set(*root, "firstBeatSeconds", a.firstBeatSeconds);
-    set(*root, "beatTimes", encodeTimes(a.beatTimes));
-    set(*root, "downbeatFromAccents", a.downbeatFromAccents);
-    set(*root, "downbeatConfidence", a.downbeatConfidence);
-    set(*root, "audioStartSeconds", a.audioStartSeconds);
+    w.field("bpm").number(a.bpm);
+    w.field("tempoConfidence").number(a.tempoConfidence);
+    w.field("tempoCandidates").raw("[");
+    for (size_t i = 0; i < a.tempoCandidates.size(); ++i)
+        w.raw(i > 0 ? ", [" : "[")
+            .number(a.tempoCandidates[i].bpm)
+            .raw(", ")
+            .number(a.tempoCandidates[i].score)
+            .raw("]");
+    w.raw("]");
+    w.field("firstBeatSeconds").number(a.firstBeatSeconds);
+    w.field("beatTimes").string(encodeTimes(a.beatTimes));
+    w.field("downbeatFromAccents").boolean(a.downbeatFromAccents);
+    w.field("downbeatConfidence").number(a.downbeatConfidence);
+    w.field("audioStartSeconds").number(a.audioStartSeconds);
     if (a.key)
-    {
-        auto* key = new juce::DynamicObject();
-        set(*key, "tonic", a.key->tonic);
-        set(*key, "minor", a.key->isMinor);
-        set(*root, "key", juce::var(key));
-    }
-    set(*root, "keyConfidence", a.keyConfidence);
-
-    // 0 decimal places lets JUCE pick enough significant digits for every double to read back exactly.
-    return juce::JSON::toString(
-        json, juce::JSON::FormatOptions{}.withSpacing(juce::JSON::Spacing::singleLine).withMaxDecimalPlaces(0));
+        w.field("key").raw("{\"tonic\": ").integer(a.key->tonic).raw(", \"minor\": ").boolean(a.key->isMinor).raw("}");
+    w.field("keyConfidence").number(a.keyConfidence);
+    return w.finish();
 }
 
 std::optional<dsp::analysis::TrackAnalysis> AnalysisCache::deserialise(const juce::String& text,

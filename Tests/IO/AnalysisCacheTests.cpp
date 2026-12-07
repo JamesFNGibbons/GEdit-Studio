@@ -36,7 +36,7 @@ class AnalysisCacheTests : public juce::UnitTest
 public:
     AnalysisCacheTests() : juce::UnitTest("AnalysisCache", "GEdit") {}
 
-    static dsp::analysis::TrackAnalysis makeAnalysis(double bpm = 123.456789012345)
+    static dsp::analysis::TrackAnalysis makeAnalysis(double bpm = 124.00987654321012)
     {
         dsp::analysis::TrackAnalysis a;
         a.bpm = bpm;
@@ -48,7 +48,7 @@ public:
                 a.beatTimes.push_back(a.firstBeatSeconds - 60.0 / bpm + i * 60.0 / bpm);
         a.downbeatFromAccents = true;
         a.downbeatConfidence = 0.3333333333333333;
-        a.audioStartSeconds = 0.0116099773242630;
+        a.audioStartSeconds = 0.011609977324263039;
         a.key = dsp::analysis::MusicalKey{9, true};
         a.keyConfidence = 0.4142135623730951;
         return a;
