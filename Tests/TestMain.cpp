@@ -34,14 +34,16 @@ class ConsoleTestRunner final : public juce::UnitTestRunner
 };
 } // namespace
 
-int main()
+int main(int argc, char** argv)
 {
     // Message manager for components that post async messages (e.g. ChangeBroadcaster); torn down cleanly.
     juce::ScopedJuceInitialiser_GUI juce;
 
     ConsoleTestRunner runner;
     runner.setAssertOnFailure(false);
-    runner.runTestsInCategory("GEdit");
+    // `GEditTests --bench` runs the slow benchmarks (category "GEditBench") instead of the unit tests.
+    const bool bench = argc > 1 && juce::String(argv[1]) == "--bench";
+    runner.runTestsInCategory(bench ? "GEditBench" : "GEdit");
 
     int failures = 0;
     for (int i = 0; i < runner.getNumResults(); ++i)

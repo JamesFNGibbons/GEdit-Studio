@@ -56,7 +56,7 @@ gedit_add_layer(model  DIR Model  DEPENDS core)
 gedit_add_layer(dsp    DIR DSP    DEPENDS core
     JUCE_MODULES juce::juce_audio_basics juce::juce_dsp)
 gedit_add_layer(io     DIR IO     DEPENDS core model dsp
-    JUCE_MODULES juce::juce_audio_formats)
+    JUCE_MODULES juce::juce_audio_formats juce::juce_cryptography)
 gedit_add_layer(engine DIR Engine DEPENDS core model dsp io
     JUCE_MODULES juce::juce_audio_devices juce::juce_audio_utils)
 gedit_add_layer(ui     DIR UI     DEPENDS core model dsp io engine

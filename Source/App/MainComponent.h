@@ -222,14 +222,14 @@ private:
     io::AppSettings settings;
     io::AudioFormats audioFormats;
     engine::AudioEngine engine{edit, audioFormats};
-    ui::SourceThumbnails thumbnails{engine.getAudioFormats().getManager()};
+    ui::SourceThumbnails thumbnails{engine};
 
     ui::GEditLookAndFeel lookAndFeel;
     juce::ApplicationCommandManager commandManager;
     juce::TooltipWindow tooltipWindow{nullptr, 600};
 
     ui::ControlBar controlBar{edit, editorState, engine};
-    ui::BrowserPanel browser{engine, settings};
+    ui::BrowserPanel browser{engine, settings, thumbnails};
     ui::ArrangementView arrangement{edit, editorState, engine, thumbnails};
     ui::ClipDetailView detail{edit, editorState, engine, thumbnails};
     ui::MixerView mixer{edit, editorState, engine};

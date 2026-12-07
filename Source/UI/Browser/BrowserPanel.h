@@ -42,6 +42,8 @@ class AudioEngine;
 namespace gedit::ui
 {
 
+class SourceThumbnails;
+
 /** Left sidebar file browser, in the spirit of Ableton's browser.
 
     Layout: a header with the search field and the preview (headphones) toggle; below it a narrow
@@ -60,7 +62,7 @@ class BrowserPanel : public juce::Component, private juce::Timer, private juce::
 {
 public:
     /** `settings` is the app's shared settings store; it must outlive the panel. */
-    BrowserPanel(engine::AudioEngine&, io::AppSettings& settings);
+    BrowserPanel(engine::AudioEngine&, io::AppSettings& settings, SourceThumbnails& thumbnails);
     ~BrowserPanel() override;
 
     /** Double-click / Enter on an audio file. */

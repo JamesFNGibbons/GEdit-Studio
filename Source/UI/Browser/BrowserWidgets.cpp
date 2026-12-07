@@ -23,6 +23,7 @@
 #include "BrowserWidgets.h"
 
 #include "Core/TimeFormat.h"
+#include "UI/SourceThumbnails.h"
 #include "UI/Theme.h"
 
 namespace gedit::ui::browser
@@ -64,13 +65,13 @@ void PreviewButton::paintButton(juce::Graphics& g, bool isHighlighted, bool isDo
 }
 
 //==============================================================================================
-PreviewStrip::PreviewStrip(juce::AudioFormatManager& formats) : thumbnail(256, formats, cache)
+PreviewStrip::PreviewStrip(SourceThumbnails& t) : thumbnails(t)
 {
-    thumbnail.addChangeListener(this);
+    thumbnails.addChangeListener(this);
     setInterceptsMouseClicks(false, false);
 }
 
-PreviewStrip::~PreviewStrip() { thumbnail.removeChangeListener(this); }
+PreviewStrip::~PreviewStrip() { thumbnails.removeChangeListener(this); }
 
 void PreviewStrip::setFile(const juce::File& f)
 {
@@ -78,7 +79,7 @@ void PreviewStrip::setFile(const juce::File& f)
         return;
 
     file = f;
-    thumbnail.setSource(file.existsAsFile() ? new juce::FileInputSource(file) : nullptr);
+    thumbnails.setPreviewFile(file);
     repaint();
 }
 
@@ -89,21 +90,22 @@ void PreviewStrip::paint(juce::Graphics& g)
     g.fillRect(0, 0, getWidth(), 1);
 
     auto area = getLocalBounds().withTrimmedTop(1).reduced(2, 2);
-    const auto length = thumbnail.getTotalLength();
+    const auto length = thumbnails.getLengthSeconds(file).value_or(0.0);
 
-    if (file == juce::File() || thumbnail.getNumChannels() == 0 || length <= 0.0)
+    if (file == juce::File() || length <= 0.0)
     {
         g.setColour(theme::textDim.withAlpha(0.6f));
         g.setFont(theme::font(11.0f));
-        g.drawText(file == juce::File() ? juce::String("No file selected") : juce::String("Loading..."), area,
-                   juce::Justification::centred);
+        const auto text = file == juce::File()         ? juce::String("No file selected")
+                          : thumbnails.hasFailed(file) ? juce::String("Can't read this file")
+                                                       : juce::String("Loading...");
+        g.drawText(text, area, juce::Justification::centred);
         return;
     }
 
     // Draw mono-summed overview (both channels overlaid) so the strip stays legible at ~40 px.
     g.setColour(theme::accent.withAlpha(0.85f));
-    for (int ch = 0; ch < thumbnail.getNumChannels(); ++ch)
-        thumbnail.drawChannel(g, area, 0.0, length, ch, 1.0f);
+    thumbnails.drawRangeOverlaid(g, file, area, 0.0, length);
 
     // Duration in the corner.
     const auto label = core::timeformat::formatMinSec(length);
