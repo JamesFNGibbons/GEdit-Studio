@@ -41,15 +41,18 @@
 #include "UI/Mixer/MixerView.h"
 #include "UI/Overview/OverviewHeader.h"
 #include "UI/Overview/OverviewStrip.h"
+#include "UI/Sections/SectionHost.h"
 #include "UI/SourceThumbnails.h"
 #include "UI/StatusBar.h"
 
 namespace gedit::app
 {
 
-/** The main window's content: control bar on top, browser on the left, arrangement in the
-    middle, the clip detail view or the mixer below it and the status bar at the bottom. Owns the
-    model and the engine, and routes every keyboard shortcut / menu command. */
+/** The main window's content: control bar on top, status bar at the bottom and the current
+    section in between. The Studio section has the browser on the left, the overview and the
+    arrangement in the middle and the clip detail view or the mixer below it; the other sections
+    are shown by the section host. Owns the model and the engine, and routes every keyboard
+    shortcut / menu command. */
 class MainComponent : public juce::Component,
                       public juce::ApplicationCommandTarget,
                       public juce::MenuBarModel,
@@ -131,7 +134,17 @@ private:
         cmdToggleMixer,
         cmdToggleOverview,
         cmdOverviewFollows,
+        cmdSectionFirst, // one command per section, in switcher order: Studio, Stems, ... Export
+        cmdSectionLast = cmdSectionFirst + ui::numSections - 1,
     };
+
+    /** Show a section (Studio, Stems, ...) and remember it for the next launch. Playback,
+        selection and every panel's state carry on; only what's visible changes. */
+    void showSection(ui::Section section);
+    /** Switch to Studio for a command that acts on its panels. True if it wasn't showing. */
+    bool showStudio();
+    /** Lay out the Studio section's panels inside studioPanel. */
+    void layoutStudio();
 
     void editChanged() override;
     void jobQueueChanged(core::JobQueue&) override;
@@ -216,6 +229,14 @@ private:
     ui::OverviewStrip overview{edit, editorState, engine};
     ui::OverviewHeader overviewHeader;
     ui::StatusBar statusBar;
+
+    /** The Studio section: holds the browser, overview, arrangement, clip detail and mixer, laid
+        out by layoutStudio(). */
+    class StudioPanel;
+    std::unique_ptr<StudioPanel> studioPanel;
+    /** Everything between the control bar and the status bar: one panel per section. */
+    ui::SectionHost sections;
+    static constexpr const char* sectionKey = "view.section";
 
     /** Drag handles between panels. */
     class Divider;

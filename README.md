@@ -48,7 +48,10 @@ What works today:
 The layout follows Ableton Live's arrangement view:
 
 - **Control bar**: tap tempo, tempo field (drag or type), ÷2/×2, metronome, quantise + grid size, bars.beats.16ths
-  position, play/stop/loop, loop start/length, follow, CPU and output meter
+  position, play/stop/loop, loop start/length, the section switcher, follow, CPU and output meter
+- **Sections** (switcher in the control bar, ⌘⌥1–⌘⌥6): **Studio** is the editing layout described below;
+  **Stems**, **Restore**, **Master**, **Library** and **Export** are coming in later releases. The transport keeps
+  running and your selection is kept when you switch, and the app reopens in the section you left it in
 - **Browser** (left): places, folder tree, search (⌘F), drag files onto the arrangement or double-click
   to load (into an edit that already has audio, the file is added as a new track). Turn on the headphones toggle to preview files when you select them (Space or Esc stops a preview)
 - **Overview** (top, ⌘⌥O): the rendered mix, from the same renderer as playback and export, lined up with
@@ -93,6 +96,7 @@ The layout follows Ableton Live's arrangement view:
 | Quantise on/off | ⌘4 |
 | Undo / redo | ⌘Z / ⌘⇧Z |
 | Zoom in / out / fit | = / - / ⇧Z |
+| Sections: Studio / Stems / Restore / Master / Library / Export | ⌘⌥1 / ⌘⌥2 / ⌘⌥3 / ⌘⌥4 / ⌘⌥5 / ⌘⌥6 |
 | Toggle browser / clip detail / mixer / overview | ⌘⌥B / ⌘⌥L / Tab or ⌘⌥M / ⌘⌥O |
 | Follow playhead / metronome | ⌘⇧F / ⌘⇧M |
 | Taller / shorter waveforms, reset | ⌘⌥= / ⌘⌥- / ⌘⌥0 (or ⌘⌥+scroll) |

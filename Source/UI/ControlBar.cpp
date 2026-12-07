@@ -185,10 +185,16 @@ ControlBar::ControlBar(model::Edit& e, model::EditorState& es, engine::AudioEngi
 
     meter.setTooltip("Output level (left / right).");
 
+    sectionSwitcher.onSectionChosen = [this](Section section)
+    {
+        if (onSectionChosen)
+            onSectionChosen(section);
+    };
+
     for (auto* c : std::initializer_list<juce::Component*>{
              &tapButton, &tempoBox, &halveButton, &doubleButton, &timeSignature, &metronomeButton, &quantiseButton,
              &gridBox, &positionField, &playButton, &stopButton, &loopButton, &loopStartField, &loopLengthField,
-             &followButton, &cpuLabel, &meter})
+             &sectionSwitcher, &followButton, &cpuLabel, &meter})
         addAndMakeVisible(c);
 
     // Transport buttons shouldn't steal keyboard focus (Space must keep reaching the app).
@@ -212,6 +218,8 @@ ControlBar::~ControlBar()
     editorState.removeChangeListener(this);
     edit.removeListener(this);
 }
+
+void ControlBar::setSection(Section section) { sectionSwitcher.setSection(section); }
 
 // --- model sync ---------------------------------------------------------------------------------
 
@@ -351,18 +359,27 @@ void ControlBar::resized()
     place(gridBox, 64, 0);
     const auto leftEnd = x;
 
-    // Right group, laid out from the right edge.
+    // Right group, laid out from the right edge: the section switcher, then follow, CPU and meter.
+    // The switcher shows every section when there's room beside the centre group, otherwise it
+    // collapses to a single menu button.
     constexpr int followW = 50, cpuW = 54, meterW = 64;
-    const auto rightStart = getWidth() - margin - (followW + spacing + cpuW + spacing + meterW);
+    constexpr int timeW = 74, transportW = 26, sectionGap = 8;
+    constexpr int centreW = timeW + sectionGap + 3 * transportW + 2 * spacing + sectionGap + timeW + spacing + timeW;
+    const auto fixedStart = getWidth() - margin - (followW + spacing + cpuW + spacing + meterW);
+    const auto roomForSwitcher = fixedStart - (leftEnd + groupGap + centreW + groupGap) - groupGap;
+    const bool compactSwitcher = roomForSwitcher < SectionSwitcher::getPreferredWidth(false);
+    sectionSwitcher.setCompact(compactSwitcher);
+    const auto switcherW = SectionSwitcher::getPreferredWidth(compactSwitcher);
+    const auto rightStart = fixedStart - groupGap - switcherW;
     x = rightStart;
+    place(sectionSwitcher, switcherW, 0);
+    divider();
     place(followButton, followW);
     place(cpuLabel, cpuW);
     // The meter is shorter than other controls: two 4px bars.
     meter.setBounds(x, (getHeight() - 11) / 2, meterW, 11);
 
     // Centre group: centred in the window, but pushed aside rather than overlapping its neighbours.
-    constexpr int timeW = 74, transportW = 26, sectionGap = 8;
-    constexpr int centreW = timeW + sectionGap + 3 * transportW + 2 * spacing + sectionGap + timeW + spacing + timeW;
     x = juce::jmax(leftEnd + groupGap, juce::jmin((getWidth() - centreW) / 2, rightStart - groupGap - centreW));
     dividerXs.add(x - groupGap / 2);
     place(positionField, timeW, sectionGap);

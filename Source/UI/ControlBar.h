@@ -25,6 +25,7 @@
 #include "Engine/AudioEngine.h"
 #include "Model/Edit.h"
 #include "Model/EditorState.h"
+#include "UI/Sections/SectionSwitcher.h"
 #include "UI/Widgets/IconButton.h"
 #include "UI/Widgets/LevelMeter.h"
 #include "UI/Widgets/NumberBox.h"
@@ -39,7 +40,7 @@ namespace gedit::ui
 
     left   TAP | tempo | /2 x2 | time signature | metronome | grid quantise
     centre position | play stop loop | loop start | loop length
-    right  follow | CPU | output meter
+    right  section switcher | follow | CPU | output meter
 
     Model-backed controls (tempo, loop, grid, follow) refresh from Edit / EditorState
     notifications, so undo/redo shows up immediately. Engine readouts (position, play state,
@@ -59,6 +60,11 @@ public:
         marker). If unset, the buttons call engine.play() / engine.stop() directly. */
     std::function<void()> onPlay;
     std::function<void()> onStop;
+
+    /** A section was picked in the section switcher. The owner switches and calls setSection(). */
+    std::function<void(Section)> onSectionChosen;
+    /** Show `section` as the current one in the section switcher. */
+    void setSection(Section section);
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -100,6 +106,7 @@ private:
     TimeField loopLengthField{TimeField::Mode::length};
 
     // Right group.
+    SectionSwitcher sectionSwitcher;
     juce::TextButton followButton{"Follow"};
     juce::Label cpuLabel;
     LevelMeter meter;
