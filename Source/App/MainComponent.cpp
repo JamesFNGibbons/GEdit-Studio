@@ -21,6 +21,8 @@
  */
 
 #include "MainComponent.h"
+
+#include "Core/TimeFormat.h"
 #include "UI/Theme.h"
 
 namespace gedit::app
@@ -196,6 +198,7 @@ void MainComponent::loadAudioFile(const juce::File& file)
     savedState = edit.getProjectState(); // a freshly loaded file has nothing to save yet
     resetViewAfterLoad();
     statusBar.setMessage("Loaded " + file.getFileName());
+    analyseSource(settings.getBool("analysis.detectTempoOnLoad", true));
 }
 
 void MainComponent::openProject(const juce::File& file)
@@ -567,6 +570,76 @@ void MainComponent::recoverFrom(const io::RecoveryStore::Orphan& orphan)
     }
 }
 
+// --- tempo and key detection ----------------------------------------------------------------
+void MainComponent::analyseSource(bool applyGrid)
+{
+    if (!edit.hasSource())
+        return;
+
+    jobQueue.cancel(analysisJob);
+    sourceAnalysis.reset();
+
+    const auto file = edit.getSourceFile();
+    const auto gridWhenStarted = edit.getBeatGrid();
+    auto job = std::make_unique<engine::AnalysisJob>(audioFormats, file);
+    const auto result = job->getResult();
+
+    juce::Component::SafePointer<MainComponent> safe(this);
+    analysisJob =
+        jobQueue.add(std::move(job),
+                     [safe, result, file, applyGrid, gridWhenStarted](const juce::Result& outcome)
+                     {
+                         if (safe == nullptr || core::Job::isCancelledResult(outcome))
+                             return;
+                         if (outcome.failed())
+                         {
+                             safe->statusBar.setMessage("Couldn't detect the tempo: " + outcome.getErrorMessage());
+                             return;
+                         }
+                         safe->analysisFinished(file, *result, applyGrid, gridWhenStarted);
+                     });
+}
+
+void MainComponent::analysisFinished(const juce::File& file, const dsp::analysis::TrackAnalysis& analysis,
+                                     bool applyGrid, const model::BeatGrid& gridWhenStarted)
+{
+    if (edit.getSourceFile() != file)
+        return; // a different file was loaded meanwhile
+
+    sourceAnalysis = analysis;
+
+    juce::String message;
+    const bool confident = analysis.hasTempo() && analysis.tempoConfidence >= minimumTempoConfidence;
+    if (!analysis.hasTempo())
+        message = "No steady beat found: set the BPM and bar 1 by hand";
+    else
+        message = "Detected " + juce::String(analysis.bpm, 2) + " BPM";
+
+    // Only touch the grid if the user hasn't changed it while the analysis ran.
+    if (applyGrid && confident && edit.getBeatGrid() == gridWhenStarted)
+    {
+        const bool wasSaved = !hasUnsavedChanges();
+        edit.beginGesture("Detect Tempo");
+        edit.setBeatGrid(model::BeatGrid(analysis.bpm, analysis.firstBeatSeconds, edit.getBeatGrid().getBeatsPerBar()));
+        edit.endGesture();
+        if (wasSaved)
+            savedState = edit.getProjectState(); // detection on load isn't an unsaved change
+        updateTitle();
+        message << ", bar 1 at "
+                << core::timeformat::formatMinSec(analysis.firstBeatSeconds, core::timeformat::Precision::milliseconds);
+    }
+    else if (analysis.hasTempo() && !confident)
+    {
+        message << " (low confidence, grid not changed)";
+    }
+
+    if (analysis.key && analysis.keyConfidence >= minimumKeyConfidence)
+        message << " - key " << analysis.key->getName() << " (" << analysis.key->getCamelot() << ")";
+
+    statusBar.setMessage(message);
+    arrangement.zoomToFit();
+}
+
 // --- export and background jobs --------------------------------------------------------------
 void MainComponent::showExportDialog()
 {
@@ -701,13 +774,13 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandMa
 // --- commands -------------------------------------------------------------------------------
 void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
 {
-    commands.addArray(
-        {cmdOpen,          cmdSave,          cmdSaveAs,          cmdExportAudio, cmdCut,        cmdCopy,
-         cmdPaste,         cmdPlayStop,      cmdContinue,        cmdSplit,       cmdDelete,     cmdDeleteTime,
-         cmdDuplicate,     cmdInsertSilence, cmdLoopSelection,   cmdToggleLoop,  cmdSelectAll,  cmdDeselect,
-         cmdUndo,          cmdRedo,          cmdZoomIn,          cmdZoomOut,     cmdZoomFit,    cmdToggleBrowser,
-         cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,      cmdWaveZoomIn, cmdWaveZoomOut,
-         cmdWaveZoomReset, cmdTrackFill,     cmdToggleQuantise});
+    commands.addArray({cmdOpen,          cmdSave,          cmdSaveAs,          cmdExportAudio,   cmdDetectTempo,
+                       cmdCut,           cmdCopy,          cmdPaste,           cmdPlayStop,      cmdContinue,
+                       cmdSplit,         cmdDelete,        cmdDeleteTime,      cmdDuplicate,     cmdInsertSilence,
+                       cmdLoopSelection, cmdToggleLoop,    cmdSelectAll,       cmdDeselect,      cmdUndo,
+                       cmdRedo,          cmdZoomIn,        cmdZoomOut,         cmdZoomFit,       cmdToggleBrowser,
+                       cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,        cmdWaveZoomIn,
+                       cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise});
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -727,6 +800,11 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
         case cmdExportAudio:
             info.setInfo("Export Audio...", "Render the arrangement, loop or selection to an audio file", "File", 0);
             info.addDefaultKeypress('r', cmd | MK::shiftModifier);
+            info.setActive(hasSource);
+            break;
+        case cmdDetectTempo:
+            info.setInfo("Detect Tempo and Key", "Analyse the track and set the BPM and bar 1 automatically", "Edit",
+                         0);
             info.setActive(hasSource);
             break;
         case cmdCut:
@@ -893,6 +971,7 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdSave: saveProject(); break;
         case cmdCut: cutSelection(); break;
         case cmdExportAudio: showExportDialog(); break;
+        case cmdDetectTempo: analyseSource(true); break;
         case cmdCopy: copySelection(); break;
         case cmdPaste: pasteClipboard(); break;
         case cmdSaveAs: saveProjectAs(); break;
@@ -978,6 +1057,8 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             add(cmdCut);
             add(cmdCopy);
             add(cmdPaste);
+            m.addSeparator();
+            add(cmdDetectTempo);
             m.addSeparator();
             add(cmdSplit);
             add(cmdDuplicate);

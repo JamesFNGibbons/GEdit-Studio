@@ -21,7 +21,9 @@ Early but usable. The layout follows Ableton Live's arrangement workflow:
 ### Workflow
 
 1. Drop a track on the arrangement (or double-click it in the browser).
-2. Set the BPM and drag the 1.1.1 marker in the clip detail view onto the first downbeat.
+2. The BPM, bar 1 and key are detected automatically (the status bar shows the result; ⌘Z undoes it). If
+   the detection is off, set the BPM (or use ÷2 / ×2) and drag the 1.1.1 marker in the clip detail view onto the
+   first downbeat. Edit > Detect Tempo and Key runs it again.
 3. Chop on the grid and rearrange. With **Quantise** on (the **Q** button, on by default, ⌘4), selections,
    clip moves and trims, the loop brace, the insert marker and region handles all snap to the grid size
    chosen next to it, so every cut stays in time. Hold ⌘ while dragging to bypass it once.

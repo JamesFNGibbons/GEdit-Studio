@@ -23,6 +23,8 @@
 #pragma once
 
 #include "Core/Jobs/JobQueue.h"
+#include "DSP/Analysis/TrackAnalyser.h"
+#include "Engine/AnalysisJob.h"
 #include "Engine/AudioEngine.h"
 #include "IO/AppSettings.h"
 #include "IO/AudioFormats.h"
@@ -86,6 +88,7 @@ private:
         cmdSave,
         cmdSaveAs,
         cmdExportAudio,
+        cmdDetectTempo,
         cmdCut,
         cmdCopy,
         cmdPaste,
@@ -120,6 +123,12 @@ private:
     void editChanged() override;
     void jobQueueChanged(core::JobQueue&) override;
     void showExportDialog();
+
+    /** Analyse the source in the background. With `applyGrid`, the detected tempo and bar 1 become the
+        beat grid (one undo step) unless the user changes the grid first. */
+    void analyseSource(bool applyGrid);
+    void analysisFinished(const juce::File& file, const dsp::analysis::TrackAnalysis& analysis, bool applyGrid,
+                          const model::BeatGrid& gridWhenStarted);
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
 
     void openFileChooser();
@@ -195,9 +204,14 @@ private:
     model::Edit::ProjectState lastAutosave;
     juce::TimedCallback autosaveTimer{[this] { autosave(); }};
 
+    static constexpr double minimumTempoConfidence = 0.2; ///< below this, detection doesn't touch the grid
+    static constexpr double minimumKeyConfidence = 0.15;  ///< below this, the key isn't shown
+    std::optional<dsp::analysis::TrackAnalysis> sourceAnalysis;
+
     // Declared last so it's destroyed first: jobs may use anything above.
     core::JobQueue jobQueue{1};
     juce::Component::SafePointer<juce::DialogWindow> exportWindow;
+    core::JobQueue::JobId analysisJob = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };
