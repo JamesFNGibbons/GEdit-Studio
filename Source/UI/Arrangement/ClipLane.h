@@ -72,9 +72,11 @@ public:
     /** Content y (track layout coordinates) of a y in this component. */
     int toContentY(float y) const noexcept { return static_cast<int>(std::floor(y)) + scrollY; }
 
-    /** Show where a dragged file would land: a line at content y and a marker at `beat`, or hide
-        it (nullopt). */
-    void setDropIndicator(std::optional<int> contentY, std::optional<double> beat = std::nullopt);
+    /** Show where a dragged file would land: a line at content y where a new track would go, or a
+        highlight over the empty track (index) it would fill, and a marker at `beat`; or hide it
+        (contentY nullopt). */
+    void setDropIndicator(std::optional<int> contentY, std::optional<double> beat = std::nullopt,
+                          std::optional<int> intoTrack = std::nullopt);
 
     /** Asked to scroll vertically by this many pixels while a drag runs off the top or bottom. */
     std::function<void(int)> onAutoScrollY;
@@ -139,6 +141,7 @@ private:
     int scrollY = 0;
     std::optional<int> dropLineY;
     std::optional<double> dropBeat;
+    std::optional<int> dropIntoTrack;
 
     // --- drag state -------------------------------------------------------------------------------
     Drag drag = Drag::none;

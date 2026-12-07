@@ -146,10 +146,12 @@ private:
     void openFileChooser();
     void loadAudioFile(const juce::File& file);
     /** Add each file as a new track, the first at `insertIndex` (default: the end), bar 1 at
-        `downbeatAtBeats` if given. One undo step; the new tracks are selected and analysed. */
+        `downbeatAtBeats` if given. With `intoTrack` (an empty track) the first file goes onto that
+        track instead and the rest below it. One undo step; the tracks are selected and analysed. */
     void addAudioTracks(const juce::Array<juce::File>& files, std::optional<int> insertIndex,
-                        std::optional<double> downbeatAtBeats);
-    void filesDroppedOnArrangement(const juce::Array<juce::File>& files, int insertIndex, double beat);
+                        std::optional<double> downbeatAtBeats, std::optional<juce::Uuid> intoTrack = std::nullopt);
+    void filesDroppedOnArrangement(const juce::Array<juce::File>& files, int insertIndex,
+                                   std::optional<juce::Uuid> intoTrack, double beat);
     void insertTrack();
     /** Name for the title bar and prompts: the first source's file name. */
     juce::String getEditName() const;

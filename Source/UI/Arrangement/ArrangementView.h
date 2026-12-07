@@ -55,8 +55,9 @@ class SourceThumbnails;
     part of the edit.
 
     Accepts browser drags (description "file:<absolute path>") and OS file drops of audio files and
-    reports them through onFilesDropped with where they should go: dropped onto a track, the new
-    track goes below it; dropped under the last track, it goes at the end. A line shows the spot
+    reports them through onFilesDropped with where they should go: dropped onto an empty track, it
+    goes on that track; dropped onto another track, the new track goes below it; dropped under the
+    last track, it goes at the end. A line (or a highlight over the empty track) shows the spot
     while dragging. Right-clicking the empty area below the last track offers Insert Audio Track.
     Wheel / trackpad scrolls (vertically through the tracks when they overflow,
     Shift or a sideways swipe for time); Cmd+wheel or pinch zooms around the mouse. Keyboard
@@ -87,9 +88,12 @@ public:
     /** Fit the tracks into the view: a single track fills it, several share it evenly. */
     void fitTrackHeights();
 
-    /** Audio files dropped from the browser or the OS: where the first new track goes (track index)
-        and the beat its bar 1 should land on (snapped to a bar while quantise is on). */
-    std::function<void(const juce::Array<juce::File>& files, int insertIndex, double beat)> onFilesDropped;
+    /** Audio files dropped from the browser or the OS: where the first new track goes (track index),
+        the empty track it was dropped onto (which the first file should fill instead) if any, and the
+        beat its bar 1 should land on (snapped to a bar while quantise is on). */
+    std::function<void(const juce::Array<juce::File>& files, int insertIndex, std::optional<juce::Uuid> intoTrack,
+                       double beat)>
+        onFilesDropped;
 
     // juce::Component
     void paint(juce::Graphics&) override;
@@ -136,10 +140,12 @@ private:
     void setScrollY(int y);
     juce::Rectangle<int> getTracksArea() const;
 
-    /** Where a drop at (x, y) in this component would put a new track, and at which beat. */
+    /** Where a drop at (x, y) in this component would put a new track (or the empty track it would
+        fill), and at which beat. */
     struct DropTarget
     {
         int insertIndex = 0;
+        std::optional<int> intoTrack; ///< index of the empty track under the pointer
         double beat = 0.0;
     };
     DropTarget getDropTarget(juce::Point<int>) const;

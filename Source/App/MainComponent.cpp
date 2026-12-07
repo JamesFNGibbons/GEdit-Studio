@@ -95,8 +95,9 @@ MainComponent::MainComponent()
     controlBar.onPlay = [this] { play(true); };
     controlBar.onStop = [this] { stop(); };
     browser.onFileChosen = [this](const juce::File& f) { loadFile(f); };
-    arrangement.onFilesDropped = [this](const juce::Array<juce::File>& files, int index, double beat)
-    { filesDroppedOnArrangement(files, index, beat); };
+    arrangement.onFilesDropped =
+        [this](const juce::Array<juce::File>& files, int index, std::optional<juce::Uuid> intoTrack, double beat)
+    { filesDroppedOnArrangement(files, index, intoTrack, beat); };
 
     edit.addListener(this);
     jobQueue.addListener(this);
@@ -183,10 +184,15 @@ bool isProjectFile(const juce::File& f) { return f.hasFileExtension(io::ProjectS
 
 void MainComponent::loadFile(const juce::File& file)
 {
-    // Audio into an edit that already has some: add a track, nothing to discard.
-    if (!isProjectFile(file) && edit.hasSource())
+    // Audio into an edit that already has some, or has tracks waiting for some: add it, nothing to
+    // discard. A selected empty track gets the file; otherwise it goes on a new track at the end.
+    if (!isProjectFile(file) && (edit.hasSource() || !edit.getTracks().empty()))
     {
-        addAudioTracks({file}, std::nullopt, std::nullopt);
+        std::optional<juce::Uuid> intoTrack;
+        if (const auto selected = editorState.getSelectedTrack())
+            if (const auto* track = edit.findTrack(*selected); track != nullptr && track->clips.empty())
+                intoTrack = track->id;
+        addAudioTracks({file}, std::nullopt, std::nullopt, intoTrack);
         return;
     }
 
@@ -219,7 +225,7 @@ void MainComponent::loadAudioFile(const juce::File& file)
 }
 
 void MainComponent::addAudioTracks(const juce::Array<juce::File>& files, std::optional<int> insertIndex,
-                                   std::optional<double> downbeatAtBeats)
+                                   std::optional<double> downbeatAtBeats, std::optional<juce::Uuid> intoTrack)
 {
     engine.stopPreview();
 
@@ -230,11 +236,22 @@ void MainComponent::addAudioTracks(const juce::Array<juce::File>& files, std::op
     edit.beginGesture(files.size() == 1 ? "Add Track" : "Add Tracks");
     for (const auto& file : files)
     {
+        // The first file to load fills the empty track: it is added just above it, then merged into it,
+        // so the track keeps its place, settings and id.
+        const auto fillIndex = intoTrack && added.isEmpty() ? edit.indexOfTrack(*intoTrack) : std::nullopt;
+        if (fillIndex)
+            index = *fillIndex;
+
         juce::Uuid trackId;
         if (const auto result = engine.addTrackFromFile(file, downbeatAtBeats, index, &trackId); result.failed())
         {
             failed.add(result.getErrorMessage());
             continue;
+        }
+        if (fillIndex)
+        {
+            edit.mergeTrackInto(trackId, *intoTrack);
+            trackId = *intoTrack;
         }
         added.add(trackId);
         ++index;
@@ -261,13 +278,14 @@ void MainComponent::addAudioTracks(const juce::Array<juce::File>& files, std::op
             analyseSource(track->clips.front().sourceId, detect);
 }
 
-void MainComponent::filesDroppedOnArrangement(const juce::Array<juce::File>& files, int insertIndex, double beat)
+void MainComponent::filesDroppedOnArrangement(const juce::Array<juce::File>& files, int insertIndex,
+                                              std::optional<juce::Uuid> intoTrack, double beat)
 {
     if (files.isEmpty())
         return;
 
-    // Into an empty arrangement the first file starts the edit, as when opening it.
-    if (!edit.hasSource())
+    // Into an edit with no tracks at all the first file starts the edit, as when opening it.
+    if (edit.getTracks().empty())
     {
         loadFile(files.getFirst());
         juce::Array<juce::File> rest(files);
@@ -277,7 +295,8 @@ void MainComponent::filesDroppedOnArrangement(const juce::Array<juce::File>& fil
         return;
     }
 
-    addAudioTracks(files, insertIndex, beat);
+    // Until a file sets the tempo, beats don't mean much: the first file goes on the first bar line.
+    addAudioTracks(files, insertIndex, edit.hasSource() ? std::optional<double>(beat) : std::nullopt, intoTrack);
 }
 
 void MainComponent::insertTrack()
