@@ -43,6 +43,8 @@
 #include "UI/Overview/OverviewHeader.h"
 #include "UI/Overview/OverviewStrip.h"
 #include "UI/Sections/SectionHost.h"
+#include "UI/Settings/AudioDeviceSettings.h"
+#include "UI/Settings/SettingsWindow.h"
 #include "UI/SourceThumbnails.h"
 #include "UI/StatusBar.h"
 
@@ -76,6 +78,10 @@ public:
     /** Dev aid for snapshots: run the commands with these short names (e.g. "Mixer"), in order.
         "Go To <seconds>" moves the insert marker and playhead there instead. */
     void invokeCommandsNamed(const juce::StringArray& names);
+
+    /** Open the Settings window on page `pageId` ("general", "audio", ...); empty shows the page last
+        shown. Message thread. */
+    void showSettings(const juce::String& pageId = {});
 
     /** Ask to save unsaved changes, then call `proceed` unless the user cancels. Message thread. */
     void confirmDiscardChanges(std::function<void()> proceed);
@@ -135,6 +141,7 @@ private:
         cmdToggleMixer,
         cmdToggleOverview,
         cmdOverviewFollows,
+        cmdSettings,
         cmdSectionFirst, // one command per section, in switcher order: Studio, Stems, ... Export
         cmdSectionLast = cmdSectionFirst + ui::numSections - 1,
     };
@@ -225,6 +232,8 @@ private:
     io::AppSettings settings;
     io::AudioFormats audioFormats;
     engine::AudioEngine engine{edit, audioFormats};
+    /** Reopens the audio device chosen in Settings > Audio, and saves every change to it. */
+    ui::AudioDeviceSettings audioDeviceSettings{engine.getDeviceManager(), settings};
     ui::SourceThumbnails thumbnails{engine};
 
     ui::GEditLookAndFeel lookAndFeel;
@@ -276,7 +285,8 @@ private:
     juce::File projectFile;               // empty until saved or opened
     model::Edit::ProjectState savedState; // what's on disk (or what was loaded), to detect changes
 
-    static constexpr int autosaveIntervalMs = 30000;
+    /** Every N seconds (0 = off), from Settings > General. */
+    void setAutosaveInterval(int seconds);
     io::RecoveryStore recovery; // its file is deleted on a normal exit
     model::Edit::ProjectState lastAutosave;
     juce::TimedCallback autosaveTimer{[this] { autosave(); }};
@@ -287,6 +297,8 @@ private:
     // Declared last so it's destroyed first: jobs may use anything above.
     core::JobQueue jobQueue{1};
     juce::Component::SafePointer<juce::DialogWindow> exportWindow;
+    /** Created the first time it's opened; closing it only hides it. */
+    std::unique_ptr<ui::SettingsWindow> settingsWindow;
     core::JobQueue::JobId analysisJob = 0;
     /** Decoding of dropped and opened audio files has its own queue, so a long analysis on the one
         above never holds up a drop, and several dropped files decode side by side. */

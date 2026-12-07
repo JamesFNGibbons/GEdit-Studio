@@ -103,6 +103,53 @@ inline juce::Path metronome()
     return p;
 }
 
+/** Speaker: a small box and cone with two sound waves (audio settings). */
+inline juce::Path speaker()
+{
+    juce::Path p;
+    p.startNewSubPath(0.05f, 0.36f);
+    p.lineTo(0.25f, 0.36f);
+    p.lineTo(0.50f, 0.12f);
+    p.lineTo(0.50f, 0.88f);
+    p.lineTo(0.25f, 0.64f);
+    p.lineTo(0.05f, 0.64f);
+    p.closeSubPath();
+
+    juce::Path waves;
+    waves.addCentredArc(0.52f, 0.5f, 0.18f, 0.18f, 0.0f, 0.75f, 2.39f, true);
+    waves.addCentredArc(0.52f, 0.5f, 0.36f, 0.36f, 0.0f, 0.75f, 2.39f, true);
+    juce::Path stroked;
+    juce::PathStrokeType(0.09f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded)
+        .createStrokedPath(stroked, waves);
+    p.addPath(stroked);
+    return p;
+}
+
+/** Three sliders with knobs at different heights (general settings). */
+inline juce::Path sliders()
+{
+    juce::Path p;
+    const float xs[] = {0.18f, 0.5f, 0.82f};
+    const float knobs[] = {0.32f, 0.68f, 0.45f};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        p.addRectangle(xs[i] - 0.035f, 0.05f, 0.07f, 0.9f);
+        p.addEllipse(xs[i] - 0.12f, knobs[i] - 0.12f, 0.24f, 0.24f);
+    }
+    return p;
+}
+
+/** The icon called `name` ("speaker", "sliders"), or an empty path for an unknown name. Settings
+    pages name their sidebar icon this way; add new icons here. */
+inline juce::Path byName(const juce::String& name)
+{
+    if (name == "speaker")
+        return speaker();
+    if (name == "sliders")
+        return sliders();
+    return {};
+}
+
 /** Fill `icon` centred inside `area`, preserving its proportions. */
 inline void draw(juce::Graphics& g, const juce::Path& icon, juce::Rectangle<float> area)
 {

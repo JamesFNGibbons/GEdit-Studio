@@ -34,6 +34,18 @@ Once the track is in, the app works out its tempo, the position of bar 1 and its
 
 <!-- screenshot: the empty window on first launch -->
 
+## Settings
+
+Choose **GEdit Studio > Settings...** (⌘,) to open the Settings window. Changes apply straight away and are
+remembered.
+
+- **General**: whether a file's tempo and key are detected when you load it, and how often unsaved work is
+  autosaved for crash recovery (or turn autosave off).
+- **Audio**: the device the app plays through (built-in speakers, headphones or an audio interface), its output
+  channels, sample rate and buffer size. **Test** plays a short tone. The line at the top shows the device in use
+  and its latency. If you hear clicks or dropouts, raise the buffer size. If the saved device isn't connected
+  next time, the app uses the default output.
+
 ## A tour of the window
 
 <!-- screenshot: the Studio section with a track loaded, each area labelled -->

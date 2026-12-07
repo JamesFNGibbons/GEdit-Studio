@@ -157,6 +157,27 @@ constexpr float comingSoonBadgeHeight = 10.5f;
 constexpr int comingSoonButtonWidth = 136;
 constexpr int comingSoonButtonHeight = 26;
 
+// --- Settings window -----------------------------------------------------------------------------
+// UI/Settings/SettingsWindow: a sidebar of pages on the left, the selected page on the right.
+inline const juce::Colour settingsSidebar{0xff1b1d21};
+inline const juce::Colour settingsSidebarHover{0x0fffffff};
+inline const juce::Colour settingsSidebarSelected{0x26ffa53d}; // accent, faint
+constexpr int settingsWindowWidth = 720;
+constexpr int settingsWindowHeight = 520;
+constexpr int settingsWindowMinWidth = 560;
+constexpr int settingsWindowMinHeight = 380;
+constexpr int settingsSidebarWidth = 170;
+constexpr int settingsSidebarItemHeight = 32;
+constexpr int settingsPadding = 18;   // around the page and between its groups
+constexpr int settingsRowHeight = 26; // one labelled control
+constexpr int settingsRowGap = 10;
+constexpr int settingsLabelWidth = 210;      // the label column on a page
+constexpr int settingsControlWidth = 220;    // combo boxes on a page
+constexpr float settingsTitleHeight = 20.0f; // the page heading
+constexpr float settingsTextHeight = 13.0f;
+constexpr float settingsHintHeight = 11.5f; // the dim explanation under a control
+constexpr float settingsIconSize = 15.0f;
+
 inline juce::Font font(float height = 13.0f, bool bold = false)
 {
     return juce::Font(juce::FontOptions(height, bold ? juce::Font::bold : juce::Font::plain));

@@ -113,6 +113,7 @@ if(GEDIT_BUILD_TESTS)
     # UI classes with logic worth testing are added one by one.
     file(GLOB GEDIT_TESTED_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Sections/*.cpp)
     target_sources(GEditTests PRIVATE ${GEDIT_TESTED_UI_SOURCES})
+    target_sources(GEditTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Settings/SettingsPageList.cpp)
 
     target_link_libraries(GEditTests
         PRIVATE
