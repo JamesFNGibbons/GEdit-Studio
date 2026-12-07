@@ -1,14 +1,33 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "TrackHeader.h"
 
 #include "UI/Theme.h"
 
-namespace gedit
+namespace gedit::ui
 {
 
-TrackHeader::TrackHeader(Edit& e) : edit(e)
-{
-    setOpaque(true);
-}
+TrackHeader::TrackHeader(model::Edit& e) : edit(e) { setOpaque(true); }
 
 void TrackHeader::paint(juce::Graphics& g)
 {
@@ -43,8 +62,8 @@ void TrackHeader::paint(juce::Graphics& g)
     }
 
     const auto n = static_cast<int>(clips.size());
-    g.drawText(juce::String(n) + (n == 1 ? " clip" : " clips"), r.removeFromTop(16),
-               juce::Justification::centredLeft, true);
+    g.drawText(juce::String(n) + (n == 1 ? " clip" : " clips"), r.removeFromTop(16), juce::Justification::centredLeft,
+               true);
 
     const auto bpm = edit.getBeatGrid().getBpm();
     g.drawText(juce::String(bpm, 2) + " BPM", r.removeFromTop(16), juce::Justification::centredLeft, true);
@@ -55,4 +74,4 @@ void TrackHeader::paint(juce::Graphics& g)
                r.removeFromTop(16), juce::Justification::centredLeft, true);
 }
 
-} // namespace gedit
+} // namespace gedit::ui

@@ -1,9 +1,31 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "NumberBox.h"
 #include "UI/Theme.h"
 
 #include <cmath>
 
-namespace gedit
+namespace gedit::ui
 {
 
 NumberBox::NumberBox()
@@ -112,9 +134,21 @@ bool NumberBox::keyPressed(const juce::KeyPress& key)
 {
     const auto unit = step > 0.0 ? step : sensitivity * 10.0;
 
-    if (key == juce::KeyPress::upKey) { setValue(value + unit); return true; }
-    if (key == juce::KeyPress::downKey) { setValue(value - unit); return true; }
-    if (key == juce::KeyPress::returnKey) { showEditor(); return true; }
+    if (key == juce::KeyPress::upKey)
+    {
+        setValue(value + unit);
+        return true;
+    }
+    if (key == juce::KeyPress::downKey)
+    {
+        setValue(value - unit);
+        return true;
+    }
+    if (key == juce::KeyPress::returnKey)
+    {
+        showEditor();
+        return true;
+    }
     if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey)
     {
         setValue(defaultValue);
@@ -164,4 +198,4 @@ void NumberBox::hideEditor(bool commit)
     repaint();
 }
 
-} // namespace gedit
+} // namespace gedit::ui

@@ -1,9 +1,31 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "ClipPropertyBoxes.h"
 #include "UI/Theme.h"
 
 #include <cmath>
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
@@ -18,8 +40,8 @@ juce::String formatTime(double seconds)
     const auto minutes = totalMs / 60000;
     const auto secs = (totalMs / 1000) % 60;
     const auto ms = totalMs % 1000;
-    return juce::String(minutes) + ":" + juce::String(secs).paddedLeft('0', 2) + "."
-           + juce::String(ms).paddedLeft('0', 3);
+    return juce::String(minutes) + ":" + juce::String(secs).paddedLeft('0', 2) + "." +
+           juce::String(ms).paddedLeft('0', 3);
 }
 
 /** Accepts "m:ss.mmm" or plain seconds. */
@@ -27,8 +49,8 @@ double parseTime(const juce::String& text)
 {
     const auto t = text.trim();
     if (t.containsChar(':'))
-        return t.upToFirstOccurrenceOf(":", false, false).getDoubleValue() * 60.0
-               + t.fromFirstOccurrenceOf(":", false, false).getDoubleValue();
+        return t.upToFirstOccurrenceOf(":", false, false).getDoubleValue() * 60.0 +
+               t.fromFirstOccurrenceOf(":", false, false).getDoubleValue();
     return t.getDoubleValue();
 }
 
@@ -41,7 +63,8 @@ public:
     static constexpr int columns = 4, rows = 2, cell = 18, gap = 3;
 
     ColourGrid(juce::Colour current, std::function<void(juce::Colour)> chosen)
-        : currentColour(current), onChosen(std::move(chosen))
+        : currentColour(current),
+          onChosen(std::move(chosen))
     {
         setSize(columns * cell + (columns + 1) * gap, rows * cell + (rows + 1) * gap);
     }
@@ -51,7 +74,7 @@ public:
         for (int i = 0; i < columns * rows; ++i)
         {
             const auto r = cellBounds(i).toFloat();
-            const auto c = clipColourForIndex(i);
+            const auto c = model::clipColourForIndex(i);
             g.setColour(c);
             g.fillRoundedRectangle(r, theme::cornerRadius);
 
@@ -73,7 +96,7 @@ public:
             return;
 
         if (onChosen)
-            onChosen(clipColourForIndex(i));
+            onChosen(model::clipColourForIndex(i));
         if (auto* box = findParentComponentOfClass<juce::CallOutBox>())
             box->dismiss();
     }
@@ -177,16 +200,17 @@ void ColourSwatch::mouseUp(const juce::MouseEvent& e)
     if (!e.mouseWasClicked())
         return;
 
-    auto grid = std::make_unique<ColourGrid>(colour, [safe = juce::Component::SafePointer<ColourSwatch>(this)](juce::Colour c)
-    {
-        if (safe != nullptr && safe->onColourChosen)
-            safe->onColourChosen(c);
-    });
+    auto grid = std::make_unique<ColourGrid>(colour,
+                                             [safe = juce::Component::SafePointer<ColourSwatch>(this)](juce::Colour c)
+                                             {
+                                                 if (safe != nullptr && safe->onColourChosen)
+                                                     safe->onColourChosen(c);
+                                             });
     juce::CallOutBox::launchAsynchronously(std::move(grid), getScreenBounds(), nullptr);
 }
 
 //==============================================================================================
-ClipBox::ClipBox(Edit& e) : PropertyBox("Clip"), edit(e)
+ClipBox::ClipBox(model::Edit& e) : PropertyBox("Clip"), edit(e)
 {
     swatch.onColourChosen = [this](juce::Colour c)
     {
@@ -230,7 +254,7 @@ ClipBox::ClipBox(Edit& e) : PropertyBox("Clip"), edit(e)
     addAndMakeVisible(gainBox);
 }
 
-void ClipBox::update(const Clip& clip)
+void ClipBox::update(const model::Clip& clip)
 {
     clipId = clip.id;
     swatch.setSwatchColour(clip.colour);
@@ -261,7 +285,7 @@ void ClipBox::resized()
 }
 
 //==============================================================================================
-SampleBox::SampleBox(Edit& e) : PropertyBox("Sample"), edit(e)
+SampleBox::SampleBox(model::Edit& e) : PropertyBox("Sample"), edit(e)
 {
     // --- BPM ----------------------------------------------------------------------------------
     bpmBox.setRange(20.0, 999.0, 0.01);
@@ -273,10 +297,12 @@ SampleBox::SampleBox(Edit& e) : PropertyBox("Sample"), edit(e)
     wrapInGesture(bpmBox, "Change Tempo");
     addAndMakeVisible(bpmBox);
 
-    halveButton.setButtonText(utf8("\xc3\xb7" "2"));
+    halveButton.setButtonText(utf8("\xc3\xb7"
+                                   "2"));
     halveButton.setTooltip("Halve the tempo");
     halveButton.onClick = [this] { edit.setBpm(edit.getBeatGrid().getBpm() * 0.5); };
-    doubleButton.setButtonText(utf8("\xc3\x97" "2"));
+    doubleButton.setButtonText(utf8("\xc3\x97"
+                                    "2"));
     doubleButton.setTooltip("Double the tempo");
     doubleButton.onClick = [this] { edit.setBpm(edit.getBeatGrid().getBpm() * 2.0); };
 
@@ -336,7 +362,7 @@ void SampleBox::wrapInGesture(NumberBox& box, const juce::String& name)
     box.onDragEnd = [this] { edit.endGesture(); };
 }
 
-const Clip* SampleBox::getClip() const { return clipId ? edit.findClip(*clipId) : nullptr; }
+const model::Clip* SampleBox::getClip() const { return clipId ? edit.findClip(*clipId) : nullptr; }
 
 void SampleBox::nudgeFirstBeat(double direction)
 {
@@ -344,7 +370,7 @@ void SampleBox::nudgeFirstBeat(double direction)
     edit.setFirstBeatSeconds(edit.getBeatGrid().getFirstBeatSeconds() + direction * step);
 }
 
-void SampleBox::update(const Clip& clip, const SourceInfo& info)
+void SampleBox::update(const model::Clip& clip, const SourceInfo& info)
 {
     clipId = clip.id;
 
@@ -355,7 +381,9 @@ void SampleBox::update(const Clip& clip, const SourceInfo& info)
     if (info.sampleRate > 0.0)
         facts.add(juce::String(info.sampleRate / 1000.0, 1) + " kHz");
     if (info.numChannels > 0)
-        facts.add(info.numChannels == 1 ? "Mono" : info.numChannels == 2 ? "Stereo" : juce::String(info.numChannels) + " ch");
+        facts.add(info.numChannels == 1   ? "Mono"
+                  : info.numChannels == 2 ? "Stereo"
+                                          : juce::String(info.numChannels) + " ch");
     const auto wholeSeconds = juce::roundToInt(length);
     facts.add(juce::String(wholeSeconds / 60) + ":" + juce::String(wholeSeconds % 60).paddedLeft('0', 2));
     infoText = facts.joinIntoString(utf8("  \xc2\xb7  "));
@@ -421,4 +449,4 @@ void SampleBox::resized()
     nudgeRightButton.setBounds(beatRow.removeFromLeft(28));
 }
 
-} // namespace gedit
+} // namespace gedit::ui

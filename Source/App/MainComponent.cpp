@@ -1,7 +1,29 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "MainComponent.h"
 #include "UI/Theme.h"
 
-namespace gedit
+namespace gedit::app
 {
 
 // =============================================================================================
@@ -17,10 +39,17 @@ public:
     std::function<void()> onDragStart;
     std::function<void(int)> onDrag;
 
-    void paint(juce::Graphics& g) override { g.fillAll(isMouseOverOrDragging() ? theme::controlHover : theme::background); }
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(isMouseOverOrDragging() ? ui::theme::controlHover : ui::theme::background);
+    }
     void mouseEnter(const juce::MouseEvent&) override { repaint(); }
     void mouseExit(const juce::MouseEvent&) override { repaint(); }
-    void mouseDown(const juce::MouseEvent&) override { if (onDragStart) onDragStart(); }
+    void mouseDown(const juce::MouseEvent&) override
+    {
+        if (onDragStart)
+            onDragStart();
+    }
     void mouseDrag(const juce::MouseEvent& e) override
     {
         if (onDrag)
@@ -54,7 +83,9 @@ MainComponent::MainComponent()
     detailDivider->onDragStart = [this] { panelSizeAtDragStart = detailHeight; };
     detailDivider->onDrag = [this](int dy)
     {
-        detailHeight = juce::jlimit(ClipDetailView::minimumHeight, juce::jmax(ClipDetailView::minimumHeight, getHeight() / 2), panelSizeAtDragStart - dy);
+        detailHeight =
+            juce::jlimit(ui::ClipDetailView::minimumHeight,
+                         juce::jmax(ui::ClipDetailView::minimumHeight, getHeight() / 2), panelSizeAtDragStart - dy);
         resized();
     };
 
@@ -71,9 +102,9 @@ MainComponent::MainComponent()
     addKeyListener(commandManager.getKeyMappings());
     setApplicationCommandManagerToWatch(&commandManager);
 
-   #if JUCE_MAC
+#if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu(this);
-   #endif
+#endif
 
     setWantsKeyboardFocus(true);
     setSize(1440, 880);
@@ -82,9 +113,9 @@ MainComponent::MainComponent()
 
 MainComponent::~MainComponent()
 {
-   #if JUCE_MAC
+#if JUCE_MAC
     juce::MenuBarModel::setMacMainMenu(nullptr);
-   #endif
+#endif
     editorState.removeChangeListener(this);
     edit.removeListener(this);
     engine.stop();
@@ -93,21 +124,21 @@ MainComponent::~MainComponent()
 }
 
 // --- layout ---------------------------------------------------------------------------------
-void MainComponent::paint(juce::Graphics& g) { g.fillAll(theme::background); }
+void MainComponent::paint(juce::Graphics& g) { g.fillAll(ui::theme::background); }
 
 void MainComponent::resized()
 {
     auto area = getLocalBounds();
-    controlBar.setBounds(area.removeFromTop(theme::controlBarHeight));
-    statusBar.setBounds(area.removeFromBottom(theme::statusBarHeight));
-    area.reduce(theme::panelGap, theme::panelGap);
+    controlBar.setBounds(area.removeFromTop(ui::theme::controlBarHeight));
+    statusBar.setBounds(area.removeFromBottom(ui::theme::statusBarHeight));
+    area.reduce(ui::theme::panelGap, ui::theme::panelGap);
 
     browser.setVisible(browserVisible);
     browserDivider->setVisible(browserVisible);
     if (browserVisible)
     {
         browser.setBounds(area.removeFromLeft(browserWidth));
-        browserDivider->setBounds(area.removeFromLeft(theme::panelGap * 2));
+        browserDivider->setBounds(area.removeFromLeft(ui::theme::panelGap * 2));
     }
 
     detail.setVisible(detailVisible);
@@ -115,7 +146,7 @@ void MainComponent::resized()
     if (detailVisible)
     {
         detail.setBounds(area.removeFromBottom(detailHeight));
-        detailDivider->setBounds(area.removeFromBottom(theme::panelGap * 2));
+        detailDivider->setBounds(area.removeFromBottom(ui::theme::panelGap * 2));
     }
 
     arrangement.setBounds(area);
@@ -207,18 +238,18 @@ void MainComponent::togglePlayback(bool fromInsertMarker)
 }
 
 // --- editing --------------------------------------------------------------------------------
-std::optional<BeatRange> MainComponent::getActionRange() const
+std::optional<model::BeatRange> MainComponent::getActionRange() const
 {
     if (const auto& sel = editorState.getTimeSelection())
         return sel;
 
-    std::optional<BeatRange> range;
+    std::optional<model::BeatRange> range;
     for (const auto& id : editorState.getSelectedClips())
     {
         if (const auto* c = edit.findClip(id))
         {
             const auto r = edit.getClipRange(*c);
-            range = range ? BeatRange{juce::jmin(range->start, r.start), juce::jmax(range->end, r.end)} : r;
+            range = range ? model::BeatRange{juce::jmin(range->start, r.start), juce::jmax(range->end, r.end)} : r;
         }
     }
     return range;
@@ -255,7 +286,7 @@ void MainComponent::deleteTime()
     {
         edit.deleteTime(*range);
         editorState.clearClipSelection();
-        editorState.setTimeSelection(BeatRange{range->start, range->start});
+        editorState.setTimeSelection(model::BeatRange{range->start, range->start});
         editorState.setInsertMarkerBeats(range->start);
         statusBar.setMessage("Deleted time");
     }
@@ -267,7 +298,7 @@ void MainComponent::duplicate()
     {
         edit.duplicateTime(*range);
         // Like Ableton, the selection moves onto the copy so Cmd+D repeats it again.
-        const BeatRange copy{range->end, range->end + range->length()};
+        const model::BeatRange copy{range->end, range->end + range->length()};
         editorState.clearClipSelection();
         editorState.setTimeSelection(copy);
         statusBar.setMessage("Duplicated time");
@@ -288,7 +319,7 @@ void MainComponent::loopSelection()
 
 void MainComponent::selectAll()
 {
-    editorState.setTimeSelection(BeatRange{0.0, edit.getLengthBeats()});
+    editorState.setTimeSelection(model::BeatRange{0.0, edit.getLengthBeats()});
     juce::Array<juce::Uuid> ids;
     for (const auto& c : edit.getClips())
         ids.add(c.id);
@@ -313,11 +344,12 @@ void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*) { commandMa
 // --- commands -------------------------------------------------------------------------------
 void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
 {
-    commands.addArray({cmdOpen, cmdPlayStop, cmdContinue, cmdSplit, cmdDelete, cmdDeleteTime, cmdDuplicate,
-                       cmdInsertSilence, cmdLoopSelection, cmdToggleLoop, cmdSelectAll, cmdDeselect, cmdUndo,
-                       cmdRedo, cmdZoomIn, cmdZoomOut, cmdZoomFit, cmdToggleBrowser, cmdToggleDetail,
-                       cmdToggleFollow, cmdToggleMetronome, cmdSearch, cmdWaveZoomIn, cmdWaveZoomOut,
-                       cmdWaveZoomReset, cmdTrackFill, cmdToggleQuantise});
+    commands.addArray(
+        {cmdOpen,          cmdPlayStop,      cmdContinue,        cmdSplit,      cmdDelete,     cmdDeleteTime,
+         cmdDuplicate,     cmdInsertSilence, cmdLoopSelection,   cmdToggleLoop, cmdSelectAll,  cmdDeselect,
+         cmdUndo,          cmdRedo,          cmdZoomIn,          cmdZoomOut,    cmdZoomFit,    cmdToggleBrowser,
+         cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,     cmdWaveZoomIn, cmdWaveZoomOut,
+         cmdWaveZoomReset, cmdTrackFill,     cmdToggleQuantise});
 }
 
 void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandInfo& info)
@@ -443,24 +475,25 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
         case cmdWaveZoomIn:
             info.setInfo("Taller Waveforms", "Zoom waveforms vertically (also Cmd+Alt+scroll)", "View", 0);
             info.addDefaultKeypress('=', cmd | MK::altModifier);
-            info.setActive(editorState.getWaveformZoom() < EditorState::maxWaveformZoom);
+            info.setActive(editorState.getWaveformZoom() < model::EditorState::maxWaveformZoom);
             break;
         case cmdWaveZoomOut:
             info.setInfo("Shorter Waveforms", "Zoom waveforms back out vertically", "View", 0);
             info.addDefaultKeypress('-', cmd | MK::altModifier);
-            info.setActive(editorState.getWaveformZoom() > EditorState::minWaveformZoom);
+            info.setActive(editorState.getWaveformZoom() > model::EditorState::minWaveformZoom);
             break;
         case cmdWaveZoomReset:
             info.setInfo("Reset Waveform Zoom", "Show waveforms at their true level", "View", 0);
             info.addDefaultKeypress('0', cmd | MK::altModifier);
             break;
         case cmdTrackFill:
-            info.setInfo("Fit Track Height", "Make the track fill the arrangement (drag its bottom edge or "
-                         "Alt+scroll to resize)", "View", 0);
+            info.setInfo("Fit Track Height",
+                         "Make the track fill the arrangement (drag its bottom edge or "
+                         "Alt+scroll to resize)",
+                         "View", 0);
             info.addDefaultKeypress('h', cmd | MK::altModifier);
             break;
-        default:
-            break;
+        default: break;
     }
 }
 
@@ -489,8 +522,14 @@ bool MainComponent::perform(const InvocationInfo& info)
         case cmdZoomIn: arrangement.zoomIn(); break;
         case cmdZoomOut: arrangement.zoomOut(); break;
         case cmdZoomFit: arrangement.zoomToFit(); break;
-        case cmdToggleBrowser: browserVisible = !browserVisible; resized(); break;
-        case cmdToggleDetail: detailVisible = !detailVisible; resized(); break;
+        case cmdToggleBrowser:
+            browserVisible = !browserVisible;
+            resized();
+            break;
+        case cmdToggleDetail:
+            detailVisible = !detailVisible;
+            resized();
+            break;
         case cmdToggleFollow: editorState.setFollowEnabled(!editorState.isFollowEnabled()); break;
         case cmdToggleMetronome: engine.setMetronomeEnabled(!engine.isMetronomeEnabled()); break;
         case cmdToggleQuantise:
@@ -526,36 +565,52 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
 
     switch (index)
     {
-        case 0:
-            add(cmdOpen);
-           #if !JUCE_MAC
+        case 0: add(cmdOpen);
+#if !JUCE_MAC
             m.addSeparator();
             m.addCommandItem(&commandManager, juce::StandardApplicationCommandIDs::quit);
-           #endif
+#endif
             break;
         case 1:
-            add(cmdUndo); add(cmdRedo);
+            add(cmdUndo);
+            add(cmdRedo);
             m.addSeparator();
-            add(cmdSplit); add(cmdDuplicate); add(cmdDelete); add(cmdDeleteTime); add(cmdInsertSilence);
+            add(cmdSplit);
+            add(cmdDuplicate);
+            add(cmdDelete);
+            add(cmdDeleteTime);
+            add(cmdInsertSilence);
             m.addSeparator();
-            add(cmdSelectAll); add(cmdDeselect); add(cmdLoopSelection);
+            add(cmdSelectAll);
+            add(cmdDeselect);
+            add(cmdLoopSelection);
             m.addSeparator();
             add(cmdToggleQuantise);
             break;
         case 2:
-            add(cmdToggleBrowser); add(cmdToggleDetail); add(cmdSearch);
+            add(cmdToggleBrowser);
+            add(cmdToggleDetail);
+            add(cmdSearch);
             m.addSeparator();
-            add(cmdZoomIn); add(cmdZoomOut); add(cmdZoomFit); add(cmdToggleFollow);
+            add(cmdZoomIn);
+            add(cmdZoomOut);
+            add(cmdZoomFit);
+            add(cmdToggleFollow);
             m.addSeparator();
-            add(cmdWaveZoomIn); add(cmdWaveZoomOut); add(cmdWaveZoomReset); add(cmdTrackFill);
+            add(cmdWaveZoomIn);
+            add(cmdWaveZoomOut);
+            add(cmdWaveZoomReset);
+            add(cmdTrackFill);
             break;
         case 3:
-            add(cmdPlayStop); add(cmdContinue); add(cmdToggleLoop); add(cmdToggleMetronome);
+            add(cmdPlayStop);
+            add(cmdContinue);
+            add(cmdToggleLoop);
+            add(cmdToggleMetronome);
             break;
-        default:
-            break;
+        default: break;
     }
     return m;
 }
 
-} // namespace gedit
+} // namespace gedit::app

@@ -1,9 +1,31 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 #include "BarRuler.h"
 #include "ClipLane.h"
-#include "TimeRuler.h"
 #include "TimelineZoom.h"
+#include "TimeRuler.h"
 #include "TrackHeader.h"
 
 #include "Model/Edit.h"
@@ -11,10 +33,14 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-namespace gedit
+namespace gedit::engine
+{
+class AudioEngine;
+}
+
+namespace gedit::ui
 {
 
-class AudioEngine;
 class SourceThumbnail;
 
 /** Ableton-style arrangement: bar ruler + loop brace on top, the audio track lane with its
@@ -26,13 +52,13 @@ class SourceThumbnail;
 class ArrangementView : public juce::Component,
                         public juce::DragAndDropTarget,
                         public juce::FileDragAndDropTarget,
-                        private Edit::Listener,
+                        private model::Edit::Listener,
                         private juce::ChangeListener,
                         private juce::ScrollBar::Listener,
                         private juce::Timer
 {
 public:
-    ArrangementView(Edit&, EditorState&, AudioEngine&, SourceThumbnail&);
+    ArrangementView(model::Edit&, model::EditorState&, engine::AudioEngine&, SourceThumbnail&);
     ~ArrangementView() override;
 
     /** Zoom by a factor of two around the time selection, the playhead (while playing) or the
@@ -92,9 +118,9 @@ private:
     bool isAudioFile(const juce::File&) const;
     static std::optional<juce::File> fileFromDescription(const juce::var& description);
 
-    Edit& edit;
-    EditorState& editorState;
-    AudioEngine& engine;
+    model::Edit& edit;
+    model::EditorState& editorState;
+    engine::AudioEngine& engine;
     SourceThumbnail& thumbnail;
 
     TimelineZoom zoom;
@@ -110,10 +136,10 @@ private:
     int userTrackHeight = 0; ///< 0 = fill
 
     juce::File lastSource;
-    bool needsFit = true;     ///< zoom to fit once the view has a size / a new source arrives
+    bool needsFit = true; ///< zoom to fit once the view has a size / a new source arrives
     bool updatingScrollBar = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ArrangementView)
 };
 
-} // namespace gedit
+} // namespace gedit::ui

@@ -1,11 +1,33 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "SampleEditor.h"
-#include "Audio/AudioEngine.h"
+#include "Engine/AudioEngine.h"
 #include "UI/SourceThumbnail.h"
 #include "UI/Theme.h"
 
 #include <cmath>
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
@@ -19,8 +41,11 @@ constexpr float firstBeatLabelWidth = 30.0f;
 long long positiveMod(long long a, long long b) { return ((a % b) + b) % b; }
 } // namespace
 
-SampleEditor::SampleEditor(Edit& e, EditorState& s, AudioEngine& en, SourceThumbnail& t)
-    : edit(e), editorState(s), engine(en), thumbnail(t)
+SampleEditor::SampleEditor(model::Edit& e, model::EditorState& s, engine::AudioEngine& en, SourceThumbnail& t)
+    : edit(e),
+      editorState(s),
+      engine(en),
+      thumbnail(t)
 {
     setOpaque(true);
     refresh();
@@ -57,7 +82,7 @@ void SampleEditor::refresh()
     repaint();
 }
 
-const Clip* SampleEditor::getClip() const { return clipId ? edit.findClip(*clipId) : nullptr; }
+const model::Clip* SampleEditor::getClip() const { return clipId ? edit.findClip(*clipId) : nullptr; }
 
 void SampleEditor::zoomToFit()
 {
@@ -127,8 +152,8 @@ void SampleEditor::paint(juce::Graphics& g)
     {
         const auto x0 = secondsToX(clip->sourceStartSeconds), x1 = secondsToX(clip->sourceEndSeconds);
         g.setColour(clip->colour.withAlpha(0.10f));
-        g.fillRect(juce::Rectangle<float>(x0, static_cast<float>(wave.getY()), x1 - x0,
-                                          static_cast<float>(wave.getHeight())));
+        g.fillRect(
+            juce::Rectangle<float>(x0, static_cast<float>(wave.getY()), x1 - x0, static_cast<float>(wave.getHeight())));
     }
 
     paintGrid(g);
@@ -212,13 +237,14 @@ void SampleEditor::paintGrid(juce::Graphics& g) const
         if (bar != 0 && positiveMod(bar, labelEveryBars) == 0)
         {
             g.setColour(theme::text.withAlpha(0.8f));
-            g.drawText(juce::String(bar + 1), juce::Rectangle<float>(x + 3.0f, ruler.getY(), 40.0f, ruler.getHeight() - 1.0f),
+            g.drawText(juce::String(bar + 1),
+                       juce::Rectangle<float>(x + 3.0f, ruler.getY(), 40.0f, ruler.getHeight() - 1.0f),
                        juce::Justification::centredLeft, false);
         }
     }
 }
 
-void SampleEditor::paintRegion(juce::Graphics& g, const Clip& clip) const
+void SampleEditor::paintRegion(juce::Graphics& g, const model::Clip& clip) const
 {
     const auto wave = getWaveArea();
     const auto waveArea = wave.reduced(0, 3).withTrimmedBottom(scrollIndicatorHeight);
@@ -270,8 +296,8 @@ void SampleEditor::paintFirstBeatMarker(juce::Graphics& g) const
     g.setColour(theme::accent);
     g.fillPath(tri);
 
-    const auto label = juce::Rectangle<float>(x + 6.0f, ruler.getY() + 2.0f, firstBeatLabelWidth - 4.0f,
-                                              ruler.getHeight() - 5.0f);
+    const auto label =
+        juce::Rectangle<float>(x + 6.0f, ruler.getY() + 2.0f, firstBeatLabelWidth - 4.0f, ruler.getHeight() - 5.0f);
     g.fillRoundedRectangle(label, theme::cornerRadius);
     g.setColour(theme::textOnAccent);
     g.setFont(theme::font(10.0f, true));
@@ -389,7 +415,8 @@ void SampleEditor::mouseDrag(const juce::MouseEvent& e)
             if (!e.mods.isCommandDown() && division > 0.0)
                 t = grid.snap(t, division);
             // Don't let the dragged edge cross the other one (the model enforces a minimum length).
-            t = dragTarget == Target::clipStart ? juce::jmin(t, dragOtherEdge - 0.001) : juce::jmax(t, dragOtherEdge + 0.001);
+            t = dragTarget == Target::clipStart ? juce::jmin(t, dragOtherEdge - 0.001)
+                                                : juce::jmax(t, dragOtherEdge + 0.001);
             t = juce::jlimit(0.0, getSourceLength(), t);
 
             if (dragTarget == Target::clipStart)
@@ -410,7 +437,8 @@ void SampleEditor::mouseDrag(const juce::MouseEvent& e)
 
         case Target::scroll:
         {
-            const auto secondsPerPixel = (dragViewEnd - dragViewStart) / juce::jmax(1.0, static_cast<double>(getWidth()));
+            const auto secondsPerPixel =
+                (dragViewEnd - dragViewStart) / juce::jmax(1.0, static_cast<double>(getWidth()));
             const auto delta = static_cast<double>(e.getDistanceFromDragStartX()) * secondsPerPixel;
             setViewRange(dragViewStart - delta, dragViewEnd - delta);
             break;
@@ -440,7 +468,8 @@ void SampleEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWh
     if (e.mods.isCommandDown())
     {
         // Cmd+wheel zooms around the pointer; wheel up zooms in.
-        const auto amount = static_cast<double>(std::abs(wheel.deltaY) > std::abs(wheel.deltaX) ? wheel.deltaY : wheel.deltaX);
+        const auto amount =
+            static_cast<double>(std::abs(wheel.deltaY) > std::abs(wheel.deltaX) ? wheel.deltaY : wheel.deltaX);
         zoomAround(xToSeconds(e.position.x), std::exp(-amount * 2.0));
         return;
     }
@@ -495,4 +524,4 @@ void SampleEditor::timerCallback()
         repaint(newX - 2, 0, 4, getHeight());
 }
 
-} // namespace gedit
+} // namespace gedit::ui

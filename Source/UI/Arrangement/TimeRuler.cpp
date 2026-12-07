@@ -1,9 +1,31 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "TimeRuler.h"
 
-namespace gedit
+namespace gedit::ui
 {
 
-TimeRuler::TimeRuler(Edit& e, EditorState& s, TimelineZoom& z) : TimelineStrip(e, s, z)
+TimeRuler::TimeRuler(model::Edit& e, model::EditorState& s, TimelineZoom& z) : TimelineStrip(e, s, z)
 {
     setOpaque(true);
 }
@@ -34,8 +56,8 @@ void TimeRuler::paint(juce::Graphics& g)
     const auto pxPerSecond = zoom.getPixelsPerBeat() / spb;
 
     // Pick the smallest "nice" label step at least ~64 px wide.
-    static constexpr double steps[] = {0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0,
-                                       15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 3600.0};
+    static constexpr double steps[] = {0.01, 0.025, 0.05, 0.1,  0.25,  0.5,   1.0,   2.0,    5.0,
+                                       10.0, 15.0,  30.0, 60.0, 120.0, 300.0, 600.0, 1200.0, 3600.0};
     double step = steps[std::size(steps) - 1];
     for (auto s : steps)
     {
@@ -78,4 +100,4 @@ void TimeRuler::mouseDown(const juce::MouseEvent& e)
         onPositionClicked(beat);
 }
 
-} // namespace gedit
+} // namespace gedit::ui

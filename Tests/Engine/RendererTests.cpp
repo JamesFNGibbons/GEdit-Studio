@@ -1,6 +1,28 @@
-#include "Audio/ArrangementRenderer.h"
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
 
-namespace gedit
+#include "Engine/ArrangementRenderer.h"
+
+namespace gedit::engine
 {
 
 class RendererTests : public juce::UnitTest
@@ -30,9 +52,9 @@ public:
 
     static float ramp(double sourceSample) { return static_cast<float>(sourceSample) * step; }
 
-    static Clip clip(double srcStart, double srcEnd, double startBeats, float gainDb = 0.0f)
+    static model::Clip clip(double srcStart, double srcEnd, double startBeats, float gainDb = 0.0f)
     {
-        Clip c;
+        model::Clip c;
         c.sourceStartSeconds = srcStart;
         c.sourceEndSeconds = srcEnd;
         c.timelineStartBeats = startBeats;
@@ -40,9 +62,9 @@ public:
         return c;
     }
 
-    static std::shared_ptr<const ArrangementSnapshot> snap(std::vector<Clip> clips, LoopRegion loop = {})
+    static std::shared_ptr<const ArrangementSnapshot> snap(std::vector<model::Clip> clips, model::LoopRegion loop = {})
     {
-        return ArrangementSnapshot::create(clips, BeatGrid(120.0), loop);
+        return ArrangementSnapshot::create(clips, model::BeatGrid(120.0), loop);
     }
 
     struct Result
@@ -135,7 +157,7 @@ public:
 
         beginTest("Loop wraps sample-accurately");
         {
-            LoopRegion loop{{1.0, 2.0}, true}; // samples 24000..48000
+            model::LoopRegion loop{{1.0, 2.0}, true}; // samples 24000..48000
             const auto s = snap({clip(0.0, 20.0, 0.0)}, loop);
             const auto from = 1.9; // sample 45600: 2400 samples before the loop end
             const auto r = render(*s, src, from, 9600);
@@ -148,7 +170,7 @@ public:
 
         beginTest("Tiny loop wraps many times in one block");
         {
-            LoopRegion loop{{1.0, 1.01}, true}; // 240 samples
+            model::LoopRegion loop{{1.0, 1.01}, true}; // 240 samples
             const auto s = snap({clip(0.0, 20.0, 0.0)}, loop);
             const auto r = render(*s, src, 1.0, 1000);
             bool allMatch = true;
@@ -160,7 +182,7 @@ public:
 
         beginTest("Playhead past the loop plays on; disabled loop ignored");
         {
-            LoopRegion loop{{1.0, 2.0}, true};
+            model::LoopRegion loop{{1.0, 2.0}, true};
             auto s = snap({clip(0.0, 20.0, 0.0)}, loop);
             auto r = render(*s, src, 3.0, 100);
             expectWithinAbsoluteError(r.endBeats, 3.0 + 100.0 / samplesPerBeat, 1.0e-9);
@@ -187,4 +209,4 @@ public:
 
 static RendererTests rendererTests;
 
-} // namespace gedit
+} // namespace gedit::engine

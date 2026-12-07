@@ -1,14 +1,36 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "LevelMeter.h"
 #include "UI/Theme.h"
 
 #include <cmath>
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
 {
-constexpr double peakHoldMs = 1500.0;   // how long the peak tick stays put
+constexpr double peakHoldMs = 1500.0;      // how long the peak tick stays put
 constexpr float peakFallPerUpdate = 0.02f; // then how fast it falls, per setLevels() call
 
 // Zone boundaries as proportions of the meter: below -18 dB green, -18..-6 dB yellow, above red.
@@ -109,4 +131,4 @@ void LevelMeter::paint(juce::Graphics& g)
     drawBar(g, r, channels[1]);
 }
 
-} // namespace gedit
+} // namespace gedit::ui

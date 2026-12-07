@@ -1,9 +1,31 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "ClipLane.h"
 
-#include "Audio/AudioEngine.h"
+#include "Engine/AudioEngine.h"
 #include "UI/SourceThumbnail.h"
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
@@ -28,8 +50,11 @@ enum MenuIds
 };
 } // namespace
 
-ClipLane::ClipLane(Edit& e, EditorState& s, TimelineZoom& z, AudioEngine& eng, SourceThumbnail& thumb)
-    : TimelineStrip(e, s, z), engine(eng), thumbnail(thumb)
+ClipLane::ClipLane(model::Edit& e, model::EditorState& s, TimelineZoom& z, engine::AudioEngine& eng,
+                   SourceThumbnail& thumb)
+    : TimelineStrip(e, s, z),
+      engine(eng),
+      thumbnail(thumb)
 {
     setOpaque(true);
 }
@@ -144,8 +169,8 @@ void ClipLane::paintGrid(juce::Graphics& g, juce::Rectangle<int> area) const
 
     const auto top = static_cast<float>(area.getY());
     const auto height = static_cast<float>(area.getHeight());
-    const auto levels = GridLevels::compute(zoom, edit.getBeatGrid().getBeatsPerBar(),
-                                            editorState.getGridDivisionBeats());
+    const auto levels =
+        GridLevels::compute(zoom, edit.getBeatGrid().getBeatsPerBar(), editorState.getGridDivisionBeats());
     const auto bpb = static_cast<double>(levels.beatsPerBar);
     const auto b0 = juce::jmax(0.0, zoom.xToBeat(clip.getX() - 1));
     const auto b1 = zoom.xToBeat(clip.getRight() + 1);
@@ -183,7 +208,7 @@ void ClipLane::paintGrid(juce::Graphics& g, juce::Rectangle<int> area) const
         g.fillRect(juce::Rectangle<float>(zoom.beatToXf(b), top, 1.0f, height));
 }
 
-void ClipLane::paintClip(juce::Graphics& g, const Clip& c, double displayStart, bool selected) const
+void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double displayStart, bool selected) const
 {
     const auto spb = edit.secondsPerBeat();
     const auto displayEnd = displayStart + c.getSourceLengthSeconds() / spb;
@@ -226,14 +251,13 @@ void ClipLane::paintClip(juce::Graphics& g, const Clip& c, double displayStart, 
         const auto ix2 = static_cast<int>(std::ceil(wx2));
         const auto s1 = c.sourceStartSeconds + (zoom.xToBeat(ix1) - displayStart) * spb;
         const auto s2 = c.sourceStartSeconds + (zoom.xToBeat(ix2) - displayStart) * spb;
-        const auto gain = juce::jlimit(0.05f, 64.0f,
-                                       juce::Decibels::decibelsToGain(c.gainDb) * editorState.getWaveformZoom());
+        const auto gain =
+            juce::jlimit(0.05f, 64.0f, juce::Decibels::decibelsToGain(c.gainDb) * editorState.getWaveformZoom());
 
         g.setColour(waveColour);
-        thumbnail.drawRange(g,
-                            juce::Rectangle<int>(ix1, static_cast<int>(body.getY()), ix2 - ix1,
-                                                 static_cast<int>(body.getHeight())),
-                            s1, s2, gain);
+        thumbnail.drawRange(
+            g, juce::Rectangle<int>(ix1, static_cast<int>(body.getY()), ix2 - ix1, static_cast<int>(body.getHeight())),
+            s1, s2, gain);
     }
 
     // Title text sticks to the left edge of the view when the clip starts off-screen.
@@ -264,7 +288,7 @@ void ClipLane::paintClip(juce::Graphics& g, const Clip& c, double displayStart, 
     }
 }
 
-void ClipLane::paintGhost(juce::Graphics& g, const Clip& c) const
+void ClipLane::paintGhost(juce::Graphics& g, const model::Clip& c) const
 {
     const auto r = juce::Rectangle<float>(zoom.beatToXf(c.timelineStartBeats), 1.0f,
                                           zoom.beatToXf(edit.getClipEndBeats(c)) - zoom.beatToXf(c.timelineStartBeats),
@@ -288,8 +312,8 @@ ClipLane::Hit ClipLane::hitTestClips(juce::Point<float> p) const
         return {};
 
     const bool inTitle = p.y < static_cast<float>(theme::clipTitleHeight) + 1.0f;
-    const Clip* inside = nullptr;
-    const Clip* edgeClip = nullptr;
+    const model::Clip* inside = nullptr;
+    const model::Clip* edgeClip = nullptr;
     auto edgeZone = Zone::empty;
     auto bestDist = edgeGrabPx + 1.0f;
 
@@ -433,7 +457,8 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
                 else
                     selectionAnchor = editorState.getInsertMarkerBeats();
 
-                editorState.setTimeSelection(BeatRange{juce::jmin(selectionAnchor, beat), juce::jmax(selectionAnchor, beat)});
+                editorState.setTimeSelection(
+                    model::BeatRange{juce::jmin(selectionAnchor, beat), juce::jmax(selectionAnchor, beat)});
                 dragStarted = true;
                 return;
             }
@@ -518,7 +543,8 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
             const auto start = juce::jlimit(earliest, latest, snapUnlessCmd(c->timelineStartBeats + rawDelta, e.mods));
 
             trimPreview = *c;
-            trimPreview.sourceStartSeconds = juce::jmax(0.0, c->sourceStartSeconds + (start - c->timelineStartBeats) * spb);
+            trimPreview.sourceStartSeconds =
+                juce::jmax(0.0, c->sourceStartSeconds + (start - c->timelineStartBeats) * spb);
             trimPreview.timelineStartBeats = start;
             repaint();
             break;
@@ -543,7 +569,7 @@ void ClipLane::mouseDrag(const juce::MouseEvent& e)
         case Drag::timeSelect:
         {
             const auto beat = juce::jmax(0.0, snapUnlessCmd(zoom.xToBeat(e.position.x), e.mods));
-            const BeatRange range{juce::jmin(selectionAnchor, beat), juce::jmax(selectionAnchor, beat)};
+            const model::BeatRange range{juce::jmin(selectionAnchor, beat), juce::jmax(selectionAnchor, beat)};
             editorState.setTimeSelection(range);
 
             // Select the clips the time selection touches, as Ableton does.
@@ -624,15 +650,16 @@ void ClipLane::mouseDoubleClick(const juce::MouseEvent& e)
 // Context menu
 // =============================================================================================
 
-void ClipLane::showClipMenu(const Clip& clip, double beat)
+void ClipLane::showClipMenu(const model::Clip& clip, double beat)
 {
     const auto id = clip.id;
-    const bool canSplit = beat > clip.timelineStartBeats + minClipBeats && beat < edit.getClipEndBeats(clip) - minClipBeats;
+    const bool canSplit =
+        beat > clip.timelineStartBeats + minClipBeats && beat < edit.getClipEndBeats(clip) - minClipBeats;
 
     juce::PopupMenu colours;
     for (int i = 0; i < 8; ++i)
     {
-        const auto col = clipColourForIndex(i);
+        const auto col = model::clipColourForIndex(i);
         colours.addColouredItem(menuColourBase + i, "Colour " + juce::String(i + 1), col, true, col == clip.colour);
     }
 
@@ -654,7 +681,7 @@ void ClipLane::showClipMenu(const Clip& clip, double beat)
 
                         if (result >= menuColourBase)
                         {
-                            const auto col = clipColourForIndex(result - menuColourBase);
+                            const auto col = model::clipColourForIndex(result - menuColourBase);
                             // Recolour the whole selection if the clip is part of it.
                             if (self.editorState.isSelected(id) && self.editorState.getSelectedClips().size() > 1)
                             {
@@ -702,22 +729,24 @@ void ClipLane::showRenameDialog(const juce::Uuid& id)
     if (clip == nullptr)
         return;
 
-    renameWindow = std::make_unique<juce::AlertWindow>("Rename Clip", juce::String(),
-                                                       juce::MessageBoxIconType::NoIcon, this);
+    renameWindow =
+        std::make_unique<juce::AlertWindow>("Rename Clip", juce::String(), juce::MessageBoxIconType::NoIcon, this);
     renameWindow->addTextEditor("name", clip->name);
     renameWindow->addButton("OK", 1, juce::KeyPress(juce::KeyPress::returnKey));
     renameWindow->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
 
     juce::Component::SafePointer<ClipLane> safe(this);
-    renameWindow->enterModalState(true, juce::ModalCallbackFunction::create([safe, id](int result)
-    {
-        if (safe == nullptr || safe->renameWindow == nullptr)
-            return;
-        const auto name = safe->renameWindow->getTextEditorContents("name").trim();
-        if (result == 1 && name.isNotEmpty())
-            safe->edit.setClipName(id, name);
-        safe->renameWindow.reset();
-    }));
+    renameWindow->enterModalState(true, juce::ModalCallbackFunction::create(
+                                            [safe, id](int result)
+                                            {
+                                                if (safe == nullptr || safe->renameWindow == nullptr)
+                                                    return;
+                                                const auto name =
+                                                    safe->renameWindow->getTextEditorContents("name").trim();
+                                                if (result == 1 && name.isNotEmpty())
+                                                    safe->edit.setClipName(id, name);
+                                                safe->renameWindow.reset();
+                                            }));
 }
 
-} // namespace gedit
+} // namespace gedit::ui

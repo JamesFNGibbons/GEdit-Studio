@@ -1,6 +1,28 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "Model/Edit.h"
 
-namespace gedit
+namespace gedit::model
 {
 
 class EditTests : public juce::UnitTest
@@ -9,7 +31,10 @@ public:
     EditTests() : juce::UnitTest("Edit", "GEdit") {}
 
     // 120 BPM: 1 beat = 0.5 s, so a 60 s source is 120 beats long.
-    static void load(Edit& e) { e.setSource(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("a.wav"), 60.0); }
+    static void load(Edit& e)
+    {
+        e.setSource(juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("a.wav"), 60.0);
+    }
 
     void expectNear(double actual, double expected) { expectWithinAbsoluteError(actual, expected, 1e-9); }
 
@@ -184,4 +209,4 @@ public:
 
 static EditTests editTests;
 
-} // namespace gedit
+} // namespace gedit::model

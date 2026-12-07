@@ -1,3 +1,25 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "ControlBar.h"
 #include "UI/Theme.h"
 #include "UI/Widgets/Icons.h"
@@ -5,7 +27,7 @@
 #include <array>
 #include <cmath>
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
@@ -27,20 +49,18 @@ struct GridChoice
 };
 
 // ComboBox item ids are index + 1.
-constexpr std::array<GridChoice, 6> gridChoices{{{"1 Bar", 4.0},
-                                                 {"1/2", 2.0},
-                                                 {"1/4", 1.0},
-                                                 {"1/8", 0.5},
-                                                 {"1/16", 0.25},
-                                                 {"1/32", 0.125}}};
+constexpr std::array<GridChoice, 6> gridChoices{
+    {{"1 Bar", 4.0}, {"1/2", 2.0}, {"1/4", 1.0}, {"1/8", 0.5}, {"1/16", 0.25}, {"1/32", 0.125}}};
 } // namespace
 
-ControlBar::ControlBar(Edit& e, EditorState& es, AudioEngine& ae)
+ControlBar::ControlBar(model::Edit& e, model::EditorState& es, engine::AudioEngine& ae)
     : edit(e),
       editorState(es),
       engine(ae),
-      halveButton(juce::String::fromUTF8("\xc3\xb7" "2")),  // U+00F7 division sign
-      doubleButton(juce::String::fromUTF8("\xc3\x97" "2")), // U+00D7 multiplication sign
+      halveButton(juce::String::fromUTF8("\xc3\xb7"
+                                         "2")), // U+00F7 division sign
+      doubleButton(juce::String::fromUTF8("\xc3\x97"
+                                          "2")), // U+00D7 multiplication sign
       metronomeButton("Metronome", icons::metronome()),
       playButton("Play", icons::play()),
       stopButton("Stop", icons::stop()),
@@ -55,8 +75,16 @@ ControlBar::ControlBar(Edit& e, EditorState& es, AudioEngine& ae)
     tempoBox.setDragSensitivity(0.1);
     tempoBox.setDefaultValue(120.0);
     tempoBox.setTooltip("Tempo (BPM). Drag up/down to change, Shift for fine, double-click to type.");
-    tempoBox.onDragStart = [this] { tempoDragging = true; edit.beginGesture("Change Tempo"); };
-    tempoBox.onDragEnd = [this] { tempoDragging = false; edit.endGesture(); };
+    tempoBox.onDragStart = [this]
+    {
+        tempoDragging = true;
+        edit.beginGesture("Change Tempo");
+    };
+    tempoBox.onDragEnd = [this]
+    {
+        tempoDragging = false;
+        edit.endGesture();
+    };
     tempoBox.onValueChange = [this](double bpm) { edit.setBpm(bpm); };
 
     halveButton.setTooltip("Halve the tempo.");
@@ -142,7 +170,8 @@ ControlBar::ControlBar(Edit& e, EditorState& es, AudioEngine& ae)
     loopLengthField.setTooltip("Loop length (bars. beats. sixteenths). Drag to change by beats, Shift by sixteenths.");
     loopLengthField.onDragStart = [this] { edit.beginGesture("Change Loop Length"); };
     loopLengthField.onDragEnd = [this] { edit.endGesture(); };
-    loopLengthField.onValueChange = [this](double length) { setLoopFromFields(loopStartField.getValueBeats(), length); };
+    loopLengthField.onValueChange = [this](double length)
+    { setLoopFromFields(loopStartField.getValueBeats(), length); };
 
     // --- right group: follow, CPU, meter --------------------------------------------------------
     followButton.setClickingTogglesState(true);
@@ -158,15 +187,14 @@ ControlBar::ControlBar(Edit& e, EditorState& es, AudioEngine& ae)
 
     for (auto* c : std::initializer_list<juce::Component*>{
              &tapButton, &tempoBox, &halveButton, &doubleButton, &timeSignature, &metronomeButton, &quantiseButton,
-             &gridBox,
-             &positionField, &playButton, &stopButton, &loopButton, &loopStartField, &loopLengthField,
+             &gridBox, &positionField, &playButton, &stopButton, &loopButton, &loopStartField, &loopLengthField,
              &followButton, &cpuLabel, &meter})
         addAndMakeVisible(c);
 
     // Transport buttons shouldn't steal keyboard focus (Space must keep reaching the app).
-    for (auto* b : std::initializer_list<juce::Button*>{&tapButton, &halveButton, &doubleButton, &metronomeButton,
-                                                        &quantiseButton,
-                                                        &playButton, &stopButton, &loopButton, &followButton})
+    for (auto* b :
+         std::initializer_list<juce::Button*>{&tapButton, &halveButton, &doubleButton, &metronomeButton,
+                                              &quantiseButton, &playButton, &stopButton, &loopButton, &followButton})
         b->setWantsKeyboardFocus(false);
 
     edit.addListener(this);
@@ -361,4 +389,4 @@ void ControlBar::paint(juce::Graphics& g)
         g.fillRect(dx, top + 2, 1, controlHeight - 4);
 }
 
-} // namespace gedit
+} // namespace gedit::ui

@@ -1,9 +1,31 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "ArrangementView.h"
 
-#include "Audio/AudioEngine.h"
+#include "Engine/AudioEngine.h"
 #include "UI/SourceThumbnail.h"
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
@@ -47,7 +69,8 @@ private:
 };
 
 // =============================================================================================
-ArrangementView::ArrangementView(Edit& e, EditorState& s, AudioEngine& eng, SourceThumbnail& thumb)
+ArrangementView::ArrangementView(model::Edit& e, model::EditorState& s, engine::AudioEngine& eng,
+                                 SourceThumbnail& thumb)
     : edit(e),
       editorState(s),
       engine(eng),
@@ -131,9 +154,9 @@ void ArrangementView::resized()
     // room. Once the user sizes it, it keeps that height (clamped to what fits).
     const auto dropArea = juce::jlimit(0, maxDropAreaHeight, r.getHeight() - minLaneHeight);
     const auto fillHeight = juce::jmax(0, r.getHeight() - dropArea);
-    const auto trackHeight = userTrackHeight > 0
-                                 ? juce::jlimit(juce::jmin(minTrackHeight, r.getHeight()), r.getHeight(), userTrackHeight)
-                                 : fillHeight;
+    const auto trackHeight =
+        userTrackHeight > 0 ? juce::jlimit(juce::jmin(minTrackHeight, r.getHeight()), r.getHeight(), userTrackHeight)
+                            : fillHeight;
 
     lane.setBounds(r.withWidth(laneWidth));
     lane.setTrackHeight(trackHeight);
@@ -260,7 +283,8 @@ void ArrangementView::mouseWheelMove(const juce::MouseEvent& e, const juce::Mous
 
     // One track only, so both wheel axes scroll the timeline horizontally.
     const auto delta = std::abs(wheel.deltaX) > std::abs(wheel.deltaY) ? wheel.deltaX : wheel.deltaY;
-    const auto target = zoom.getScrollBeats() - static_cast<double>(delta) * wheelScrollPixels / zoom.getPixelsPerBeat();
+    const auto target =
+        zoom.getScrollBeats() - static_cast<double>(delta) * wheelScrollPixels / zoom.getPixelsPerBeat();
     // Scrolling right stops a few bars past the end; scrolling left is always allowed (the view
     // may already sit past the limit after following the playhead).
     const auto current = zoom.getScrollBeats();
@@ -397,4 +421,4 @@ void ArrangementView::filesDropped(const juce::StringArray& files, int, int)
     }
 }
 
-} // namespace gedit
+} // namespace gedit::ui

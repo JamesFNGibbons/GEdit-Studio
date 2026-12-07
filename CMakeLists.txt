@@ -1,3 +1,23 @@
+# GEdit Studio - an open-source editor for making DJ edits.
+# Copyright (C) 2026 James Gibbons
+#
+# Author:   James Gibbons
+# Created:  2026-12-07
+# Modified: 2026-12-07
+#
+# This program is free software: you can redistribute it and/or modify it under the terms of the
+# GNU General Public License as published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+# even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+# General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License along with this program.
+# If not, see <https://www.gnu.org/licenses/>.
+#
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 cmake_minimum_required(VERSION 3.22)
 
 project(GEditStudio VERSION 0.1.0 LANGUAGES C CXX)
@@ -25,31 +45,27 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(JUCE)
 
 # ---------------------------------------------------------------------------
-# Core: model + audio engine, shared by the app and the tests.
-# An INTERFACE library so each consumer compiles JUCE modules exactly once.
+# Layers, lowest first. Each may only use the layers listed in its DEPENDS.
+# See docs/CODING_STANDARDS.md for what belongs in each.
 # ---------------------------------------------------------------------------
-add_library(gedit_core INTERFACE)
+include(cmake/GEditLayers.cmake)
 
-# Sources are globbed so new files are picked up on the next build without editing this file.
-file(GLOB_RECURSE GEDIT_CORE_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Model/*.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/Audio/*.cpp
-)
-target_sources(gedit_core INTERFACE ${GEDIT_CORE_SOURCES})
-
-target_include_directories(gedit_core INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/Source)
+gedit_add_layer(core   DIR Core
+    JUCE_MODULES juce::juce_core juce::juce_events juce::juce_data_structures)
+gedit_add_layer(model  DIR Model  DEPENDS core)
+gedit_add_layer(dsp    DIR DSP    DEPENDS core
+    JUCE_MODULES juce::juce_audio_basics juce::juce_dsp)
+gedit_add_layer(io     DIR IO     DEPENDS core model dsp
+    JUCE_MODULES juce::juce_audio_formats)
+gedit_add_layer(engine DIR Engine DEPENDS core model dsp io
+    JUCE_MODULES juce::juce_audio_devices juce::juce_audio_utils)
+gedit_add_layer(ui     DIR UI     DEPENDS core model dsp io engine
+    JUCE_MODULES juce::juce_gui_basics juce::juce_gui_extra)
 
 target_compile_definitions(gedit_core INTERFACE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
     JUCE_USE_MP3AUDIOFORMAT=1
-)
-
-target_link_libraries(gedit_core INTERFACE
-    juce::juce_audio_utils
-    juce::juce_audio_formats
-    juce::juce_audio_devices
-    juce::juce_gui_extra
 )
 
 # ---------------------------------------------------------------------------
@@ -62,10 +78,7 @@ juce_add_gui_app(GEditStudio
     VERSION      ${PROJECT_VERSION}
 )
 
-file(GLOB_RECURSE GEDIT_APP_SOURCES CONFIGURE_DEPENDS
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/App/*.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/*.cpp
-)
+file(GLOB_RECURSE GEDIT_APP_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Source/App/*.cpp)
 target_sources(GEditStudio PRIVATE ${GEDIT_APP_SOURCES})
 
 target_compile_definitions(GEditStudio PRIVATE
@@ -75,7 +88,7 @@ target_compile_definitions(GEditStudio PRIVATE
 
 target_link_libraries(GEditStudio
     PRIVATE
-        gedit_core
+        gedit_ui
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
@@ -90,16 +103,23 @@ if(GEDIT_BUILD_TESTS)
 
     juce_add_console_app(GEditTests PRODUCT_NAME "GEditTests")
 
-    file(GLOB GEDIT_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/*.cpp)
+    file(GLOB_RECURSE GEDIT_TEST_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Tests/*.cpp)
     target_sources(GEditTests PRIVATE ${GEDIT_TEST_SOURCES})
 
     target_link_libraries(GEditTests
         PRIVATE
-            gedit_core
+            gedit_engine
         PUBLIC
             juce::juce_recommended_config_flags
             juce::juce_recommended_warning_flags
     )
 
     add_test(NAME GEditTests COMMAND GEditTests)
+
+    # Licence headers, layering and namespaces (docs/CODING_STANDARDS.md).
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME SourceStandards
+                 COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tools/check_sources.py ${PROJECT_SOURCE_DIR})
+    endif()
 endif()

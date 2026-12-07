@@ -76,21 +76,30 @@ GEDIT_SNAPSHOT=/tmp/shot.png "build/GEditStudio_artefacts/Debug/GEdit Studio.app
 
 ## Layout
 
+The code is split into layers. Each layer is a folder, a CMake target and a namespace, and only uses the layers
+listed before it:
+
 ```
 Source/
-  App/          Entry point, main window layout, commands, menus and shortcuts
-  Audio/        AudioEngine (device, preview, meters) and ArrangementRenderer (pure, tested)
-  Model/        BeatGrid, Clip, Edit (undoable arrangement), EditorState (selection, grid)
-  UI/           Theme palette, LookAndFeel, ControlBar, StatusBar, shared waveform cache
-    Arrangement/  Rulers, loop brace, clip lane, track header, zoom
-    Browser/      Places, file tree, search, preview
-    Detail/       Clip/Sample property boxes and sample editor
-    Widgets/      NumberBox, TimeField, LevelMeter, icon buttons
-Tests/          JUCE UnitTest runner for the model and renderer
+  Core/     gedit::core    concurrency (LockFreePublisher), formatting, small utilities
+  Model/    gedit::model   Edit (undoable arrangement), Clip, BeatGrid, EditorState
+  DSP/      gedit::dsp     effect framework, effects and DSP primitives
+  IO/       gedit::io      decoding, writing/export, atomic file writes, app settings
+  Engine/   gedit::engine  AudioEngine (device, transport, preview) and ArrangementRenderer
+  UI/       gedit::ui      Theme, LookAndFeel, ControlBar, Arrangement/, Browser/, Detail/, Widgets/
+  App/      gedit::app     entry point, main window, commands and menus
+Tests/<Layer>/             JUCE UnitTest suites, one file per class
+tools/                     check_sources.py (standards check, runs in ctest), new_source.py (file scaffolding)
 ```
 
-The model layer stays independent of the UI so it can be unit tested. `gedit_core` is a CMake
-INTERFACE library that both the app and the test runner compile.
+See [docs/CODING_STANDARDS.md](docs/CODING_STANDARDS.md) for the rules on where code goes, effects, file I/O,
+threading and style.
+
+## Contributing
+
+Contributions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) to get started, and
+[GOVERNANCE.md](GOVERNANCE.md) for how decisions are made. Everyone taking part follows the
+[Code of Conduct](CODE_OF_CONDUCT.md). Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
 ## Roadmap
 
@@ -99,9 +108,14 @@ INTERFACE library that both the app and the test runner compile.
 - [ ] Alt-drag to copy clips, clip fade handles
 - [ ] Multiple tracks (e.g. an acapella over the instrumental)
 - [ ] Save and load projects (`.gedit`)
-- [ ] Undo/redo via `juce::UndoManager`
 
-## License
+## Licence
 
-JUCE 8+ is dual-licensed under AGPLv3 or a commercial licence, so an open-source GEdit Studio
-should be released under AGPLv3 (or a compatible licence). Add a `LICENSE` file before publishing.
+Copyright (C) 2026 James Gibbons.
+
+GEdit Studio is free software: you can redistribute it and/or modify it under the terms of the
+**GNU General Public License v3.0 or later** (see [LICENSE](LICENSE)).
+
+GEdit Studio is built on [JUCE](https://juce.com), which it uses under JUCE's AGPLv3 open-source licence.
+Section 13 of the GPLv3 permits combining GPLv3 code with AGPLv3 code, so binaries you distribute are also subject
+to the AGPLv3 terms for the JUCE parts.

@@ -1,8 +1,30 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "BrowserPanel.h"
-#include "Audio/AudioEngine.h"
+#include "Engine/AudioEngine.h"
 #include "UI/Theme.h"
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
@@ -54,14 +76,13 @@ private:
 };
 
 //==============================================================================================
-BrowserPanel::BrowserPanel(AudioEngine& e) : engine(e), previewStrip(e.getFormatManager())
+BrowserPanel::BrowserPanel(engine::AudioEngine& e) : engine(e), previewStrip(e.getFormatManager())
 {
     // --- search field -------------------------------------------------------------------------
     searchBox.setFont(theme::font(12.0f));
-    searchBox.setTextToShowWhenEmpty("Search (" + juce::KeyPress('f', juce::ModifierKeys::commandModifier, 0)
-                                                      .getTextDescriptionWithIcons()
-                                          + ")",
-                                      theme::textDim);
+    searchBox.setTextToShowWhenEmpty(
+        "Search (" + juce::KeyPress('f', juce::ModifierKeys::commandModifier, 0).getTextDescriptionWithIcons() + ")",
+        theme::textDim);
     searchBox.setIndents(6, 2);
     searchBox.setSelectAllWhenFocused(true);
     searchBox.setColour(juce::TextEditor::backgroundColourId, theme::control);
@@ -301,15 +322,17 @@ void BrowserPanel::showPlaceMenu(int row)
     const auto place = places[static_cast<size_t>(row)];
 
     juce::PopupMenu menu;
-    menu.addItem("Show in Finder", place.folder.isDirectory(), false, [folder = place.folder] { folder.revealToUser(); });
+    menu.addItem("Show in Finder", place.folder.isDirectory(), false,
+                 [folder = place.folder] { folder.revealToUser(); });
     if (place.userAdded)
     {
         menu.addSeparator();
-        menu.addItem("Remove from Places", [safe = juce::Component::SafePointer<BrowserPanel>(this), row]
-        {
-            if (safe != nullptr)
-                safe->removePlace(row);
-        });
+        menu.addItem("Remove from Places",
+                     [safe = juce::Component::SafePointer<BrowserPanel>(this), row]
+                     {
+                         if (safe != nullptr)
+                             safe->removePlace(row);
+                     });
     }
     menu.showMenuAsync(juce::PopupMenu::Options().withMousePosition());
 }
@@ -319,36 +342,39 @@ void BrowserPanel::addFolder()
     chooser = std::make_unique<juce::FileChooser>("Add Folder to Places", currentFolder());
     const auto flags = juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories;
 
-    chooser->launchAsync(flags, [safe = juce::Component::SafePointer<BrowserPanel>(this)](const juce::FileChooser& fc)
-    {
-        if (safe == nullptr)
-            return;
+    chooser->launchAsync(flags,
+                         [safe = juce::Component::SafePointer<BrowserPanel>(this)](const juce::FileChooser& fc)
+                         {
+                             if (safe == nullptr)
+                                 return;
 
-        const auto folder = fc.getResult();
-        if (!folder.isDirectory())
-        {
-            safe->placesList.selectRow(safe->currentPlace, true, true);
-            return;
-        }
+                             const auto folder = fc.getResult();
+                             if (!folder.isDirectory())
+                             {
+                                 safe->placesList.selectRow(safe->currentPlace, true, true);
+                                 return;
+                             }
 
-        auto& list = safe->places;
-        const auto existing = std::find_if(list.begin(), list.end(), [&](const Place& p) { return p.folder == folder; });
-        if (existing != list.end())
-        {
-            safe->selectPlace(static_cast<int>(std::distance(list.begin(), existing)));
-            return;
-        }
+                             auto& list = safe->places;
+                             const auto existing = std::find_if(list.begin(), list.end(),
+                                                                [&](const Place& p) { return p.folder == folder; });
+                             if (existing != list.end())
+                             {
+                                 safe->selectPlace(static_cast<int>(std::distance(list.begin(), existing)));
+                                 return;
+                             }
 
-        list.push_back({folder.getFileName(), folder, true});
-        safe->placesList.updateContent();
-        safe->selectPlace(static_cast<int>(list.size()) - 1);
-        safe->saveSettings();
-    });
+                             list.push_back({folder.getFileName(), folder, true});
+                             safe->placesList.updateContent();
+                             safe->selectPlace(static_cast<int>(list.size()) - 1);
+                             safe->saveSettings();
+                         });
 }
 
 void BrowserPanel::removePlace(int index)
 {
-    if (!juce::isPositiveAndBelow(index, static_cast<int>(places.size())) || !places[static_cast<size_t>(index)].userAdded)
+    if (!juce::isPositiveAndBelow(index, static_cast<int>(places.size())) ||
+        !places[static_cast<size_t>(index)].userAdded)
         return;
 
     places.erase(places.begin() + index);
@@ -516,4 +542,4 @@ void BrowserPanel::updatePreview()
         engine.stopPreview();
 }
 
-} // namespace gedit
+} // namespace gedit::ui

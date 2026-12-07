@@ -1,7 +1,29 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "StatusBar.h"
 #include "Theme.h"
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
@@ -83,8 +105,8 @@ void StatusBar::paint(juce::Graphics& g)
     // Hints on the right get their natural width (but never more than half the bar).
     if (hints.isNotEmpty())
     {
-        const auto hintWidth = juce::jmin(area.getWidth() / 2,
-                                          juce::GlyphArrangement::getStringWidthInt(font, hints) + 4);
+        const auto hintWidth =
+            juce::jmin(area.getWidth() / 2, juce::GlyphArrangement::getStringWidthInt(font, hints) + 4);
         g.setColour(theme::textDim);
         g.drawText(hints, area.removeFromRight(hintWidth), juce::Justification::centredRight, true);
         area.removeFromRight(16);
@@ -103,4 +125,4 @@ void StatusBar::paint(juce::Graphics& g)
     }
 }
 
-} // namespace gedit
+} // namespace gedit::ui

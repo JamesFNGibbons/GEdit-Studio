@@ -1,7 +1,29 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "LookAndFeel.h"
 #include "Theme.h"
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
@@ -138,8 +160,8 @@ juce::Font GEditLookAndFeel::getTextButtonFont(juce::TextButton&, int buttonHeig
 }
 
 void GEditLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& button,
-                                            const juce::Colour& backgroundColour,
-                                            bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown)
+                                            const juce::Colour& backgroundColour, bool shouldDrawButtonAsHighlighted,
+                                            bool shouldDrawButtonAsDown)
 {
     // TextButton already passes buttonOnColourId when toggled on, buttonColourId otherwise.
     // Off-state hover uses the theme's hover colour so all controls light up identically.
@@ -165,8 +187,8 @@ void GEditLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& butto
 
     g.setFont(font);
     g.setColour(colour);
-    g.drawFittedText(button.getButtonText(), button.getLocalBounds().reduced(3, 0),
-                     juce::Justification::centred, 1, 0.8f);
+    g.drawFittedText(button.getButtonText(), button.getLocalBounds().reduced(3, 0), juce::Justification::centred, 1,
+                     0.8f);
 }
 
 void GEditLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& button,
@@ -175,8 +197,8 @@ void GEditLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& b
     const auto h = static_cast<float>(button.getHeight());
     const auto boxSize = juce::jmin(12.0f, h - 4.0f);
 
-    drawTickBox(g, button, 2.0f, (h - boxSize) * 0.5f, boxSize, boxSize, button.getToggleState(),
-                button.isEnabled(), shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
+    drawTickBox(g, button, 2.0f, (h - boxSize) * 0.5f, boxSize, boxSize, button.getToggleState(), button.isEnabled(),
+                shouldDrawButtonAsHighlighted, shouldDrawButtonAsDown);
 
     auto colour = button.findColour(juce::ToggleButton::textColourId);
     if (!button.isEnabled())
@@ -189,9 +211,8 @@ void GEditLookAndFeel::drawToggleButton(juce::Graphics& g, juce::ToggleButton& b
                      juce::Justification::centredLeft, 1);
 }
 
-void GEditLookAndFeel::drawTickBox(juce::Graphics& g, juce::Component&, float x, float y, float w, float h,
-                                   bool ticked, bool isEnabled, bool shouldDrawButtonAsHighlighted,
-                                   bool shouldDrawButtonAsDown)
+void GEditLookAndFeel::drawTickBox(juce::Graphics& g, juce::Component&, float x, float y, float w, float h, bool ticked,
+                                   bool isEnabled, bool shouldDrawButtonAsHighlighted, bool shouldDrawButtonAsDown)
 {
     const juce::Rectangle<float> box(x, y, w, h);
     const auto fill = ticked ? theme::accent : (shouldDrawButtonAsHighlighted ? theme::controlHover : theme::control);
@@ -207,8 +228,8 @@ void GEditLookAndFeel::drawTickBox(juce::Graphics& g, juce::Component&, float x,
 
 // --- combo box & popup menu ---------------------------------------------------------------------
 
-void GEditLookAndFeel::drawComboBox(juce::Graphics& g, int width, int height, bool isButtonDown, int, int, int,
-                                    int, juce::ComboBox& box)
+void GEditLookAndFeel::drawComboBox(juce::Graphics& g, int width, int height, bool isButtonDown, int, int, int, int,
+                                    juce::ComboBox& box)
 {
     const juce::Rectangle<float> r(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
     const bool over = box.isMouseOver(true);
@@ -254,8 +275,8 @@ void GEditLookAndFeel::drawPopupMenuBackground(juce::Graphics& g, int width, int
     g.drawRect(0, 0, width, height, 1);
 }
 
-void GEditLookAndFeel::getIdealPopupMenuItemSize(const juce::String& text, bool isSeparator,
-                                                 int standardMenuItemHeight, int& idealWidth, int& idealHeight)
+void GEditLookAndFeel::getIdealPopupMenuItemSize(const juce::String& text, bool isSeparator, int standardMenuItemHeight,
+                                                 int& idealWidth, int& idealHeight)
 {
     if (isSeparator)
     {
@@ -340,8 +361,7 @@ juce::Font GEditLookAndFeel::getMenuBarFont(juce::MenuBarComponent&, int, const 
     return theme::font(13.0f);
 }
 
-void GEditLookAndFeel::drawMenuBarBackground(juce::Graphics& g, int width, int height, bool,
-                                             juce::MenuBarComponent&)
+void GEditLookAndFeel::drawMenuBarBackground(juce::Graphics& g, int width, int height, bool, juce::MenuBarComponent&)
 {
     g.fillAll(theme::panelRaised);
     g.setColour(theme::outline);
@@ -379,8 +399,7 @@ void GEditLookAndFeel::drawLabel(juce::Graphics& g, juce::Label& label)
     g.drawRect(label.getLocalBounds());
 }
 
-void GEditLookAndFeel::fillTextEditorBackground(juce::Graphics& g, int width, int height,
-                                                juce::TextEditor& editor)
+void GEditLookAndFeel::fillTextEditorBackground(juce::Graphics& g, int width, int height, juce::TextEditor& editor)
 {
     g.setColour(editor.findColour(juce::TextEditor::backgroundColourId));
     g.fillRect(0, 0, width, height);
@@ -392,8 +411,8 @@ void GEditLookAndFeel::drawTextEditorOutline(juce::Graphics& g, int width, int h
         return;
 
     const bool focused = editor.hasKeyboardFocus(true) && !editor.isReadOnly();
-    g.setColour(editor.findColour(focused ? juce::TextEditor::focusedOutlineColourId
-                                          : juce::TextEditor::outlineColourId));
+    g.setColour(
+        editor.findColour(focused ? juce::TextEditor::focusedOutlineColourId : juce::TextEditor::outlineColourId));
     g.drawRect(0, 0, width, height, 1);
 }
 
@@ -401,9 +420,9 @@ void GEditLookAndFeel::drawTextEditorOutline(juce::Graphics& g, int width, int h
 
 int GEditLookAndFeel::getDefaultScrollbarWidth() { return 8; }
 
-void GEditLookAndFeel::drawScrollbar(juce::Graphics& g, juce::ScrollBar& bar, int x, int y, int width,
-                                     int height, bool isScrollbarVertical, int thumbStartPosition, int thumbSize,
-                                     bool isMouseOver, bool isMouseDown)
+void GEditLookAndFeel::drawScrollbar(juce::Graphics& g, juce::ScrollBar& bar, int x, int y, int width, int height,
+                                     bool isScrollbarVertical, int thumbStartPosition, int thumbSize, bool isMouseOver,
+                                     bool isMouseDown)
 {
     g.setColour(bar.findColour(juce::ScrollBar::trackColourId));
     g.fillRect(x, y, width, height);
@@ -429,8 +448,8 @@ void GEditLookAndFeel::drawScrollbar(juce::Graphics& g, juce::ScrollBar& bar, in
 // --- sliders ------------------------------------------------------------------------------------
 
 void GEditLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
-                                        float sliderPosProportional, float rotaryStartAngle,
-                                        float rotaryEndAngle, juce::Slider& slider)
+                                        float sliderPosProportional, float rotaryStartAngle, float rotaryEndAngle,
+                                        juce::Slider& slider)
 {
     const auto bounds = juce::Rectangle<int>(x, y, width, height).toFloat().reduced(2.0f);
     const auto radius = juce::jmin(bounds.getWidth(), bounds.getHeight()) * 0.5f;
@@ -450,9 +469,8 @@ void GEditLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int wid
     if (slider.isEnabled())
     {
         const bool bipolar = slider.getMinimum() < 0.0 && slider.getMaximum() > 0.0;
-        const auto fromAngle = bipolar ? rotaryStartAngle
-                                             + static_cast<float>(slider.valueToProportionOfLength(0.0))
-                                                   * (rotaryEndAngle - rotaryStartAngle)
+        const auto fromAngle = bipolar ? rotaryStartAngle + static_cast<float>(slider.valueToProportionOfLength(0.0)) *
+                                                                (rotaryEndAngle - rotaryStartAngle)
                                        : rotaryStartAngle;
         juce::Path value;
         value.addCentredArc(centre.x, centre.y, arcRadius, arcRadius, 0.0f, juce::jmin(fromAngle, toAngle),
@@ -470,28 +488,26 @@ void GEditLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int wid
 }
 
 void GEditLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height, float sliderPos,
-                                        float minSliderPos, float maxSliderPos,
-                                        juce::Slider::SliderStyle style, juce::Slider& slider)
+                                        float minSliderPos, float maxSliderPos, juce::Slider::SliderStyle style,
+                                        juce::Slider& slider)
 {
     if (slider.isTwoValue() || slider.isThreeValue())
     {
-        juce::LookAndFeel_V4::drawLinearSlider(g, x, y, width, height, sliderPos, minSliderPos, maxSliderPos,
-                                               style, slider);
+        juce::LookAndFeel_V4::drawLinearSlider(g, x, y, width, height, sliderPos, minSliderPos, maxSliderPos, style,
+                                               slider);
         return;
     }
 
     const auto area = juce::Rectangle<int>(x, y, width, height).toFloat();
-    const auto valueColour = slider.isEnabled() ? slider.findColour(juce::Slider::trackColourId)
-                                                : theme::textDim;
+    const auto valueColour = slider.isEnabled() ? slider.findColour(juce::Slider::trackColourId) : theme::textDim;
 
     if (slider.isBar())
     {
         // Ableton-style bar: the field fills up from one side.
         drawField(g, slider.getLocalBounds().toFloat(), slider.findColour(juce::Slider::backgroundColourId),
                   theme::outline);
-        const auto fill = style == juce::Slider::LinearBarVertical
-                              ? area.withTop(sliderPos)
-                              : area.withRight(sliderPos);
+        const auto fill =
+            style == juce::Slider::LinearBarVertical ? area.withTop(sliderPos) : area.withRight(sliderPos);
         g.setColour(valueColour.withMultipliedAlpha(0.85f));
         g.fillRect(fill.reduced(1.0f));
         return;
@@ -505,8 +521,8 @@ void GEditLookAndFeel::drawLinearSlider(juce::Graphics& g, int x, int y, int wid
                                               : juce::Point<float>(area.getX(), area.getCentreY());
     const juce::Point<float> end = vertical ? juce::Point<float>(area.getCentreX(), area.getY())
                                             : juce::Point<float>(area.getRight(), area.getCentreY());
-    const juce::Point<float> thumbPos = vertical ? juce::Point<float>(area.getCentreX(), sliderPos)
-                                                 : juce::Point<float>(sliderPos, area.getCentreY());
+    const juce::Point<float> thumbPos =
+        vertical ? juce::Point<float>(area.getCentreX(), sliderPos) : juce::Point<float>(sliderPos, area.getCentreY());
 
     g.setColour(slider.findColour(juce::Slider::backgroundColourId));
     g.drawLine({start, end}, trackW);
@@ -536,8 +552,7 @@ juce::Rectangle<int> GEditLookAndFeel::getTooltipBounds(const juce::String& tipT
 
     // Below and to the right of the pointer, flipped to stay on screen.
     return juce::Rectangle<int>(screenPos.x > parentArea.getCentreX() ? screenPos.x - (w + 8) : screenPos.x + 12,
-                                screenPos.y > parentArea.getCentreY() ? screenPos.y - (h + 6) : screenPos.y + 14,
-                                w, h)
+                                screenPos.y > parentArea.getCentreY() ? screenPos.y - (h + 6) : screenPos.y + 14, w, h)
         .constrainedWithin(parentArea);
 }
 
@@ -582,4 +597,4 @@ juce::Font GEditLookAndFeel::getAlertWindowTitleFont() { return theme::font(14.0
 juce::Font GEditLookAndFeel::getAlertWindowMessageFont() { return theme::font(13.0f); }
 juce::Font GEditLookAndFeel::getAlertWindowFont() { return theme::font(12.0f); }
 
-} // namespace gedit
+} // namespace gedit::ui

@@ -1,3 +1,25 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 #include "BrowserTree.h"
@@ -10,10 +32,13 @@
 #include <memory>
 #include <vector>
 
-namespace gedit
+namespace gedit::engine
 {
-
 class AudioEngine;
+}
+
+namespace gedit::ui
+{
 
 /** Left sidebar file browser, in the spirit of Ableton's browser.
 
@@ -31,7 +56,7 @@ class AudioEngine;
 class BrowserPanel : public juce::Component, private juce::Timer, private juce::ListBoxModel
 {
 public:
-    explicit BrowserPanel(AudioEngine&);
+    explicit BrowserPanel(engine::AudioEngine&);
     ~BrowserPanel() override;
 
     /** Double-click / Enter on an audio file. */
@@ -81,7 +106,7 @@ private:
     void updatePreview();
     juce::String searchStatusText() const;
 
-    AudioEngine& engine;
+    engine::AudioEngine& engine;
 
     juce::TextEditor searchBox;
     browser::PreviewButton previewButton;
@@ -105,4 +130,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(BrowserPanel)
 };
 
-} // namespace gedit
+} // namespace gedit::ui

@@ -1,3 +1,25 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 #include "Model/Edit.h"
@@ -7,10 +29,14 @@
 
 #include <optional>
 
-namespace gedit
+namespace gedit::engine
+{
+class AudioEngine;
+}
+
+namespace gedit::ui
 {
 
-class AudioEngine;
 class SourceThumbnail;
 
 /** The Clip View's sample editor: the whole source waveform, zoomable and scrollable, with
@@ -27,7 +53,7 @@ class SourceThumbnail;
 class SampleEditor : public juce::Component, private juce::Timer
 {
 public:
-    SampleEditor(Edit&, EditorState&, AudioEngine&, SourceThumbnail&);
+    SampleEditor(model::Edit&, model::EditorState&, engine::AudioEngine&, SourceThumbnail&);
     ~SampleEditor() override;
 
     /** Show this clip's region (nullopt: none). Call whenever the edit or selection changes. */
@@ -62,7 +88,7 @@ private:
 
     void timerCallback() override;
 
-    const Clip* getClip() const;
+    const model::Clip* getClip() const;
     double getSourceLength() const { return edit.getSourceLengthSeconds(); }
 
     juce::Rectangle<int> getRulerArea() const { return getLocalBounds().removeFromTop(rulerHeight); }
@@ -80,13 +106,13 @@ private:
     std::optional<double> computePlayheadSeconds() const;
 
     void paintGrid(juce::Graphics&) const;
-    void paintRegion(juce::Graphics&, const Clip&) const;
+    void paintRegion(juce::Graphics&, const model::Clip&) const;
     void paintFirstBeatMarker(juce::Graphics&) const;
     void paintScrollIndicator(juce::Graphics&) const;
 
-    Edit& edit;
-    EditorState& editorState;
-    AudioEngine& engine;
+    model::Edit& edit;
+    model::EditorState& editorState;
+    engine::AudioEngine& engine;
     SourceThumbnail& thumbnail;
 
     std::optional<juce::Uuid> clipId;
@@ -98,9 +124,9 @@ private:
     // Drag state.
     Target dragTarget = Target::none;
     bool inGesture = false;
-    double dragStartSeconds = 0.0;   // pointer position in source time at mouse-down
-    double dragStartValue = 0.0;     // the dragged value at mouse-down
-    double dragOtherEdge = 0.0;      // the clip edge not being dragged
+    double dragStartSeconds = 0.0; // pointer position in source time at mouse-down
+    double dragStartValue = 0.0;   // the dragged value at mouse-down
+    double dragOtherEdge = 0.0;    // the clip edge not being dragged
     double dragViewStart = 0.0, dragViewEnd = 0.0;
 
     std::optional<double> playheadSeconds;
@@ -108,4 +134,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleEditor)
 };
 
-} // namespace gedit
+} // namespace gedit::ui

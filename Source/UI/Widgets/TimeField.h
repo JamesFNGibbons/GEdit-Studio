@@ -1,8 +1,30 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-namespace gedit
+namespace gedit::ui
 {
 
 /** Ableton-style musical time field showing "bars. beats. sixteenths" in a monospace font.
@@ -18,7 +40,11 @@ namespace gedit
 class TimeField : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    enum class Mode { position, length };
+    enum class Mode
+    {
+        position,
+        length
+    };
 
     explicit TimeField(Mode);
 
@@ -59,7 +85,7 @@ private:
     double value = 0.0, minValue = 0.0, maxValue = 1.0e6, dragStep = 1.0;
 
     double valueAtDragStart = 0.0;
-    int dragOriginY = 0;      // re-based whenever Shift is pressed/released mid-drag
+    int dragOriginY = 0; // re-based whenever Shift is pressed/released mid-drag
     bool dragging = false, fineDrag = false;
     std::unique_ptr<juce::TextEditor> editor;
 
@@ -69,4 +95,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TimeField)
 };
 
-} // namespace gedit
+} // namespace gedit::ui

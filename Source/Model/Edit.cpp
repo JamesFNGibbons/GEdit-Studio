@@ -1,9 +1,31 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "Edit.h"
 
 #include <algorithm>
 #include <cmath>
 
-namespace gedit
+namespace gedit::model
 {
 
 namespace
@@ -129,40 +151,42 @@ void Edit::setSource(const juce::File& file, double lengthSeconds)
 
 void Edit::resetToSingleClip()
 {
-    modify("Reset Arrangement", [this](State& s)
-    {
-        s.clips.clear();
-        if (hasSource())
-            s.clips.push_back(makeInitialClip(sourceFile, sourceLengthSeconds, s.grid));
-    });
+    modify("Reset Arrangement",
+           [this](State& s)
+           {
+               s.clips.clear();
+               if (hasSource())
+                   s.clips.push_back(makeInitialClip(sourceFile, sourceLengthSeconds, s.grid));
+           });
 }
 
 // --- grid -----------------------------------------------------------------------------------
 void Edit::setBeatGrid(const BeatGrid& grid)
 {
-    modify("Change Grid", [this, grid](State& s)
-    {
-        const bool relayout = isUntouchedSingleClip(s.clips, sourceLengthSeconds, s.grid);
-        const auto ratio = s.grid.secondsPerBeat() / grid.secondsPerBeat();
-        s.grid = grid;
+    modify("Change Grid",
+           [this, grid](State& s)
+           {
+               const bool relayout = isUntouchedSingleClip(s.clips, sourceLengthSeconds, s.grid);
+               const auto ratio = s.grid.secondsPerBeat() / grid.secondsPerBeat();
+               s.grid = grid;
 
-        if (relayout)
-        {
-            auto clip = makeInitialClip(sourceFile, sourceLengthSeconds, grid);
-            clip.id = s.clips.front().id;
-            clip.name = s.clips.front().name;
-            clip.colour = s.clips.front().colour;
-            clip.gainDb = s.clips.front().gainDb;
-            s.clips.front() = clip;
-            return;
-        }
+               if (relayout)
+               {
+                   auto clip = makeInitialClip(sourceFile, sourceLengthSeconds, grid);
+                   clip.id = s.clips.front().id;
+                   clip.name = s.clips.front().name;
+                   clip.colour = s.clips.front().colour;
+                   clip.gainDb = s.clips.front().gainDb;
+                   s.clips.front() = clip;
+                   return;
+               }
 
-        // Keep clips at the same positions in seconds so nothing overlaps or opens gaps.
-        for (auto& c : s.clips)
-            c.timelineStartBeats *= ratio;
-        s.loop.range.start *= ratio;
-        s.loop.range.end *= ratio;
-    });
+               // Keep clips at the same positions in seconds so nothing overlaps or opens gaps.
+               for (auto& c : s.clips)
+                   c.timelineStartBeats *= ratio;
+               s.loop.range.start *= ratio;
+               s.loop.range.end *= ratio;
+           });
 }
 
 void Edit::setBpm(double bpm)
@@ -278,21 +302,23 @@ std::vector<Clip> Edit::copyRange(const std::vector<Clip>& clips, BeatRange r, d
 std::optional<juce::Uuid> Edit::splitAt(double beat)
 {
     std::optional<juce::Uuid> newId;
-    modify("Split", [&](State& s)
-    {
-        if (auto i = splitClipsAt(s.clips, beat, s.grid.secondsPerBeat()))
-            newId = s.clips[*i].id;
-    });
+    modify("Split",
+           [&](State& s)
+           {
+               if (auto i = splitClipsAt(s.clips, beat, s.grid.secondsPerBeat()))
+                   newId = s.clips[*i].id;
+           });
     return newId;
 }
 
 void Edit::splitRange(BeatRange range)
 {
-    modify("Split", [&](State& s)
-    {
-        splitClipsAt(s.clips, range.start, s.grid.secondsPerBeat());
-        splitClipsAt(s.clips, range.end, s.grid.secondsPerBeat());
-    });
+    modify("Split",
+           [&](State& s)
+           {
+               splitClipsAt(s.clips, range.start, s.grid.secondsPerBeat());
+               splitClipsAt(s.clips, range.end, s.grid.secondsPerBeat());
+           });
 }
 
 void Edit::deleteClips(const juce::Array<juce::Uuid>& ids)
@@ -310,11 +336,12 @@ void Edit::deleteTime(BeatRange range)
     if (range.isEmpty())
         return;
 
-    modify("Delete Time", [&](State& s)
-    {
-        removeRange(s.clips, range, s.grid.secondsPerBeat());
-        shiftFrom(s.clips, range.end, -range.length());
-    });
+    modify("Delete Time",
+           [&](State& s)
+           {
+               removeRange(s.clips, range, s.grid.secondsPerBeat());
+               shiftFrom(s.clips, range.end, -range.length());
+           });
 }
 
 void Edit::duplicateTime(BeatRange range)
@@ -322,19 +349,20 @@ void Edit::duplicateTime(BeatRange range)
     if (range.isEmpty())
         return;
 
-    modify("Duplicate Time", [&](State& s)
-    {
-        const auto spb = s.grid.secondsPerBeat();
-        auto pieces = copyRange(s.clips, range, spb);
-        splitClipsAt(s.clips, range.end, spb);
-        shiftFrom(s.clips, range.end, range.length());
+    modify("Duplicate Time",
+           [&](State& s)
+           {
+               const auto spb = s.grid.secondsPerBeat();
+               auto pieces = copyRange(s.clips, range, spb);
+               splitClipsAt(s.clips, range.end, spb);
+               shiftFrom(s.clips, range.end, range.length());
 
-        for (auto& p : pieces)
-        {
-            p.timelineStartBeats += range.length();
-            s.clips.push_back(p);
-        }
-    });
+               for (auto& p : pieces)
+               {
+                   p.timelineStartBeats += range.length();
+                   s.clips.push_back(p);
+               }
+           });
 }
 
 void Edit::insertSilence(BeatRange range)
@@ -342,11 +370,12 @@ void Edit::insertSilence(BeatRange range)
     if (range.isEmpty())
         return;
 
-    modify("Insert Silence", [&](State& s)
-    {
-        splitClipsAt(s.clips, range.start, s.grid.secondsPerBeat());
-        shiftFrom(s.clips, range.start, range.length());
-    });
+    modify("Insert Silence",
+           [&](State& s)
+           {
+               splitClipsAt(s.clips, range.start, s.grid.secondsPerBeat());
+               shiftFrom(s.clips, range.start, range.length());
+           });
 }
 
 void Edit::moveClip(const juce::Uuid& id, double newStartBeats)
@@ -359,134 +388,142 @@ void Edit::moveClip(const juce::Uuid& id, double newStartBeats)
 
 void Edit::moveClips(const juce::Array<juce::Uuid>& ids, double deltaBeats)
 {
-    modify("Move", [&](State& s)
-    {
-        const auto spb = s.grid.secondsPerBeat();
-        std::vector<Clip> moving;
-        for (const auto& c : s.clips)
-            if (ids.contains(c.id))
-                moving.push_back(c);
+    modify("Move",
+           [&](State& s)
+           {
+               const auto spb = s.grid.secondsPerBeat();
+               std::vector<Clip> moving;
+               for (const auto& c : s.clips)
+                   if (ids.contains(c.id))
+                       moving.push_back(c);
 
-        if (moving.empty())
-            return;
+               if (moving.empty())
+                   return;
 
-        // Don't let anything move before the start of the timeline.
-        double earliest = moving.front().timelineStartBeats;
-        for (const auto& c : moving)
-            earliest = juce::jmin(earliest, c.timelineStartBeats);
-        const auto delta = juce::jmax(deltaBeats, -earliest);
+               // Don't let anything move before the start of the timeline.
+               double earliest = moving.front().timelineStartBeats;
+               for (const auto& c : moving)
+                   earliest = juce::jmin(earliest, c.timelineStartBeats);
+               const auto delta = juce::jmax(deltaBeats, -earliest);
 
-        std::erase_if(s.clips, [&](const Clip& c) { return ids.contains(c.id); });
+               std::erase_if(s.clips, [&](const Clip& c) { return ids.contains(c.id); });
 
-        for (auto& c : moving)
-        {
-            c.timelineStartBeats += delta;
-            removeRange(s.clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
-        }
+               for (auto& c : moving)
+               {
+                   c.timelineStartBeats += delta;
+                   removeRange(s.clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+               }
 
-        for (auto& c : moving)
-            s.clips.push_back(c);
-    });
+               for (auto& c : moving)
+                   s.clips.push_back(c);
+           });
 }
 
 void Edit::trimClipStart(const juce::Uuid& id, double newStartBeats)
 {
-    modify("Trim Clip", [&](State& s)
-    {
-        const auto spb = s.grid.secondsPerBeat();
-        auto it = std::find_if(s.clips.begin(), s.clips.end(), [&](const Clip& c) { return c.id == id; });
-        if (it == s.clips.end())
-            return;
+    modify("Trim Clip",
+           [&](State& s)
+           {
+               const auto spb = s.grid.secondsPerBeat();
+               auto it = std::find_if(s.clips.begin(), s.clips.end(), [&](const Clip& c) { return c.id == id; });
+               if (it == s.clips.end())
+                   return;
 
-        auto c = *it;
-        s.clips.erase(it);
+               auto c = *it;
+               s.clips.erase(it);
 
-        const auto earliest = juce::jmax(0.0, c.timelineStartBeats - c.sourceStartSeconds / spb);
-        const auto latest = clipEnd(c, spb) - minClipBeats;
-        const auto start = juce::jlimit(earliest, latest, newStartBeats);
+               const auto earliest = juce::jmax(0.0, c.timelineStartBeats - c.sourceStartSeconds / spb);
+               const auto latest = clipEnd(c, spb) - minClipBeats;
+               const auto start = juce::jlimit(earliest, latest, newStartBeats);
 
-        c.sourceStartSeconds = juce::jmax(0.0, c.sourceStartSeconds + (start - c.timelineStartBeats) * spb);
-        c.timelineStartBeats = start;
+               c.sourceStartSeconds = juce::jmax(0.0, c.sourceStartSeconds + (start - c.timelineStartBeats) * spb);
+               c.timelineStartBeats = start;
 
-        removeRange(s.clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
-        s.clips.push_back(c);
-    });
+               removeRange(s.clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+               s.clips.push_back(c);
+           });
 }
 
 void Edit::trimClipEnd(const juce::Uuid& id, double newEndBeats)
 {
-    modify("Trim Clip", [&](State& s)
-    {
-        const auto spb = s.grid.secondsPerBeat();
-        auto it = std::find_if(s.clips.begin(), s.clips.end(), [&](const Clip& c) { return c.id == id; });
-        if (it == s.clips.end())
-            return;
+    modify("Trim Clip",
+           [&](State& s)
+           {
+               const auto spb = s.grid.secondsPerBeat();
+               auto it = std::find_if(s.clips.begin(), s.clips.end(), [&](const Clip& c) { return c.id == id; });
+               if (it == s.clips.end())
+                   return;
 
-        auto c = *it;
-        s.clips.erase(it);
+               auto c = *it;
+               s.clips.erase(it);
 
-        const auto earliest = c.timelineStartBeats + minClipBeats;
-        const auto latest = c.timelineStartBeats + (sourceLengthSeconds - c.sourceStartSeconds) / spb;
-        const auto end = juce::jlimit(earliest, juce::jmax(earliest, latest), newEndBeats);
+               const auto earliest = c.timelineStartBeats + minClipBeats;
+               const auto latest = c.timelineStartBeats + (sourceLengthSeconds - c.sourceStartSeconds) / spb;
+               const auto end = juce::jlimit(earliest, juce::jmax(earliest, latest), newEndBeats);
 
-        c.sourceEndSeconds = c.sourceStartSeconds + (end - c.timelineStartBeats) * spb;
+               c.sourceEndSeconds = c.sourceStartSeconds + (end - c.timelineStartBeats) * spb;
 
-        removeRange(s.clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
-        s.clips.push_back(c);
-    });
+               removeRange(s.clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+               s.clips.push_back(c);
+           });
 }
 
 void Edit::setClipSourceRange(const juce::Uuid& id, double sourceStartSeconds, double sourceEndSeconds)
 {
-    modify("Change Clip Region", [&](State& s)
-    {
-        const auto spb = s.grid.secondsPerBeat();
-        auto it = std::find_if(s.clips.begin(), s.clips.end(), [&](const Clip& c) { return c.id == id; });
-        if (it == s.clips.end())
-            return;
+    modify("Change Clip Region",
+           [&](State& s)
+           {
+               const auto spb = s.grid.secondsPerBeat();
+               auto it = std::find_if(s.clips.begin(), s.clips.end(), [&](const Clip& c) { return c.id == id; });
+               if (it == s.clips.end())
+                   return;
 
-        auto c = *it;
-        s.clips.erase(it);
+               auto c = *it;
+               s.clips.erase(it);
 
-        const auto minSeconds = minClipBeats * spb;
-        c.sourceStartSeconds = juce::jlimit(0.0, juce::jmax(0.0, sourceLengthSeconds - minSeconds), sourceStartSeconds);
-        c.sourceEndSeconds = juce::jlimit(c.sourceStartSeconds + minSeconds,
-                                          juce::jmax(c.sourceStartSeconds + minSeconds, sourceLengthSeconds),
-                                          sourceEndSeconds);
+               const auto minSeconds = minClipBeats * spb;
+               c.sourceStartSeconds =
+                   juce::jlimit(0.0, juce::jmax(0.0, sourceLengthSeconds - minSeconds), sourceStartSeconds);
+               c.sourceEndSeconds =
+                   juce::jlimit(c.sourceStartSeconds + minSeconds,
+                                juce::jmax(c.sourceStartSeconds + minSeconds, sourceLengthSeconds), sourceEndSeconds);
 
-        removeRange(s.clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
-        s.clips.push_back(c);
-    });
+               removeRange(s.clips, {c.timelineStartBeats, clipEnd(c, spb)}, spb);
+               s.clips.push_back(c);
+           });
 }
 
 void Edit::setClipGain(const juce::Uuid& id, float gainDb)
 {
-    modify("Clip Gain", [&](State& s)
-    {
-        for (auto& c : s.clips)
-            if (c.id == id)
-                c.gainDb = juce::jlimit(-70.0f, 24.0f, gainDb);
-    });
+    modify("Clip Gain",
+           [&](State& s)
+           {
+               for (auto& c : s.clips)
+                   if (c.id == id)
+                       c.gainDb = juce::jlimit(-70.0f, 24.0f, gainDb);
+           });
 }
 
 void Edit::setClipName(const juce::Uuid& id, const juce::String& name)
 {
-    modify("Rename Clip", [&](State& s)
-    {
-        for (auto& c : s.clips)
-            if (c.id == id)
-                c.name = name;
-    });
+    modify("Rename Clip",
+           [&](State& s)
+           {
+               for (auto& c : s.clips)
+                   if (c.id == id)
+                       c.name = name;
+           });
 }
 
 void Edit::setClipColour(const juce::Uuid& id, juce::Colour colour)
 {
-    modify("Clip Colour", [&](State& s)
-    {
-        for (auto& c : s.clips)
-            if (c.id == id)
-                c.colour = colour;
-    });
+    modify("Clip Colour",
+           [&](State& s)
+           {
+               for (auto& c : s.clips)
+                   if (c.id == id)
+                       c.colour = colour;
+           });
 }
 
 // --- loop -----------------------------------------------------------------------------------
@@ -507,4 +544,4 @@ void Edit::setLoopEnabled(bool enabled)
     setLoop(l);
 }
 
-} // namespace gedit
+} // namespace gedit::model

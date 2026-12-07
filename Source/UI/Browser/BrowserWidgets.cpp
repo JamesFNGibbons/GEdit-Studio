@@ -1,7 +1,29 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "BrowserWidgets.h"
 #include "UI/Theme.h"
 
-namespace gedit::browser
+namespace gedit::ui::browser
 {
 
 //==============================================================================================
@@ -28,8 +50,8 @@ void PreviewButton::paintButton(juce::Graphics& g, bool isHighlighted, bool isDo
     const auto r = bounds.withSizeKeepingCentre(12.0f, 11.0f);
     const auto radius = r.getWidth() * 0.5f;
     juce::Path band;
-    band.addCentredArc(r.getCentreX(), r.getY() + radius, radius, radius, 0.0f,
-                       -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
+    band.addCentredArc(r.getCentreX(), r.getY() + radius, radius, radius, 0.0f, -juce::MathConstants<float>::halfPi,
+                       juce::MathConstants<float>::halfPi, true);
     g.setColour(colour);
     g.strokePath(band, juce::PathStrokeType(1.4f));
 
@@ -92,4 +114,4 @@ void PreviewStrip::paint(juce::Graphics& g)
     g.drawText(label, labelArea, juce::Justification::centred);
 }
 
-} // namespace gedit::browser
+} // namespace gedit::ui::browser

@@ -1,18 +1,41 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "ArrangementRenderer.h"
 
 #include <cmath>
 
-namespace gedit
+namespace gedit::engine
 {
 
 // =============================================================================================
-std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::fromEdit(const Edit& edit)
+std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::fromEdit(const model::Edit& edit)
 {
     return create(edit.getClips(), edit.getBeatGrid(), edit.getLoop());
 }
 
-std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::create(const std::vector<Clip>& clips,
-                                                                       const BeatGrid& grid, const LoopRegion& loop)
+std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::create(const std::vector<model::Clip>& clips,
+                                                                       const model::BeatGrid& grid,
+                                                                       const model::LoopRegion& loop)
 {
     auto s = std::make_shared<ArrangementSnapshot>();
     s->secondsPerBeat = grid.secondsPerBeat();
@@ -41,9 +64,9 @@ std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::create(const std
         auto& prev = s->regions[i - 1];
         auto& cur = s->regions[i];
         const auto prevEnd = prev.timelineStartSeconds + (prev.sourceEndSeconds - prev.sourceStartSeconds);
-        const bool seamless = std::abs(prevEnd - cur.timelineStartSeconds) < tolerance
-                              && std::abs(prev.sourceEndSeconds - cur.sourceStartSeconds) < tolerance
-                              && juce::approximatelyEqual(prev.gain, cur.gain);
+        const bool seamless = std::abs(prevEnd - cur.timelineStartSeconds) < tolerance &&
+                              std::abs(prev.sourceEndSeconds - cur.sourceStartSeconds) < tolerance &&
+                              juce::approximatelyEqual(prev.gain, cur.gain);
         if (seamless)
         {
             prev.fadeOut = false;
@@ -56,8 +79,8 @@ std::shared_ptr<const ArrangementSnapshot> ArrangementSnapshot::create(const std
 
 // =============================================================================================
 double ArrangementRenderer::render(const ArrangementSnapshot& snapshot, const SourceAudio* source,
-                                   juce::AudioBuffer<float>& out, int startSample, int numSamples,
-                                   double positionBeats, const Options& options) noexcept
+                                   juce::AudioBuffer<float>& out, int startSample, int numSamples, double positionBeats,
+                                   const Options& options) noexcept
 {
     const auto sr = options.sampleRate;
     const auto spb = snapshot.secondsPerBeat;
@@ -99,8 +122,8 @@ double ArrangementRenderer::render(const ArrangementSnapshot& snapshot, const So
 }
 
 void ArrangementRenderer::renderSegment(const ArrangementSnapshot& snapshot, const SourceAudio* source,
-                                        juce::AudioBuffer<float>& out, int startSample, int numSamples,
-                                        double t0, const Options& options) noexcept
+                                        juce::AudioBuffer<float>& out, int startSample, int numSamples, double t0,
+                                        const Options& options) noexcept
 {
     const auto sr = options.sampleRate;
     const int numOutChannels = juce::jmin(2, out.getNumChannels());
@@ -185,8 +208,8 @@ void ArrangementRenderer::renderSegment(const ArrangementSnapshot& snapshot, con
             for (int i = i0; i < i1; ++i)
             {
                 const auto sec = (t0 + i - bs) / sr;
-                const auto v = level * static_cast<float>(std::exp(-sec / 0.006)
-                                                          * std::sin(juce::MathConstants<double>::twoPi * freq * sec));
+                const auto v = level * static_cast<float>(std::exp(-sec / 0.006) *
+                                                          std::sin(juce::MathConstants<double>::twoPi * freq * sec));
                 outL[i] += v;
                 if (outR != nullptr)
                     outR[i] += v;
@@ -195,4 +218,4 @@ void ArrangementRenderer::renderSegment(const ArrangementSnapshot& snapshot, con
     }
 }
 
-} // namespace gedit
+} // namespace gedit::engine

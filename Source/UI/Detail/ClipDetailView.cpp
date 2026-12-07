@@ -1,13 +1,41 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "ClipDetailView.h"
-#include "Audio/AudioEngine.h"
+#include "Engine/AudioEngine.h"
 #include "UI/SourceThumbnail.h"
 #include "UI/Theme.h"
 
-namespace gedit
+namespace gedit::ui
 {
 
-ClipDetailView::ClipDetailView(Edit& e, EditorState& s, AudioEngine& en, SourceThumbnail& t)
-    : edit(e), editorState(s), engine(en), thumbnail(t), clipBox(e), sampleBox(e), sampleEditor(e, s, en, t)
+ClipDetailView::ClipDetailView(model::Edit& e, model::EditorState& s, engine::AudioEngine& en, SourceThumbnail& t)
+    : edit(e),
+      editorState(s),
+      engine(en),
+      thumbnail(t),
+      clipBox(e),
+      sampleBox(e),
+      sampleEditor(e, s, en, t)
 {
     addChildComponent(clipBox);
     addChildComponent(sampleBox);
@@ -35,8 +63,8 @@ void ClipDetailView::changeListenerCallback(juce::ChangeBroadcaster* source)
         sampleEditor.repaint(); // waveform loading progress
     else
     {
-        refresh();               // selection changed
-        sampleEditor.repaint();  // waveform zoom / grid division
+        refresh();              // selection changed
+        sampleEditor.repaint(); // waveform zoom / grid division
     }
 }
 
@@ -109,4 +137,4 @@ void ClipDetailView::resized()
     sampleEditor.setBounds(r);
 }
 
-} // namespace gedit
+} // namespace gedit::ui

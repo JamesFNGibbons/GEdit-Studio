@@ -1,8 +1,30 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "MainComponent.h"
 
 #include <juce_gui_extra/juce_gui_extra.h>
 
-namespace gedit
+namespace gedit::app
 {
 
 class MainWindow : public juce::DocumentWindow
@@ -54,24 +76,26 @@ public:
         mainWindow = std::make_unique<MainWindow>(getApplicationName());
         mainWindow->openFromCommandLine(commandLine);
 
-       #if JUCE_DEBUG
+#if JUCE_DEBUG
         // Dev aid: GEDIT_SNAPSHOT=/path/out.png renders the window to a PNG after a moment, then quits.
         if (const auto path = juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT", {}); path.isNotEmpty())
         {
-            juce::Timer::callAfterDelay(2500, [this, path]
-            {
-                if (auto* content = mainWindow->getContentComponent())
-                {
-                    const auto image = content->createComponentSnapshot(content->getLocalBounds(), true, 2.0f);
-                    juce::File out(path);
-                    out.deleteFile();
-                    if (auto stream = out.createOutputStream())
-                        juce::PNGImageFormat().writeImageToStream(image, *stream);
-                }
-                quit();
-            });
+            juce::Timer::callAfterDelay(2500,
+                                        [this, path]
+                                        {
+                                            if (auto* content = mainWindow->getContentComponent())
+                                            {
+                                                const auto image = content->createComponentSnapshot(
+                                                    content->getLocalBounds(), true, 2.0f);
+                                                juce::File out(path);
+                                                out.deleteFile();
+                                                if (auto stream = out.createOutputStream())
+                                                    juce::PNGImageFormat().writeImageToStream(image, *stream);
+                                            }
+                                            quit();
+                                        });
         }
-       #endif
+#endif
     }
 
     void anotherInstanceStarted(const juce::String& commandLine) override
@@ -86,6 +110,6 @@ private:
     std::unique_ptr<MainWindow> mainWindow;
 };
 
-} // namespace gedit
+} // namespace gedit::app
 
-START_JUCE_APPLICATION(gedit::GEditStudioApplication)
+START_JUCE_APPLICATION(gedit::app::GEditStudioApplication)

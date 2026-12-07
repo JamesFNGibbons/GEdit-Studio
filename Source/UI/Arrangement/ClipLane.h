@@ -1,11 +1,37 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 #include "TimelineStrip.h"
 
-namespace gedit
+namespace gedit::engine
+{
+class AudioEngine;
+}
+
+namespace gedit::ui
 {
 
-class AudioEngine;
 class SourceThumbnail;
 
 /** The audio track lane: grid, clips (painted directly, no child components), time selection,
@@ -27,7 +53,7 @@ class SourceThumbnail;
 class ClipLane : public TimelineStrip
 {
 public:
-    ClipLane(Edit&, EditorState&, TimelineZoom&, AudioEngine&, SourceThumbnail&);
+    ClipLane(model::Edit&, model::EditorState&, TimelineZoom&, engine::AudioEngine&, SourceThumbnail&);
     ~ClipLane() override;
 
     /** Height of the track itself; anything below it is the empty drop area. */
@@ -45,25 +71,39 @@ public:
     void mouseDoubleClick(const juce::MouseEvent&) override;
 
 private:
-    enum class Zone { empty, title, body, trimStart, trimEnd };
+    enum class Zone
+    {
+        empty,
+        title,
+        body,
+        trimStart,
+        trimEnd
+    };
     struct Hit
     {
         Zone zone = Zone::empty;
-        const Clip* clip = nullptr;
+        const model::Clip* clip = nullptr;
     };
-    enum class Drag { none, move, trimStart, trimEnd, timeSelect };
+    enum class Drag
+    {
+        none,
+        move,
+        trimStart,
+        trimEnd,
+        timeSelect
+    };
 
     Hit hitTestClips(juce::Point<float>) const;
     void paintGrid(juce::Graphics&, juce::Rectangle<int> area) const;
-    void paintClip(juce::Graphics&, const Clip&, double displayStartBeats, bool selected) const;
-    void paintGhost(juce::Graphics&, const Clip&) const;
+    void paintClip(juce::Graphics&, const model::Clip&, double displayStartBeats, bool selected) const;
+    void paintGhost(juce::Graphics&, const model::Clip&) const;
 
-    void showClipMenu(const Clip&, double beat);
+    void showClipMenu(const model::Clip&, double beat);
     void showRenameDialog(const juce::Uuid& id);
     void autoScroll(const juce::MouseEvent&);
     void setPositionFromClick(double beat);
 
-    AudioEngine& engine;
+    engine::AudioEngine& engine;
     SourceThumbnail& thumbnail;
 
     int trackHeight = 120;
@@ -71,18 +111,18 @@ private:
 
     // --- drag state -------------------------------------------------------------------------------
     Drag drag = Drag::none;
-    bool dragStarted = false;           ///< past the small threshold that separates click from drag
+    bool dragStarted = false; ///< past the small threshold that separates click from drag
     double beatAtDown = 0.0;
-    juce::Uuid dragClipId;              ///< clip grabbed for move/trim
+    juce::Uuid dragClipId; ///< clip grabbed for move/trim
     double dragClipStartAtDown = 0.0;
-    juce::Array<juce::Uuid> movingIds;  ///< clips being moved
-    double moveDelta = 0.0;             ///< previewed move offset, beats
-    Clip trimPreview;                   ///< previewed trimmed clip
-    double selectionAnchor = 0.0;       ///< fixed end of the time selection being dragged
+    juce::Array<juce::Uuid> movingIds; ///< clips being moved
+    double moveDelta = 0.0;            ///< previewed move offset, beats
+    model::Clip trimPreview;           ///< previewed trimmed clip
+    double selectionAnchor = 0.0;      ///< fixed end of the time selection being dragged
 
     std::unique_ptr<juce::AlertWindow> renameWindow;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ClipLane)
 };
 
-} // namespace gedit
+} // namespace gedit::ui

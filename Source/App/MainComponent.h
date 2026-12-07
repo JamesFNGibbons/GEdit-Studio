@@ -1,6 +1,28 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
-#include "Audio/AudioEngine.h"
+#include "Engine/AudioEngine.h"
 #include "Model/Edit.h"
 #include "Model/EditorState.h"
 #include "UI/Arrangement/ArrangementView.h"
@@ -11,7 +33,7 @@
 #include "UI/SourceThumbnail.h"
 #include "UI/StatusBar.h"
 
-namespace gedit
+namespace gedit::app
 {
 
 /** The main window's content: control bar on top, browser on the left, arrangement in the
@@ -21,7 +43,7 @@ class MainComponent : public juce::Component,
                       public juce::ApplicationCommandTarget,
                       public juce::MenuBarModel,
                       public juce::DragAndDropContainer,
-                      private Edit::Listener,
+                      private model::Edit::Listener,
                       private juce::ChangeListener
 {
 public:
@@ -88,7 +110,7 @@ private:
     void togglePlayback(bool fromInsertMarker);
 
     /** The time selection if there is one, otherwise the span of the selected clips. */
-    std::optional<BeatRange> getActionRange() const;
+    std::optional<model::BeatRange> getActionRange() const;
 
     void split();
     void deleteSelection();
@@ -100,20 +122,20 @@ private:
 
     void updateTitle();
 
-    Edit edit;
-    EditorState editorState;
-    AudioEngine engine{edit};
-    SourceThumbnail thumbnail{engine.getFormatManager()};
+    model::Edit edit;
+    model::EditorState editorState;
+    engine::AudioEngine engine{edit};
+    ui::SourceThumbnail thumbnail{engine.getFormatManager()};
 
-    GEditLookAndFeel lookAndFeel;
+    ui::GEditLookAndFeel lookAndFeel;
     juce::ApplicationCommandManager commandManager;
     juce::TooltipWindow tooltipWindow{nullptr, 600};
 
-    ControlBar controlBar{edit, editorState, engine};
-    BrowserPanel browser{engine};
-    ArrangementView arrangement{edit, editorState, engine, thumbnail};
-    ClipDetailView detail{edit, editorState, engine, thumbnail};
-    StatusBar statusBar;
+    ui::ControlBar controlBar{edit, editorState, engine};
+    ui::BrowserPanel browser{engine};
+    ui::ArrangementView arrangement{edit, editorState, engine, thumbnail};
+    ui::ClipDetailView detail{edit, editorState, engine, thumbnail};
+    ui::StatusBar statusBar;
 
     /** Drag handles between panels. */
     class Divider;
@@ -127,4 +149,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };
 
-} // namespace gedit
+} // namespace gedit::app

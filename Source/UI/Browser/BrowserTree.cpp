@@ -1,7 +1,29 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "BrowserTree.h"
 #include "UI/Theme.h"
 
-namespace gedit::browser
+namespace gedit::ui::browser
 {
 
 namespace
@@ -12,9 +34,9 @@ constexpr int maxEntriesPerFolder = 5000;
 /** macOS packages that look like folders but aren't worth browsing into. */
 bool isPackage(const juce::File& dir)
 {
-    static const juce::StringArray packageExtensions{".app", ".bundle", ".framework", ".plugin", ".component",
-                                                     ".vst", ".vst3", ".logicx", ".band", ".photoslibrary",
-                                                     ".musiclibrary", ".tvlibrary", ".kext", ".pkg"};
+    static const juce::StringArray packageExtensions{
+        ".app",    ".bundle", ".framework",     ".plugin",       ".component", ".vst",  ".vst3",
+        ".logicx", ".band",   ".photoslibrary", ".musiclibrary", ".tvlibrary", ".kext", ".pkg"};
     return packageExtensions.contains(dir.getFileExtension(), true);
 }
 
@@ -62,7 +84,10 @@ class BrowserTree::FileItem : public juce::TreeViewItem
 {
 public:
     FileItem(BrowserTree& o, const juce::File& f, bool folder, juce::String detailText = {})
-        : owner(o), file(f), isFolder(folder), detail(std::move(detailText))
+        : owner(o),
+          file(f),
+          isFolder(folder),
+          detail(std::move(detailText))
     {
         setDrawsInLeftMargin(true); // so the selection highlight spans the whole row
     }
@@ -341,4 +366,4 @@ void BrowserTree::paintOverChildren(juce::Graphics& g)
     }
 }
 
-} // namespace gedit::browser
+} // namespace gedit::ui::browser

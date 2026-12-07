@@ -1,8 +1,30 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "BarRuler.h"
 
-#include "Audio/AudioEngine.h"
+#include "Engine/AudioEngine.h"
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
@@ -18,8 +40,9 @@ bool nearlyMultiple(double value, double step)
 }
 } // namespace
 
-BarRuler::BarRuler(Edit& e, EditorState& s, TimelineZoom& z, AudioEngine& eng)
-    : TimelineStrip(e, s, z), engine(eng)
+BarRuler::BarRuler(model::Edit& e, model::EditorState& s, TimelineZoom& z, engine::AudioEngine& eng)
+    : TimelineStrip(e, s, z),
+      engine(eng)
 {
     setOpaque(true);
     setRepaintsOnMouseActivity(false);
@@ -273,4 +296,4 @@ void BarRuler::mouseDoubleClick(const juce::MouseEvent& e)
         edit.setLoopEnabled(!edit.getLoop().enabled);
 }
 
-} // namespace gedit
+} // namespace gedit::ui

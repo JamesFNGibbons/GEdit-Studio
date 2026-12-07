@@ -1,3 +1,25 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -5,7 +27,7 @@
 #include <cmath>
 #include <functional>
 
-namespace gedit
+namespace gedit::ui
 {
 
 /** Horizontal zoom + scroll state shared by every strip of the arrangement (rulers, lane).
@@ -102,11 +124,11 @@ private:
 struct GridLevels
 {
     int beatsPerBar = 4;
-    int barsPerLabel = 1;      ///< bar-number label (and shaded group) every N bars
-    bool showBarLines = true;  ///< a line on every bar (otherwise only every barsPerLabel bars)
-    bool showBeats = false;    ///< a line on every beat
-    double subStep = 0.0;      ///< sub-beat grid step in beats (0 = none)
-    bool labelBeats = false;   ///< ruler labels beats as bar.beat
+    int barsPerLabel = 1;     ///< bar-number label (and shaded group) every N bars
+    bool showBarLines = true; ///< a line on every bar (otherwise only every barsPerLabel bars)
+    bool showBeats = false;   ///< a line on every beat
+    double subStep = 0.0;     ///< sub-beat grid step in beats (0 = none)
+    bool labelBeats = false;  ///< ruler labels beats as bar.beat
 
     static GridLevels compute(const TimelineZoom& zoom, int beatsPerBar, double gridDivisionBeats)
     {
@@ -130,4 +152,4 @@ struct GridLevels
     }
 };
 
-} // namespace gedit
+} // namespace gedit::ui

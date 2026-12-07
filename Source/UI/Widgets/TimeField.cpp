@@ -1,9 +1,31 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "TimeField.h"
 #include "UI/Theme.h"
 
 #include <cmath>
 
-namespace gedit
+namespace gedit::ui
 {
 
 namespace
@@ -65,9 +87,8 @@ juce::String TimeField::format(double beats) const
     const auto sixteenth = std::floor((inBar - beat) / sixteenthBeats);
 
     const int offset = mode == Mode::position ? 1 : 0;
-    return juce::String(static_cast<int>(bar) + offset).paddedLeft(' ', 3) + ". "
-           + juce::String(static_cast<int>(beat) + offset) + ". "
-           + juce::String(static_cast<int>(sixteenth) + offset);
+    return juce::String(static_cast<int>(bar) + offset).paddedLeft(' ', 3) + ". " +
+           juce::String(static_cast<int>(beat) + offset) + ". " + juce::String(static_cast<int>(sixteenth) + offset);
 }
 
 double TimeField::parse(const juce::String& text) const
@@ -151,9 +172,21 @@ void TimeField::mouseDoubleClick(const juce::MouseEvent&) { showEditor(); }
 
 bool TimeField::keyPressed(const juce::KeyPress& key)
 {
-    if (key == juce::KeyPress::upKey) { setFromUser(value + dragStep); return true; }
-    if (key == juce::KeyPress::downKey) { setFromUser(value - dragStep); return true; }
-    if (key == juce::KeyPress::returnKey) { showEditor(); return true; }
+    if (key == juce::KeyPress::upKey)
+    {
+        setFromUser(value + dragStep);
+        return true;
+    }
+    if (key == juce::KeyPress::downKey)
+    {
+        setFromUser(value - dragStep);
+        return true;
+    }
+    if (key == juce::KeyPress::returnKey)
+    {
+        showEditor();
+        return true;
+    }
     return false;
 }
 
@@ -199,4 +232,4 @@ void TimeField::hideEditor(bool commit)
     repaint();
 }
 
-} // namespace gedit
+} // namespace gedit::ui

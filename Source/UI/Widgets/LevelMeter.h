@@ -1,10 +1,32 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <array>
 
-namespace gedit
+namespace gedit::ui
 {
 
 /** Compact stereo peak meter: two thin horizontal bars (left on top, right below), coloured
@@ -28,9 +50,9 @@ public:
 private:
     struct Channel
     {
-        float level = 0.0f;        // displayed level, as a 0..1 proportion of the meter
-        float peak = 0.0f;         // peak-hold position, 0..1
-        double peakTimeMs = 0.0;   // when the peak was last raised
+        float level = 0.0f;      // displayed level, as a 0..1 proportion of the meter
+        float peak = 0.0f;       // peak-hold position, 0..1
+        double peakTimeMs = 0.0; // when the peak was last raised
     };
 
     static float toProportion(float linear) noexcept;
@@ -41,4 +63,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LevelMeter)
 };
 
-} // namespace gedit
+} // namespace gedit::ui

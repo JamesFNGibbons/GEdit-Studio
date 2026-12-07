@@ -1,6 +1,28 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
-#include "Audio/AudioEngine.h"
+#include "Engine/AudioEngine.h"
 #include "Model/Edit.h"
 #include "Model/EditorState.h"
 #include "UI/Widgets/IconButton.h"
@@ -10,7 +32,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-namespace gedit
+namespace gedit::ui
 {
 
 /** The strip across the top of the window, laid out like Ableton's control bar:
@@ -25,12 +47,12 @@ namespace gedit
 
     Preferred height: theme::controlBarHeight. */
 class ControlBar : public juce::Component,
-                   private Edit::Listener,
+                   private model::Edit::Listener,
                    private juce::ChangeListener,
                    private juce::Timer
 {
 public:
-    ControlBar(Edit&, EditorState&, AudioEngine&);
+    ControlBar(model::Edit&, model::EditorState&, engine::AudioEngine&);
     ~ControlBar() override;
 
     /** Play / Stop button actions. Integration decides the semantics (e.g. start from the insert
@@ -58,9 +80,9 @@ private:
     /** Position shown in the position field: the playhead while playing, else the insert marker. */
     double getDisplayPositionBeats() const;
 
-    Edit& edit;
-    EditorState& editorState;
-    AudioEngine& engine;
+    model::Edit& edit;
+    model::EditorState& editorState;
+    engine::AudioEngine& engine;
 
     // Left group.
     juce::TextButton tapButton{"TAP"};
@@ -92,4 +114,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ControlBar)
 };
 
-} // namespace gedit
+} // namespace gedit::ui

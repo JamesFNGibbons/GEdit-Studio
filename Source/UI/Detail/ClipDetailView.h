@@ -1,3 +1,25 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 #include "ClipPropertyBoxes.h"
@@ -8,10 +30,14 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
-namespace gedit
+namespace gedit::engine
+{
+class AudioEngine;
+}
+
+namespace gedit::ui
 {
 
-class AudioEngine;
 class SourceThumbnail;
 
 /** Bottom panel showing the focused clip, in the spirit of Ableton's Clip View.
@@ -22,10 +48,10 @@ class SourceThumbnail;
 
     Shows a dim hint when no clip is focused. Follows Edit (including undo/redo), EditorState and
     SourceThumbnail changes. */
-class ClipDetailView : public juce::Component, private Edit::Listener, private juce::ChangeListener
+class ClipDetailView : public juce::Component, private model::Edit::Listener, private juce::ChangeListener
 {
 public:
-    ClipDetailView(Edit&, EditorState&, AudioEngine&, SourceThumbnail&);
+    ClipDetailView(model::Edit&, model::EditorState&, engine::AudioEngine&, SourceThumbnail&);
     ~ClipDetailView() override;
 
     /** Height the panel is designed for (title + five property rows). */
@@ -44,9 +70,9 @@ private:
     void refresh();
     void updateSourceInfo();
 
-    Edit& edit;
-    EditorState& editorState;
-    AudioEngine& engine;
+    model::Edit& edit;
+    model::EditorState& editorState;
+    engine::AudioEngine& engine;
     SourceThumbnail& thumbnail;
 
     ClipBox clipBox;
@@ -60,4 +86,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ClipDetailView)
 };
 
-} // namespace gedit
+} // namespace gedit::ui

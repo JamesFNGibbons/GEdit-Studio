@@ -1,4 +1,28 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #include "AudioEngine.h"
+
+#include "Core/Concurrency/LockFreePublisher.h"
 
 #include "ArrangementRenderer.h"
 
@@ -8,58 +32,18 @@
 #include <limits>
 #include <vector>
 
-namespace gedit
+namespace gedit::engine
 {
 
 namespace
 {
-/** Hands immutable objects from the message thread to the audio thread.
-
-    The message thread publishes under a SpinLock; the audio thread only ever try-locks it, so it
-    never blocks (if the lock is busy it keeps the object it already has and picks up the new one on
-    the next callback). Every published object is also kept in a release pool owned by the message
-    thread, so the audio thread never drops the last reference: objects are freed by collect()
-    on the message thread once nobody else holds them. */
-template <typename T>
-class Publisher
-{
-public:
-    // message thread
-    void publish(std::shared_ptr<const T> object)
-    {
-        pool.push_back(object);
-        const juce::SpinLock::ScopedLockType sl(lock);
-        pending = std::move(object);
-    }
-
-    // message thread
-    void collect()
-    {
-        pool.erase(std::remove_if(pool.begin(), pool.end(), [](const auto& p) { return p.use_count() <= 1; }),
-                   pool.end());
-    }
-
-    // audio thread: refresh `current` if a newer object is available and the lock is free.
-    void fetch(std::shared_ptr<const T>& current) noexcept
-    {
-        const juce::SpinLock::ScopedTryLockType sl(lock);
-        if (sl.isLocked() && current != pending)
-            current = pending;
-    }
-
-private:
-    juce::SpinLock lock;
-    std::shared_ptr<const T> pending;
-    std::vector<std::shared_ptr<const T>> pool;
-};
-
 /** Read a whole file into a stereo buffer at `targetRate` (or the file's own rate if targetRate <= 0). */
 std::shared_ptr<SourceAudio> decodeFile(juce::AudioFormatManager& formats, const juce::File& file, double targetRate,
                                         double& lengthSeconds)
 {
     std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
-    if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0
-        || reader->lengthInSamples > std::numeric_limits<int>::max() / 4)
+    if (reader == nullptr || reader->sampleRate <= 0.0 || reader->lengthInSamples <= 0 ||
+        reader->lengthInSamples > std::numeric_limits<int>::max() / 4)
         return nullptr;
 
     const auto fileRate = reader->sampleRate;
@@ -229,8 +213,8 @@ public:
             if (owner.playing.load() && audioSnapshot != nullptr)
             {
                 auto start = owner.positionBeats.load();
-                const auto end = ArrangementRenderer::render(*audioSnapshot, audioSource.get(), mixBuffer, 0, n,
-                                                             start, options);
+                const auto end =
+                    ArrangementRenderer::render(*audioSnapshot, audioSource.get(), mixBuffer, 0, n, start, options);
                 // If the UI moved the playhead meanwhile, keep its value: the next block starts there.
                 owner.positionBeats.compare_exchange_strong(start, end);
             }
@@ -305,8 +289,8 @@ private:
     AudioEngine& owner;
     bool isShutDown = false;
 
-    Publisher<ArrangementSnapshot> snapshots;
-    Publisher<SourceAudio> sources;
+    core::LockFreePublisher<ArrangementSnapshot> snapshots;
+    core::LockFreePublisher<SourceAudio> sources;
     juce::File sourceFile;
     std::atomic<double> deviceRate{0.0};
     std::atomic<bool> deviceRunning{false};
@@ -327,7 +311,7 @@ private:
 };
 
 // =============================================================================================
-AudioEngine::AudioEngine(Edit& e) : edit(e)
+AudioEngine::AudioEngine(model::Edit& e) : edit(e)
 {
     formatManager.registerBasicFormats();
     impl = std::make_unique<Impl>(*this);
@@ -361,4 +345,4 @@ double AudioEngine::getCpuUsage() const { return deviceManager.getCpuUsage(); }
 
 void AudioEngine::editChanged() { impl->publishSnapshot(); }
 
-} // namespace gedit
+} // namespace gedit::engine

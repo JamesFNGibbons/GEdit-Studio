@@ -1,3 +1,25 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-07
+ * Modified: 2026-12-07
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
 #pragma once
 
 #include "Model/Edit.h"
@@ -8,7 +30,7 @@
 #include <functional>
 #include <optional>
 
-namespace gedit
+namespace gedit::ui
 {
 
 /** Facts about the source file that aren't in the model, read once per file. */
@@ -63,15 +85,15 @@ class ClipBox : public PropertyBox
 public:
     static constexpr int preferredWidth = 156;
 
-    explicit ClipBox(Edit&);
+    explicit ClipBox(model::Edit&);
     /** Show this clip's values (call on every edit/selection change; safe mid-drag). */
-    void update(const Clip&);
+    void update(const model::Clip&);
 
     void paint(juce::Graphics&) override;
     void resized() override;
 
 private:
-    Edit& edit;
+    model::Edit& edit;
     std::optional<juce::Uuid> clipId;
 
     ColourSwatch swatch;
@@ -90,18 +112,18 @@ class SampleBox : public PropertyBox
 public:
     static constexpr int preferredWidth = 206;
 
-    explicit SampleBox(Edit&);
-    void update(const Clip&, const SourceInfo&);
+    explicit SampleBox(model::Edit&);
+    void update(const model::Clip&, const SourceInfo&);
 
     void paint(juce::Graphics&) override;
     void resized() override;
 
 private:
-    const Clip* getClip() const;
+    const model::Clip* getClip() const;
     void nudgeFirstBeat(double direction);
     void wrapInGesture(NumberBox&, const juce::String& name);
 
-    Edit& edit;
+    model::Edit& edit;
     std::optional<juce::Uuid> clipId;
 
     juce::String fileName, infoText;
@@ -113,4 +135,4 @@ private:
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleBox)
 };
 
-} // namespace gedit
+} // namespace gedit::ui
