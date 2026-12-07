@@ -108,20 +108,31 @@ public:
             // GEDIT_SNAPSHOT_DELAY_MS waits longer before the snapshot, for slow background work.
             const auto delayMs = juce::jmax(
                 2500, juce::SystemStats::getEnvironmentVariable("GEDIT_SNAPSHOT_DELAY_MS", "2500").getIntValue());
-            juce::Timer::callAfterDelay(delayMs,
-                                        [this, path]
-                                        {
-                                            if (auto* content = mainWindow->getContentComponent())
-                                            {
-                                                const auto image = content->createComponentSnapshot(
-                                                    content->getLocalBounds(), true, 2.0f);
-                                                juce::File out(path);
-                                                out.deleteFile();
-                                                if (auto stream = out.createOutputStream())
-                                                    juce::PNGImageFormat().writeImageToStream(image, *stream);
-                                            }
-                                            quit();
-                                        });
+            juce::Timer::callAfterDelay(
+                delayMs,
+                [this, path]
+                {
+                    if (auto* content = mainWindow->getContentComponent())
+                    {
+                        const auto image = content->createComponentSnapshot(content->getLocalBounds(), true, 2.0f);
+                        juce::File out(path);
+                        out.deleteFile();
+                        if (auto stream = out.createOutputStream())
+                            juce::PNGImageFormat().writeImageToStream(image, *stream);
+                    }
+                    // A dialog open at the time (e.g. opened by GEDIT_SNAPSHOT_COMMANDS)
+                    // is saved next to it as <name>-dialog.png.
+                    if (auto* modal = juce::Component::getCurrentlyModalComponent())
+                    {
+                        const auto image = modal->createComponentSnapshot(modal->getLocalBounds(), true, 2.0f);
+                        const juce::File out(path);
+                        const auto dialogFile = out.getSiblingFile(out.getFileNameWithoutExtension() + "-dialog.png");
+                        dialogFile.deleteFile();
+                        if (auto stream = dialogFile.createOutputStream())
+                            juce::PNGImageFormat().writeImageToStream(image, *stream);
+                    }
+                    quit();
+                });
         }
 #endif
     }
