@@ -107,6 +107,14 @@ MainComponent::MainComponent()
     juce::MenuBarModel::setMacMainMenu(this);
 #endif
 
+    autosaveTimer.startTimer(autosaveIntervalMs);
+    juce::MessageManager::callAsync(
+        [safe = juce::Component::SafePointer<MainComponent>(this)]
+        {
+            if (safe != nullptr)
+                safe->offerRecovery();
+        });
+
     setWantsKeyboardFocus(true);
     setSize(1440, 880);
     updateTitle();
@@ -204,32 +212,38 @@ void MainComponent::openProject(const juce::File& file)
         return;
     }
 
+    openLoadedProject(file, std::move(project), report, false);
+}
+
+void MainComponent::openLoadedProject(const juce::File& file, model::Edit::ProjectState project,
+                                      const io::ProjectLoadReport& report, bool markChanged)
+{
     if (report.missingSources.isEmpty())
     {
-        applyProject(file, std::move(project), false);
+        applyProject(file, std::move(project), markChanged);
         return;
     }
 
     // The audio has moved: ask where it is now.
     const auto missing = report.missingSources.getFirst();
     fileChooser =
-        std::make_unique<juce::FileChooser>("Locate \"" + missing.getFileName() + "\"", file.getParentDirectory(),
+        std::make_unique<juce::FileChooser>("Locate \"" + missing.getFileName() + "\"", missing.getParentDirectory(),
                                             engine.getAudioFormats().getReadWildcard());
-    fileChooser->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                             [this, file, project](const juce::FileChooser& fc) mutable
-                             {
-                                 if (!fc.getResult().existsAsFile())
-                                 {
-                                     statusBar.setMessage("Didn't open " + file.getFileName() + ": " +
-                                                          project.sourceFile.getFileName() + " is missing");
-                                     return;
-                                 }
-                                 project.sourceFile = fc.getResult();
-                                 applyProject(file, std::move(project), true);
-                             });
+    fileChooser->launchAsync(
+        juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+        [this, file, project](const juce::FileChooser& fc) mutable
+        {
+            if (!fc.getResult().existsAsFile())
+            {
+                statusBar.setMessage("Didn't open the project: " + project.sourceFile.getFileName() + " is missing");
+                return;
+            }
+            project.sourceFile = fc.getResult();
+            applyProject(file, std::move(project), true);
+        });
 }
 
-void MainComponent::applyProject(const juce::File& file, model::Edit::ProjectState project, bool relinked)
+void MainComponent::applyProject(const juce::File& file, model::Edit::ProjectState project, bool markChanged)
 {
     if (const auto result = engine.loadSource(project.sourceFile); result.failed())
     {
@@ -242,10 +256,10 @@ void MainComponent::applyProject(const juce::File& file, model::Edit::ProjectSta
     edit.loadProjectState(project);
 
     projectFile = file;
-    // A relinked project differs from the file on disk until it's saved again.
-    savedState = relinked ? model::Edit::ProjectState{} : edit.getProjectState();
+    // A relinked or recovered project differs from the file on disk until it's saved again.
+    savedState = markChanged ? model::Edit::ProjectState{} : edit.getProjectState();
     resetViewAfterLoad();
-    statusBar.setMessage("Opened " + file.getFileName());
+    statusBar.setMessage(file != juce::File() ? "Opened " + file.getFileName() : juce::String("Opened"));
 }
 
 void MainComponent::resetViewAfterLoad()
@@ -291,6 +305,7 @@ bool MainComponent::writeProject(const juce::File& file)
 
     projectFile = file;
     savedState = edit.getProjectState();
+    recovery.clear();
     updateTitle();
     statusBar.setMessage("Saved " + file.getFileName());
     return true;
@@ -466,6 +481,90 @@ void MainComponent::deleteSelection()
         return;
 
     editorState.clearClipSelection();
+}
+
+// --- autosave and crash recovery ------------------------------------------------------------
+void MainComponent::autosave()
+{
+    if (!hasUnsavedChanges())
+    {
+        recovery.clear();
+        return;
+    }
+
+    const auto state = edit.getProjectState();
+    if (state == lastAutosave)
+        return;
+    if (recovery.save(state, projectFile).wasOk())
+        lastAutosave = state;
+}
+
+void MainComponent::offerRecovery()
+{
+    const auto orphans = recovery.findOrphans();
+    if (orphans.isEmpty())
+        return;
+
+    const auto orphan = orphans.getFirst();
+    enum Choice
+    {
+        later = 0,
+        recover = 1,
+        discard = 2
+    };
+
+    auto* window = new juce::AlertWindow("Recover unsaved work?",
+                                         "GEdit Studio didn't close properly. Recover the unsaved changes to " +
+                                             orphan.getDisplayName() + " (autosaved " +
+                                             orphan.savedAt.toString(true, true, false) + ")?",
+                                         juce::MessageBoxIconType::QuestionIcon, this);
+    window->addButton("Recover", recover, juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton("Discard", discard);
+    window->addButton("Not Now", later, juce::KeyPress(juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<MainComponent> safe(this);
+    window->enterModalState(true,
+                            juce::ModalCallbackFunction::create(
+                                [safe, orphan](int choice)
+                                {
+                                    if (safe == nullptr)
+                                        return;
+                                    if (choice == discard)
+                                    {
+                                        io::RecoveryStore::discard(orphan);
+                                        safe->offerRecovery(); // any others
+                                    }
+                                    else if (choice == recover)
+                                    {
+                                        safe->confirmDiscardChanges(
+                                            [safe, orphan]
+                                            {
+                                                if (safe != nullptr)
+                                                    safe->recoverFrom(orphan);
+                                            });
+                                    }
+                                }),
+                            true);
+}
+
+void MainComponent::recoverFrom(const io::RecoveryStore::Orphan& orphan)
+{
+    model::Edit::ProjectState project;
+    io::ProjectLoadReport report;
+    if (const auto result = io::RecoveryStore::load(orphan, project, report); result.failed())
+    {
+        statusBar.setMessage(result.getErrorMessage());
+        return;
+    }
+
+    // Keep the recovery file if the audio still has to be located: cancelling must not lose the work.
+    const bool complete = report.missingSources.isEmpty();
+    openLoadedProject(orphan.projectFile, std::move(project), report, true);
+    if (complete)
+    {
+        io::RecoveryStore::discard(orphan); // this session autosaves its own copy from now on
+        autosave();
+    }
 }
 
 // --- export and background jobs --------------------------------------------------------------

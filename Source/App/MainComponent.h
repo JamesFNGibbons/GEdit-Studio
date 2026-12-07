@@ -27,6 +27,7 @@
 #include "IO/AppSettings.h"
 #include "IO/AudioFormats.h"
 #include "IO/Project/ProjectSerialiser.h"
+#include "IO/Project/RecoveryStore.h"
 #include "Model/Edit.h"
 #include "Model/EditorState.h"
 #include "UI/Arrangement/ArrangementView.h"
@@ -124,7 +125,13 @@ private:
     void openFileChooser();
     void loadAudioFile(const juce::File& file);
     void openProject(const juce::File& file);
-    void applyProject(const juce::File& file, model::Edit::ProjectState project, bool relinked);
+    void openLoadedProject(const juce::File& file, model::Edit::ProjectState project,
+                           const io::ProjectLoadReport& report, bool markChanged);
+    void applyProject(const juce::File& file, model::Edit::ProjectState project, bool markChanged);
+
+    void autosave();
+    void offerRecovery();
+    void recoverFrom(const io::RecoveryStore::Orphan& orphan);
     void resetViewAfterLoad();
 
     /** Save to the current project file, or ask for one. `onSaved` runs only if the save succeeded. */
@@ -182,6 +189,11 @@ private:
     juce::String lastTitle;
     juce::File projectFile;               // empty until saved or opened
     model::Edit::ProjectState savedState; // what's on disk (or what was loaded), to detect changes
+
+    static constexpr int autosaveIntervalMs = 30000;
+    io::RecoveryStore recovery; // its file is deleted on a normal exit
+    model::Edit::ProjectState lastAutosave;
+    juce::TimedCallback autosaveTimer{[this] { autosave(); }};
 
     // Declared last so it's destroyed first: jobs may use anything above.
     core::JobQueue jobQueue{1};
