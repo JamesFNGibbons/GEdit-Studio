@@ -26,7 +26,7 @@ What works today:
 - **Automatic tempo, downbeat and key detection** when you load a track (shown in Camelot notation too),
   running in the background
 - **Project files** (`.gedit`) that find their audio again after a move, plus **autosave and crash recovery**
-- **Audio export** to WAV, AIFF or FLAC (16/24/32-bit float), for the whole arrangement, the loop or a selection
+- **Audio export** to WAV, AIFF, FLAC or MP3, for the whole arrangement, the loop or a selection
 - **Browser** with places, search and preview
 - **Playback engine** with sample-accurate looping, anti-click fades and a metronome
 
@@ -45,69 +45,19 @@ What works today:
 
 ## Using it
 
-The layout follows Ableton Live's arrangement view:
+The layout follows Ableton Live's arrangement view: a control bar on top, the browser on the left, the arrangement in
+the middle and the clip detail or mixer underneath. A first edit goes like this:
 
-- **Control bar**: tap tempo, tempo field (drag or type), ÷2/×2, metronome, quantise + grid size, bars.beats.16ths
-  position, play/stop/loop, loop start/length, the section switcher, follow, CPU and output meter
-- **Sections** (switcher in the control bar, ⌘⌥1–⌘⌥6): **Studio** is the editing layout described below;
-  **Stems**, **Restore**, **Master**, **Library** and **Export** are coming in later releases. The transport keeps
-  running and your selection is kept when you switch, and the app reopens in the section you left it in
-- **Browser** (left): places, folder tree, search (⌘F), drag files onto the arrangement or double-click
-  to load (into an edit that already has audio, the file is added as a new track). Turn on the headphones toggle to preview files when you select them (Space or Esc stops a preview)
-- **Overview** (top, ⌘⌥O): the rendered mix, from the same renderer as playback and export, lined up with
-  the arrangement's timeline and zoom. Coloured by frequency (red lows, green mids, blue highs) with a red line
-  on every bar's first beat (brighter on 4/8/16-bar phrases), so you can check the edit is in time throughout.
-  Drag the bar below it to change its height
-- **Arrangement**: bar ruler with loop brace, stacked audio tracks with coloured clips and waveforms, a header per
-  track on the right (name, colour, track activator, solo, volume, pan, meter), min:sec ruler
-- **Clip detail** (bottom): clip name, colour and gain; sample BPM, region, "Set 1.1.1" and nudge;
-  a zoomable sample editor with draggable region handles and a 1.1.1 grid marker
-- **Mixer** (bottom, Tab or ⌘⌥M, in place of the clip detail): a channel strip per track (fader, pan, activator, solo,
-  meter) and the master output meter
-- **Status bar**: explains whatever control is under the mouse
+1. Drop a track onto the arrangement (or double-click it in the browser). Esc cancels a load.
+2. The BPM, bar 1 and key are detected automatically. If the detection is off, fix the BPM and drag the 1.1.1
+   marker onto the first downbeat.
+3. Chop on the grid with **Quantise** on, rearrange, add fades and crossfades, and set a loop.
+4. Export to WAV, AIFF, FLAC or MP3 with ⌘⇧R, and save the project with ⌘S.
 
-### Workflow
+The sections (⌘⌥1 to ⌘⌥6) are Studio, Stems, Restore, Master, Library and Export. Only Studio is built so far.
 
-1. Drop a track on the arrangement (or double-click it in the browser). Drop more files to add tracks: onto a
-   track puts the new one below it, under the last track adds it at the end; bar 1 of the file lands on the bar
-   you drop it at.
-2. The BPM, bar 1 and key are detected automatically (the status bar shows the result; ⌘Z undoes it). If
-   the detection is off, set the BPM (or use ÷2 / ×2) and drag the 1.1.1 marker in the clip detail view onto the
-   first downbeat. Edit > Detect Tempo and Key runs it again.
-3. Chop on the grid and rearrange. With **Quantise** on (the **Q** button, on by default, ⌘4), selections,
-   clip moves and trims, the loop brace, the insert marker and region handles all snap to the grid size
-   chosen next to it, so every cut stays in time. Hold ⌘ while dragging to bypass it once.
-
-| Action | Shortcut |
-| --- | --- |
-| Open project or audio / save / save as | ⌘O / ⌘S / ⌘⇧S |
-| Export audio | ⌘⇧R |
-| Play from insert marker / stop | Space |
-| Continue from stop point | Shift+Space |
-| Split at marker or selection | ⌘E |
-| Duplicate selection | ⌘D |
-| Cut / copy / paste (paste lands at the insert marker; paste again to append) | ⌘X / ⌘C / ⌘V |
-| Delete clips / clear selected time / delete selected tracks | Delete |
-| Insert audio track / delete track | ⌘T (or right-click below the last track) / Edit > Delete Track (or right-click a track header) |
-| Delete time (close the gap) | ⌘⇧Delete |
-| Insert silence | ⌘I |
-| Loop selection / toggle loop | ⌘L / ⌘⇧L |
-| Select all / deselect | ⌘A / Esc |
-| Quantise on/off | ⌘4 |
-| Undo / redo | ⌘Z / ⌘⇧Z |
-| Zoom in / out / fit | = / - / ⇧Z |
-| Sections: Studio / Stems / Restore / Master / Library / Export | ⌘⌥1 / ⌘⌥2 / ⌘⌥3 / ⌘⌥4 / ⌘⌥5 / ⌘⌥6 |
-| Toggle browser / clip detail / mixer / overview | ⌘⌥B / ⌘⌥L / Tab or ⌘⌥M / ⌘⌥O |
-| Follow playhead / metronome | ⌘⇧F / ⌘⇧M |
-| Taller / shorter waveforms, reset | ⌘⌥= / ⌘⌥- / ⌘⌥0 (or ⌘⌥+scroll) |
-| Track height | Drag a track's bottom edge or ⌥+scroll over it (double-click the edge to reset); ⌘⌥H fits the tracks into the view |
-| Solo only this track | ⌘-click its S button |
-
-Clicking in a clip's body or the empty lane places the insert marker; dragging there selects time.
-Drag a clip by its title bar to move it, also onto another track (hold ⌥ to copy it instead), or drag its edges
-to trim. Time edits (delete/duplicate/insert time) apply to every track; split (⌘E) applies to the selected
-tracks, and a clip's own Split menu item to its track only. Click a track header to select the
-track (paste goes there), drag headers to reorder tracks, double-click the name to rename. Cuts get 3 ms fades so they don't click.
+The **[user guide](docs/guide/README.md)** has a step-by-step first edit, the editing tools, tempo and grid,
+export, projects and autosave, and the [full list of keyboard shortcuts](docs/guide/shortcuts.md).
 
 ## Building
 
