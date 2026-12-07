@@ -62,9 +62,8 @@ juce::String ExportReport::getSummary() const
     juce::StringArray lines;
     const auto kHz = sampleRate / 1000.0;
     const auto rate = juce::String(kHz, juce::approximatelyEqual(kHz, std::round(kHz)) ? 0 : 1);
-    const auto depth = bitDepth == 32 ? juce::String("32-bit float") : juce::String(bitDepth) + "-bit";
     lines.add("Exported " + core::timeformat::formatMinSec(getLengthSeconds(), core::timeformat::Precision::tenths) +
-              " to " + file.getFileName() + " (" + io::AudioExportSettings::getFormatName(format) + ", " + depth +
+              " to " + file.getFileName() + " (" + io::AudioExportSettings::getFormatName(format) + ", " + quality +
               ", " + rate + " kHz).");
 
     if (renderPeakDb <= silenceDb)
@@ -162,9 +161,15 @@ juce::Result ExportJob::run(core::JobContext& context)
     // --- 3. levels ------------------------------------------------------------------------------
     report->file = request.target;
     report->format = request.settings.format;
-    report->bitDepth = request.settings.bitDepth;
-    report->sampleRate = renderSettings.sampleRate;
-    report->lengthInSamples = rendered.getNumSamples();
+    report->quality = request.settings.getQualityName();
+    report->floatingPoint = request.settings.isFloatingPoint();
+
+    // Already rendered at the export rate, except that MP3 converts rates it can't store.
+    auto writeSettings = request.settings;
+    writeSettings.sampleRate = 0.0;
+    report->sampleRate = writeSettings.getFileSampleRate(renderSettings.sampleRate);
+    report->lengthInSamples = static_cast<juce::int64>(
+        std::llround(static_cast<double>(rendered.getNumSamples()) * report->sampleRate / renderSettings.sampleRate));
     report->renderPeakDb = toDb(OfflineRenderer::getPeak(rendered));
 
     if (request.normalise)
@@ -180,11 +185,12 @@ juce::Result ExportJob::run(core::JobContext& context)
     context.setStatus("Writing " + request.target.getFileName() + "...");
     context.setProgress(renderShare);
 
-    auto writeSettings = request.settings;
-    writeSettings.sampleRate = 0.0; // already rendered at the export rate: no resampling
     const io::AudioFileWriter writer(formats);
-    if (auto r = writer.write(rendered, renderSettings.sampleRate, writeSettings, request.target); r.failed())
-        return r;
+    if (auto r =
+            writer.write(rendered, renderSettings.sampleRate, writeSettings, request.target, &context.getCancelFlag(),
+                         [&context](double p) { context.setProgress(renderShare + p * (1.0 - renderShare)); });
+        r.failed())
+        return context.isCancelled() ? cancelledResult() : r;
 
     report->written = true;
     context.setStatus("Done");

@@ -167,6 +167,30 @@ public:
             expectEquals(job.getReport()->sampleRate, 44100.0);
         }
 
+        beginTest("Exports MP3");
+        {
+            const auto target = dir.getChild("edit.mp3");
+            auto request = makeRequest(sourceFile, target, Format::mp3, 24);
+            request.settings.bitrateMode = io::AudioExportSettings::BitrateMode::vbr;
+            request.settings.bitrateKbps = 192;
+            request.settings.title = "Exported Title";
+            ExportJob job(*formats, std::move(request));
+            core::JobContext context;
+            const auto r = runJob(job, context);
+            expect(r.wasOk(), r.getErrorMessage());
+
+            const auto out = decode(target);
+            const auto expected = 5 * static_cast<int>(out.sourceSampleRate); // 10 beats at 120 BPM
+            expectGreaterOrEqual(out.buffer.getNumSamples(), expected);
+            expectLessThan(out.buffer.getNumSamples(), expected + 4096); // encoder delay and padding
+
+            const auto report = job.getReport();
+            expect(report->written);
+            expect(!report->floatingPoint);
+            expectEquals(report->quality, juce::String("VBR, about 190 kbps"));
+            expect(report->getSummary().contains("MP3, VBR, about 190 kbps"));
+        }
+
         beginTest("Exports the full multitrack mix");
         {
             const auto secondFile = dir.getChild("second.wav");

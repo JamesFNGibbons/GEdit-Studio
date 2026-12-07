@@ -24,6 +24,7 @@
 
 #include "IO/AtomicFileWriter.h"
 #include "IO/AudioFormats.h"
+#include "IO/Detail/Mp3Encoder.h"
 #include "IO/Detail/Resample.h"
 
 #include <juce_audio_formats/juce_audio_formats.h>
@@ -71,6 +72,13 @@ void prepareForQuantisation(juce::AudioBuffer<float>& buffer, const AudioExportS
                                           buffer.getNumSamples());
 }
 
+/** Samples written per call to a JUCE writer: progress and cancellation are checked in between. */
+constexpr int writeChunkSize = 65536;
+
+bool isCancelled(const std::atomic<bool>* cancel) noexcept { return cancel != nullptr && cancel->load(); }
+
+juce::Result cancelledResult() { return juce::Result::fail("The export was cancelled."); }
+
 std::unordered_map<juce::String, juce::String> toMap(const juce::StringPairArray& pairs)
 {
     std::unordered_map<juce::String, juce::String> map;
@@ -81,7 +89,8 @@ std::unordered_map<juce::String, juce::String> toMap(const juce::StringPairArray
 } // namespace
 
 juce::Result AudioFileWriter::write(const juce::AudioBuffer<float>& buffer, double bufferSampleRate,
-                                    const AudioExportSettings& settings, const juce::File& target) const
+                                    const AudioExportSettings& settings, const juce::File& target,
+                                    const std::atomic<bool>* cancel, const Progress& progress) const
 {
     if (const auto valid = settings.validate(); valid.failed())
         return valid;
@@ -90,12 +99,18 @@ juce::Result AudioFileWriter::write(const juce::AudioBuffer<float>& buffer, doub
     if (!(bufferSampleRate > 0.0))
         return juce::Result::fail("The audio to export has no valid sample rate.");
 
-    auto* format = formats.findFormatForExtension(settings.getFileExtension());
-    if (format == nullptr)
+    const auto isMp3 = settings.format == AudioExportSettings::Format::mp3;
+    if (isMp3 && buffer.getNumChannels() > 2)
+        return juce::Result::fail("MP3 can store mono or stereo audio, not " + juce::String(buffer.getNumChannels()) +
+                                  " channels.");
+
+    // MP3 is encoded by LAME (detail::Mp3Encoder); JUCE's MP3 format can only read.
+    auto* format = isMp3 ? nullptr : formats.findFormatForExtension(settings.getFileExtension());
+    if (!isMp3 && format == nullptr)
         return juce::Result::fail(AudioExportSettings::getFormatName(settings.format) +
                                   " files can't be written on this system.");
 
-    const auto fileRate = settings.sampleRate > 0.0 ? settings.sampleRate : bufferSampleRate;
+    const auto fileRate = settings.getFileSampleRate(bufferSampleRate);
 
     // Only copy when a stage has to change the samples.
     const juce::AudioBuffer<float>* samples = &buffer;
@@ -103,9 +118,10 @@ juce::Result AudioFileWriter::write(const juce::AudioBuffer<float>& buffer, doub
 
     if (!juce::approximatelyEqual(fileRate, bufferSampleRate))
     {
-        if (!detail::resample(buffer, bufferSampleRate, fileRate, processed))
-            return juce::Result::fail("The audio is too long to export at " + juce::String(fileRate / 1000.0, 1) +
-                                      " kHz.");
+        if (!detail::resample(buffer, bufferSampleRate, fileRate, processed, cancel))
+            return isCancelled(cancel) ? cancelledResult()
+                                       : juce::Result::fail("The audio is too long to export at " +
+                                                            juce::String(fileRate / 1000.0, 1) + " kHz.");
         samples = &processed;
     }
 
@@ -116,6 +132,11 @@ juce::Result AudioFileWriter::write(const juce::AudioBuffer<float>& buffer, doub
         prepareForQuantisation(processed, settings);
         samples = &processed;
     }
+
+    if (isMp3)
+        return AtomicFileWriter::write(
+            target, [&](juce::OutputStream& out)
+            { return detail::Mp3Encoder::encode(*samples, fileRate, settings, out, cancel, progress); });
 
     const auto options =
         juce::AudioFormatWriterOptions{}
@@ -138,8 +159,20 @@ juce::Result AudioFileWriter::write(const juce::AudioBuffer<float>& buffer, doub
                                           juce::String(settings.bitDepth) + "-bit, " + juce::String(fileRate, 0) +
                                           " Hz.");
 
-            if (!writer->writeFromAudioSampleBuffer(*samples, 0, samples->getNumSamples()))
-                return juce::Result::fail("Couldn't write the audio. The disk may be full.");
+            // In chunks, so the export can report progress and be cancelled.
+            const auto total = samples->getNumSamples();
+            for (int start = 0; start < total; start += writeChunkSize)
+            {
+                if (isCancelled(cancel))
+                    return cancelledResult();
+
+                const auto n = juce::jmin(writeChunkSize, total - start);
+                if (!writer->writeFromAudioSampleBuffer(*samples, start, n))
+                    return juce::Result::fail("Couldn't write the audio. The disk may be full.");
+
+                if (progress)
+                    progress(static_cast<double>(start + n) / static_cast<double>(total));
+            }
 
             writer.reset(); // finishes the file (header sizes, FLAC stream info) before the stream closes
             return juce::Result::ok();

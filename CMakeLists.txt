@@ -44,6 +44,9 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(JUCE)
 
+# libmp3lame, for MP3 export (see cmake/Lame.cmake and THIRD_PARTY_NOTICES.md).
+include(cmake/Lame.cmake)
+
 # ---------------------------------------------------------------------------
 # Layers, lowest first. Each may only use the layers listed in its DEPENDS.
 # See docs/CODING_STANDARDS.md for what belongs in each.
@@ -57,6 +60,7 @@ gedit_add_layer(dsp    DIR DSP    DEPENDS core
     JUCE_MODULES juce::juce_audio_basics juce::juce_dsp)
 gedit_add_layer(io     DIR IO     DEPENDS core model dsp
     JUCE_MODULES juce::juce_audio_formats juce::juce_cryptography)
+target_link_libraries(gedit_io INTERFACE gedit_lame)
 gedit_add_layer(engine DIR Engine DEPENDS core model dsp io
     JUCE_MODULES juce::juce_audio_devices juce::juce_audio_utils)
 gedit_add_layer(ui     DIR UI     DEPENDS core model dsp io engine

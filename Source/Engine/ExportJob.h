@@ -68,7 +68,12 @@ struct ExportReport
 {
     juce::File file;
     io::AudioExportSettings::Format format = io::AudioExportSettings::Format::wav;
-    int bitDepth = 24;
+    /** The file's bit depth or bitrate, e.g. "24-bit" or "320 kbps CBR" (see
+        io::AudioExportSettings::getQualityName()). */
+    juce::String quality;
+    /** True if the file holds 32-bit float samples, which can't clip. */
+    bool floatingPoint = false;
+    /** Rate of the written file. */
     double sampleRate = 0.0;
     juce::int64 lengthInSamples = 0;
     /** Peak of the render before normalisation, in dBFS (-100 for silence). */
@@ -87,8 +92,8 @@ struct ExportReport
     {
         return sampleRate > 0.0 ? static_cast<double>(lengthInSamples) / sampleRate : 0.0;
     }
-    /** True if samples were clipped when writing (integer formats only). */
-    bool wasClipped() const noexcept { return samplesOverFullScale > 0 && bitDepth != 32; }
+    /** True if samples were clipped when writing (integer formats and MP3). */
+    bool wasClipped() const noexcept { return samplesOverFullScale > 0 && !floatingPoint; }
 
     /** A few lines for the user: what was written, the peak level and any clipping warning.
         Any thread. */
@@ -105,8 +110,8 @@ struct ExportReport
     4. write it with io::AudioFileWriter (atomically; no resampling needed, as step 1 already
        produced the export rate).
 
-    Progress: about 0-30 % decoding, 30-90 % rendering, 90-100 % writing. Cancellable at every
-    step except the final write (which is quick and atomic). The report is available through
+    Progress: about 0-30 % decoding, 30-90 % rendering, 90-100 % writing (MP3 encoding takes the
+    longest). Cancellable at every step; a cancelled write leaves no file. The report is available through
     getReport() once the job has completed successfully.
 
     Created on the message thread and handed to a core::JobQueue. `formats` must outlive the job. */

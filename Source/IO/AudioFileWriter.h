@@ -26,23 +26,28 @@
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
+#include <atomic>
+#include <functional>
+
 namespace gedit::io
 {
 
 class AudioFormats;
 
-/** Writes an in-memory buffer to an audio file (WAV, AIFF or FLAC), atomically.
+/** Writes an in-memory buffer to an audio file (WAV, AIFF, FLAC or MP3), atomically.
 
     Every write runs the same pipeline:
     1. Validate the AudioExportSettings.
-    2. Resample, if settings.sampleRate is set and differs from the buffer's rate, with the same
-       resampler the decoder uses (detail::resample), so export and import agree on timing.
-    3. Prepare for quantisation (integer bit depths only). This stage is the extension point for
-       dither: a dither stage from the dsp layer will run here, on the final-rate float samples,
-       just before they are clamped to [-1, 1] and rounded to the target bit depth. Today the
-       stage only clamps; 32-bit float output skips it and is written untouched.
+    2. Resample, if the file rate (settings.getFileSampleRate()) differs from the buffer's rate,
+       with the same resampler the decoder uses (detail::resample), so export and import agree on
+       timing. For MP3 this also converts rates MP3 can't store.
+    3. Prepare for quantisation (integer bit depths and MP3). This stage is the extension point
+       for dither: a dither stage from the dsp layer will run here, on the final-rate float
+       samples, just before they are clamped to [-1, 1] and rounded to the target bit depth. Today
+       the stage only clamps; 32-bit float output skips it and is written untouched.
     4. Encode through AtomicFileWriter, so a failed export never leaves a partial file and never
-       damages an existing file at `target`.
+       damages an existing file at `target`. WAV, AIFF and FLAC use JUCE's writers; MP3 uses
+       detail::Mp3Encoder (LAME), with the title and artist as ID3v2 tags.
 
     Holds a reference to the app's AudioFormats, which must outlive it. Stateless otherwise.
     Message thread or background thread (exports are meant to run in the background); never the
@@ -53,14 +58,19 @@ public:
     /** Message thread. */
     explicit AudioFileWriter(AudioFormats& formatsToUse) noexcept : formats(formatsToUse) {}
 
+    /** Called during the encode with the share written so far (0 to 1), on the writing thread. */
+    using Progress = std::function<void(double)>;
+
     /** Writes `buffer` (all its channels, at `bufferSampleRate`) to `target` using `settings`.
 
         `target` is written exactly as named; use settings.getFileExtension() when choosing it. Its
         parent folder is created if needed. Returns a failure with a user-readable message if the
-        settings are invalid, the buffer is empty or the file can't be written.
-        Message thread or background thread. */
+        settings are invalid, the buffer is empty (or has more than two channels, for MP3) or the
+        file can't be written. `cancel` (optional) is checked between chunks: when set, the write
+        stops, nothing is written and a failure is returned. Message thread or background thread. */
     juce::Result write(const juce::AudioBuffer<float>& buffer, double bufferSampleRate,
-                       const AudioExportSettings& settings, const juce::File& target) const;
+                       const AudioExportSettings& settings, const juce::File& target,
+                       const std::atomic<bool>* cancel = nullptr, const Progress& progress = {}) const;
 
 private:
     AudioFormats& formats;

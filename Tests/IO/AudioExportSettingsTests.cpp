@@ -90,6 +90,90 @@ public:
             expectEquals(AudioExportSettings::getFormatName(Format::flac), juce::String("FLAC"));
             expect(make(Format::wav, 32).isFloatingPoint());
             expect(!make(Format::wav, 24).isFloatingPoint());
+            expectEquals(make(Format::mp3, 24).getFileExtension(), juce::String(".mp3"));
+            expectEquals(AudioExportSettings::getFormatName(Format::mp3), juce::String("MP3"));
+        }
+
+        using Mode = AudioExportSettings::BitrateMode;
+        const auto mp3 = [](Mode mode, int kbps, double sampleRate = 0.0)
+        {
+            AudioExportSettings settings;
+            settings.format = Format::mp3;
+            settings.bitrateMode = mode;
+            settings.bitrateKbps = kbps;
+            settings.sampleRate = sampleRate;
+            return settings;
+        };
+
+        beginTest("MP3: every offered bitrate is valid in both modes, and nothing else");
+        {
+            expectEquals(AudioExportSettings::getSupportedBitrates().getFirst(), 128);
+            expectEquals(AudioExportSettings::getSupportedBitrates().getLast(), 320);
+            for (auto kbps : AudioExportSettings::getSupportedBitrates())
+            {
+                expect(mp3(Mode::cbr, kbps).validate().wasOk());
+                expect(mp3(Mode::vbr, kbps).validate().wasOk());
+            }
+
+            const auto tooLow = mp3(Mode::cbr, 96).validate();
+            expect(tooLow.failed());
+            expect(tooLow.getErrorMessage().contains("kbps"));
+            expect(mp3(Mode::cbr, 0).validate().failed());
+            expect(mp3(Mode::vbr, 330).validate().failed());
+            expect(mp3(static_cast<Mode>(7), 320).validate().failed());
+        }
+
+        beginTest("MP3: bit depth doesn't apply, and it's never floating point");
+        {
+            for (auto depth : {0, 8, 16, 24, 32})
+            {
+                auto settings = mp3(Mode::cbr, 320);
+                settings.bitDepth = depth;
+                expect(settings.validate().wasOk());
+                expect(!settings.isFloatingPoint());
+            }
+            expect(AudioExportSettings::getSupportedBitDepths(Format::mp3).isEmpty());
+            expect(!AudioExportSettings::usesBitDepth(Format::mp3));
+            expect(AudioExportSettings::usesBitDepth(Format::flac));
+        }
+
+        beginTest("MP3: sample rate must be 0, 32, 44.1 or 48 kHz");
+        {
+            for (auto rate : {0.0, 32000.0, 44100.0, 48000.0})
+                expect(mp3(Mode::cbr, 320, rate).validate().wasOk());
+            for (auto rate : {22050.0, 88200.0, 96000.0, -44100.0, std::numeric_limits<double>::quiet_NaN()})
+                expect(mp3(Mode::cbr, 320, rate).validate().failed());
+
+            expectWithinAbsoluteError(mp3(Mode::cbr, 320).getFileSampleRate(48000.0), 48000.0, 1.0e-9);
+            expectWithinAbsoluteError(mp3(Mode::cbr, 320).getFileSampleRate(96000.0), 48000.0, 1.0e-9);
+            expectWithinAbsoluteError(mp3(Mode::cbr, 320).getFileSampleRate(176400.0), 44100.0, 1.0e-9);
+            expectWithinAbsoluteError(mp3(Mode::cbr, 320, 32000.0).getFileSampleRate(96000.0), 32000.0, 1.0e-9);
+            expectWithinAbsoluteError(make(Format::wav, 24).getFileSampleRate(96000.0), 96000.0, 1.0e-9);
+        }
+
+        beginTest("MP3: VBR quality follows the target bitrate");
+        {
+            expectWithinAbsoluteError(AudioExportSettings::getVbrQuality(320), 0.0f, 1.0e-6f);
+            expectWithinAbsoluteError(AudioExportSettings::getVbrQuality(245), 0.0f, 1.0e-6f);
+            expectWithinAbsoluteError(AudioExportSettings::getVbrQuality(190), 2.0f, 1.0e-6f);
+            expectWithinAbsoluteError(AudioExportSettings::getVbrQuality(128), 5.0f, 1.0e-6f);
+            float previous = -1.0f;
+            for (auto kbps : {320, 256, 224, 192, 160, 128})
+            {
+                const auto q = AudioExportSettings::getVbrQuality(kbps);
+                expectGreaterOrEqual(q, previous);
+                previous = q;
+            }
+            expectEquals(AudioExportSettings::getVbrTypicalKbps(AudioExportSettings::getVbrQuality(192)), 190);
+            expectEquals(AudioExportSettings::getVbrTypicalKbps(0.0f), 245);
+        }
+
+        beginTest("Quality names");
+        {
+            expectEquals(make(Format::wav, 24).getQualityName(), juce::String("24-bit"));
+            expectEquals(make(Format::wav, 32).getQualityName(), juce::String("32-bit float"));
+            expectEquals(mp3(Mode::cbr, 320).getQualityName(), juce::String("320 kbps CBR"));
+            expectEquals(mp3(Mode::vbr, 192).getQualityName(), juce::String("VBR, about 190 kbps"));
         }
     }
 };
