@@ -81,6 +81,19 @@ std::optional<std::int64_t> MemoryGuard::querySystemAvailableBytes()
 #endif
 }
 
+std::optional<std::int64_t> MemoryGuard::queryProcessFootprintBytes()
+{
+#if defined(__APPLE__)
+    task_vm_info_data_t info{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&info), &count) != KERN_SUCCESS)
+        return std::nullopt;
+    return static_cast<std::int64_t>(info.phys_footprint);
+#else
+    return std::nullopt;
+#endif
+}
+
 std::optional<std::int64_t> MemoryGuard::getAvailableBytes()
 {
     Probe probe;

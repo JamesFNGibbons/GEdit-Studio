@@ -35,6 +35,7 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#include <vector>
 
 #if JUCE_MAC
 #include <sys/sysctl.h>
@@ -91,6 +92,27 @@ std::optional<int> readSysctlInt(const char* name)
 }
 #endif
 
+/** Appends `provider` to `options` with its getExecutionProviderOptions(), through the C API's
+    generic SessionOptionsAppendExecutionProvider. Throws Ort::Exception on failure (e.g. "WebGPU
+    execution provider is not supported in this build"). */
+void appendProvider(Ort::SessionOptions& options, ExecutionProvider provider, const InferenceOptions& settings)
+{
+    if (provider == ExecutionProvider::cpu)
+        return;
+
+    const auto list = getExecutionProviderOptions(provider, settings);
+    std::vector<const char*> keys, values;
+    keys.reserve(list.size());
+    values.reserve(list.size());
+    for (const auto& [key, value] : list)
+    {
+        keys.push_back(key.c_str());
+        values.push_back(value.c_str());
+    }
+    Ort::ThrowOnError(Ort::GetApi().SessionOptionsAppendExecutionProvider(
+        options, getExecutionProviderName(provider), keys.data(), values.data(), keys.size()));
+}
+
 /** Creates an ONNX Runtime session for `model` on `provider`, with `settings`' threads and memory
     options. With `strict`, creation fails unless the provider takes every operator. Throws
     Ort::Exception on failure. */
@@ -106,19 +128,40 @@ Ort::Session makeSession(std::span<const std::byte> model, ExecutionProvider pro
     if (!settings.useCpuMemoryArena)
         options.DisableCpuMemArena();
     if (settings.useDeviceAllocatorForInitializers)
-        options.AddConfigEntry("session.use_device_allocator_for_initializers", "1");
+        options.AddConfigEntry(kOrtSessionOptionsUseDeviceAllocatorForInitializers, "1");
 
-    if (provider == ExecutionProvider::coreml)
+    if (provider != ExecutionProvider::cpu)
     {
-        // Option names and values from coreml_provider_factory.h. ML Program is Core ML's modern
-        // format (more operators, float32 on the GPU); ALL lets Core ML use the CPU, GPU and Neural
-        // Engine as it sees fit.
-        options.AppendExecutionProvider("CoreML", {{"ModelFormat", "MLProgram"}, {"MLComputeUnits", "ALL"}});
+        appendProvider(options, provider, settings);
         if (strict)
             options.AddConfigEntry(kOrtSessionOptionsDisableCPUEPFallback, "1");
     }
 
     return Ort::Session(*Runtime::getEnv(), model.data(), model.size(), options);
+}
+
+/** "Core ML" or "WebGPU", for messages. */
+juce::String getDisplayName(ExecutionProvider provider)
+{
+    switch (provider)
+    {
+        case ExecutionProvider::coreml: return "Core ML";
+        case ExecutionProvider::webGpu: return "WebGPU";
+        case ExecutionProvider::cpu: break;
+    }
+    return "The CPU";
+}
+
+/** True if the loaded ONNX Runtime has `provider`. */
+bool isProviderAvailable(ExecutionProvider provider)
+{
+    switch (provider)
+    {
+        case ExecutionProvider::coreml: return Runtime::isCoreMLAvailable();
+        case ExecutionProvider::webGpu: return Runtime::isWebGpuAvailable();
+        case ExecutionProvider::cpu: break;
+    }
+    return true;
 }
 
 /** Watches a cancel flag while a run is in progress and tells ONNX Runtime to stop when it is set.
@@ -175,6 +218,61 @@ private:
 
 } // namespace
 
+const char* getExecutionProviderName(ExecutionProvider provider) noexcept
+{
+    // The short names SessionOptionsAppendExecutionProvider accepts (onnxruntime_c_api.h:
+    // "CoreMLExecutionProvider (or CoreML)", "WebGpuExecutionProvider (or WebGPU)").
+    switch (provider)
+    {
+        case ExecutionProvider::coreml: return "CoreML";
+        case ExecutionProvider::webGpu: return "WebGPU";
+        case ExecutionProvider::cpu: break;
+    }
+    return "CPU";
+}
+
+const char* getExecutionProviderRegisteredName(ExecutionProvider provider) noexcept
+{
+    switch (provider)
+    {
+        case ExecutionProvider::coreml: return "CoreMLExecutionProvider";
+        case ExecutionProvider::webGpu: return "WebGpuExecutionProvider";
+        case ExecutionProvider::cpu: break;
+    }
+    return "CPUExecutionProvider";
+}
+
+ProviderOptionList getExecutionProviderOptions(ExecutionProvider provider, const InferenceOptions& options)
+{
+    ProviderOptionList list;
+    switch (provider)
+    {
+        case ExecutionProvider::coreml:
+        {
+            // Keys and values from coreml_provider_factory.h (kCoremlProviderOption_*).
+            const char* units = "ALL";
+            if (options.coreMLComputeUnits == CoreMLComputeUnits::cpuAndGpu)
+                units = "CPUAndGPU";
+            else if (options.coreMLComputeUnits == CoreMLComputeUnits::cpuAndNeuralEngine)
+                units = "CPUAndNeuralEngine";
+            list.emplace_back("MLComputeUnits", units);
+            list.emplace_back("ModelFormat", options.coreMLUseMLProgram ? "MLProgram" : "NeuralNetwork");
+            if (options.coreMLModelCacheDirectory != juce::File())
+                list.emplace_back("ModelCacheDirectory",
+                                  options.coreMLModelCacheDirectory.getFullPathName().toStdString());
+            break;
+        }
+        case ExecutionProvider::webGpu:
+            // Keys and values from onnxruntime/core/providers/webgpu/webgpu_provider_options.h. ONNX
+            // Runtime stores them as session config entries "ep.webgpuexecutionprovider.<key>".
+            list.emplace_back("preferredLayout", options.webGpuPreferredLayout == WebGpuLayout::nhwc ? "NHWC" : "NCHW");
+            list.emplace_back("enableGraphCapture", options.webGpuGraphCapture ? "1" : "0");
+            break;
+        case ExecutionProvider::cpu: break;
+    }
+    return list;
+}
+
 int getRecommendedCpuThreads()
 {
     int cores = 0;
@@ -198,6 +296,23 @@ InferenceOptions InferenceOptions::forLargeCpuModel()
     options.interOpThreads = 1;
     options.useCpuMemoryArena = false;
     options.useDeviceAllocatorForInitializers = true;
+    return options;
+}
+
+InferenceOptions InferenceOptions::forLargeGpuModel(ExecutionProvider provider, const juce::File& coreMLCacheDirectory)
+{
+    auto options = forLargeCpuModel();
+    if (provider == ExecutionProvider::cpu)
+        return options;
+
+    options.preferredProvider = provider;
+    options.allowPartialOffload = true;
+    options.tryWholeModelFirst = false;
+    options.coreMLComputeUnits = CoreMLComputeUnits::cpuAndGpu;
+    options.coreMLUseMLProgram = true;
+    options.coreMLModelCacheDirectory = coreMLCacheDirectory;
+    options.webGpuPreferredLayout = WebGpuLayout::nchw;
+    options.webGpuGraphCapture = false;
     return options;
 }
 
@@ -240,35 +355,42 @@ juce::Result InferenceSession::create(std::span<const std::byte> model, const In
     {
         // Try the preferred provider on the whole model, then (if allowed) on the parts it supports,
         // and finally the CPU alone.
-        if (options.preferredProvider == ExecutionProvider::coreml)
+        const auto preferred = options.preferredProvider;
+        if (preferred != ExecutionProvider::cpu)
         {
-            if (!Runtime::isCoreMLAvailable())
+            const auto name = getDisplayName(preferred);
+            if (!isProviderAvailable(preferred))
             {
-                impl->fallbackReason = "Core ML isn't available on this computer.";
+                impl->fallbackReason = name + " isn't available on this computer.";
             }
             else
             {
-                try
+                const auto wholeModelFirst = options.tryWholeModelFirst || !options.allowPartialOffload;
+                if (wholeModelFirst)
                 {
-                    impl->session = makeSession(model, ExecutionProvider::coreml, true, options);
-                    impl->provider = ExecutionProvider::coreml;
-                }
-                catch (const std::exception& e)
-                {
-                    impl->fallbackReason = "Core ML can't run the whole model: " + juce::String(e.what());
+                    try
+                    {
+                        impl->session = makeSession(model, preferred, true, options);
+                        impl->provider = preferred;
+                    }
+                    catch (const std::exception& e)
+                    {
+                        impl->fallbackReason = name + " can't run the whole model: " + juce::String(e.what());
+                    }
                 }
 
                 if (!impl->session && options.allowPartialOffload)
                 {
                     try
                     {
-                        impl->session = makeSession(model, ExecutionProvider::coreml, false, options);
-                        impl->provider = ExecutionProvider::coreml;
-                        impl->partlyOnCpu = true;
+                        impl->session = makeSession(model, preferred, false, options);
+                        impl->provider = preferred;
+                        // Only known when the whole-model attempt failed first.
+                        impl->partlyOnCpu = wholeModelFirst;
                     }
                     catch (const std::exception& e)
                     {
-                        impl->fallbackReason = "Core ML failed: " + juce::String(e.what());
+                        impl->fallbackReason = name + " failed: " + juce::String(e.what());
                     }
                 }
             }
@@ -324,9 +446,10 @@ bool InferenceSession::isPartlyOnCpu() const noexcept { return impl->partlyOnCpu
 
 juce::String InferenceSession::getProviderDescription() const
 {
-    if (impl->provider == ExecutionProvider::coreml)
-        return impl->partlyOnCpu ? "CoreML + CPU" : "CoreML";
-    return "CPU";
+    if (impl->provider == ExecutionProvider::cpu)
+        return "CPU";
+    const juce::String name(getExecutionProviderName(impl->provider));
+    return impl->partlyOnCpu ? name + " + CPU" : name;
 }
 
 juce::String InferenceSession::getFallbackReason() const { return impl->fallbackReason; }

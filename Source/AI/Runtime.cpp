@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -109,6 +109,8 @@ juce::String Runtime::getVersion() { return getLoaded().version; }
 juce::StringArray Runtime::getAvailableProviders() { return getLoaded().providers; }
 
 bool Runtime::isCoreMLAvailable() { return getAvailableProviders().contains("CoreMLExecutionProvider"); }
+
+bool Runtime::isWebGpuAvailable() { return getAvailableProviders().contains("WebGpuExecutionProvider"); }
 
 Ort::Env* Runtime::getEnv() { return getLoaded().env.get(); }
 
