@@ -207,6 +207,13 @@ private:
     bool separateTrack(const juce::Uuid& trackId, ai::StemQuality quality, std::vector<ai::Stem> stems);
     /** Stop the running separation, or the adding of its stems. */
     void cancelStemSeparation();
+    /** Play stem `stem` of the Stems panel's live preview from `startSample`, through the engine's
+        preview player (read ahead off the audio thread). Returns false if nothing plays. */
+    bool auditionStem(size_t stem, juce::int64 startSample);
+    /** Stop the stem audition, if it is still what the preview player is playing. */
+    void stopStemAudition();
+    /** stopStemAudition(), and the preview rows' buttons go back to play (separation ended). */
+    void endStemAudition();
     /** Fill stemMenuActions (the arrangement's right-click "Separate Stems"). */
     void setUpStemMenuActions();
     /** Show the selected track (or the first) in the Stems panel. */
@@ -350,6 +357,9 @@ private:
     /** The separation running for the Stems panel (0: none), and the track it is for. */
     core::JobQueue::JobId stemJob = 0;
     juce::Uuid stemTrack;
+    /** The preview player's serial (AudioEngine::getPreviewSerial) while it plays a stem audition;
+        0: none. */
+    juce::uint32 stemAuditionSerial = 0;
     /** The model download running for the stems wizard (0: none). */
     core::JobQueue::JobId modelInstallJob = 0;
     /** A right-click separation waiting for the setup wizard to install its models: it starts when the

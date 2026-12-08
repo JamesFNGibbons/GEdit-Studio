@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -243,12 +243,31 @@ public:
             return; // no device: nothing would ever finish playing, so don't claim to be previewing
 
         const auto rate = reader->sampleRate;
-        readerSource = std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true);
-        transport.setSource(readerSource.get(), 32768, &previewThread, rate, 2);
-        transport.setPosition(0.0);
-        transport.start();
-        owner.previewing = true;
+        previewSource(std::make_unique<juce::AudioFormatReaderSource>(reader.release(), true), rate, 0.0);
     }
+
+    bool previewSource(std::unique_ptr<juce::PositionableAudioSource> source, double rate, double startSeconds)
+    {
+        stopPreview();
+        if (source == nullptr || rate <= 0.0 || !deviceRunning.load())
+            return false; // no device: nothing would ever finish playing, so don't claim to be previewing
+
+        // Read ahead on previewThread: the audio thread only ever takes what is already buffered.
+        readerSource = std::move(source);
+        transport.setSource(readerSource.get(), 32768, &previewThread, rate, 2);
+        transport.setPosition(juce::jmax(0.0, startSeconds));
+        transport.start();
+        ++previewSerial;
+        owner.previewing = true;
+        return true;
+    }
+
+    double getPreviewPosition() const
+    {
+        return owner.previewing.load() && readerSource != nullptr ? transport.getCurrentPosition() : 0.0;
+    }
+
+    juce::uint32 getPreviewSerial() const noexcept { return previewSerial; }
 
     void stopPreview()
     {
@@ -557,8 +576,9 @@ private:
 
     // Preview
     juce::TimeSliceThread previewThread{"GEdit preview read-ahead"};
-    std::unique_ptr<juce::AudioFormatReaderSource> readerSource;
+    std::unique_ptr<juce::PositionableAudioSource> readerSource;
     juce::AudioTransportSource transport;
+    juce::uint32 previewSerial = 0; // message thread
 
     // Audio-thread only (also touched in audioDeviceAboutToStart, which never overlaps callbacks)
     std::shared_ptr<const PlaybackState> audioState;
@@ -624,8 +644,15 @@ void AudioEngine::setMetronomeEnabled(bool b) { metronome = b; }
 bool AudioEngine::isMetronomeEnabled() const noexcept { return metronome; }
 
 void AudioEngine::previewFile(const juce::File& file) { impl->previewFile(file); }
+bool AudioEngine::previewSource(std::unique_ptr<juce::PositionableAudioSource> source, double sourceSampleRate,
+                                double startSeconds)
+{
+    return impl->previewSource(std::move(source), sourceSampleRate, startSeconds);
+}
 void AudioEngine::stopPreview() { impl->stopPreview(); }
 bool AudioEngine::isPreviewing() const noexcept { return previewing; }
+double AudioEngine::getPreviewPosition() const { return impl->getPreviewPosition(); }
+juce::uint32 AudioEngine::getPreviewSerial() const noexcept { return impl->getPreviewSerial(); }
 
 float AudioEngine::getOutputLevel(int channel) const noexcept { return impl->getLevel(channel); }
 float AudioEngine::getTrackLevel(const juce::Uuid& trackId, int channel) const noexcept

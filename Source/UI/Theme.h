@@ -181,6 +181,23 @@ constexpr float stemsTitleHeight = 24.0f;
 constexpr float stemsLabelHeight = 10.5f; // the small capitals over each group
 constexpr float stemsTextHeight = 13.0f;
 constexpr float stemsHintHeight = 11.5f;
+// Live stem previews under the progress bar while a separation runs: one row per stem with its
+// colour chip, name, a waveform that fills in left to right, and a play button to audition it.
+inline const juce::Colour stemsPreviewBed{0xff131518};      // the waveform's background
+inline const juce::Colour stemsPreviewPending{0x12ffffff};  // the part not separated yet
+inline const juce::Colour stemsPreviewEdge{0xccffffff};     // the "generating" edge
+inline const juce::Colour stemsPreviewEdgeGlow{0x33ffffff}; // the soft band behind it
+inline const juce::Colour stemsPreviewPlayhead{0xffffffff}; // where an audition is
+inline const juce::Colour stemsPreviewCentreLine{0x1effffff};
+constexpr int stemsPreviewRowHeight = 30;
+constexpr int stemsPreviewRowGap = 4;
+constexpr int stemsPreviewChipWidth = 4;
+constexpr int stemsPreviewNameWidth = 86;
+constexpr int stemsPreviewButtonSize = 22;
+constexpr int stemsPreviewTopGap = 12; // between the progress bar and the first row
+constexpr int stemsPreviewFps = 24;    // repaints while a separation runs or an audition plays
+constexpr float stemsPreviewEdgeWidth = 1.5f;
+constexpr float stemsPreviewWaveAlpha = 0.85f; // the separated part's waveform, in the stem's colour
 
 inline const juce::Colour settingsSidebar{0xff1b1d21};
 inline const juce::Colour settingsSidebarHover{0x0fffffff};
@@ -221,6 +238,9 @@ inline const juce::Colour stemVocals{0xff5ec8f2};
 inline const juce::Colour stemDrums{0xffffa53d};
 inline const juce::Colour stemBass{0xffb18cff};
 inline const juce::Colour stemOther{0xff6fdc8c};
+inline const juce::Colour stemGuitar{0xffff7a8a};
+inline const juce::Colour stemPiano{0xfff2d35e};
+inline const juce::Colour stemInstrumental{0xffc9ced6};
 constexpr int wizardMaxWidth = 640; // the content column
 constexpr int wizardPadding = 28;
 constexpr int wizardStepperHeight = 22;

@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -23,10 +23,12 @@
 #pragma once
 
 #include "AI/Stems.h"
+#include "UI/Stems/StemPreviewList.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -85,6 +87,12 @@ public:
     /** The request the controls describe now (for the shown track). */
     StemSeparationRequest getRequest() const;
 
+    /** Live previews of a separation's stems under the progress bar, one row each (null: none).
+        They stay after the separation ends, until replaced or cleared. */
+    void setStemPreview(std::shared_ptr<const engine::StemPreview> preview);
+    /** The preview rows, for wiring their audition callbacks and notes. */
+    StemPreviewList& getStemPreviewList() noexcept { return previewList; }
+
     /** Separate was clicked. */
     std::function<void(const StemSeparationRequest&)> onSeparate;
     /** Cancel was clicked while busy. */
@@ -112,6 +120,7 @@ private:
     juce::TextButton separateButton{"Separate"};
     juce::ProgressBar progressBar{progress};
     juce::TextButton cancelButton{"Cancel"};
+    StemPreviewList previewList;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StemsPanel)
 };
