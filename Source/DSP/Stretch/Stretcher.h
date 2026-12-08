@@ -68,11 +68,11 @@ public:
         /** Called before each read() with the number of input samples the stretcher wants next:
             returns how many to read now (at least 1, at most that). A source whose stretch changes
             part-way (a clip's warp markers) reads up to the change and calls setTimeRatio() on
-            `stretcher` there, so the stream carries on without starting again. Called from inside
+            `target` there, so the stream carries on without starting again. Called from inside
             process(), so real-time safe. By default the whole amount is read at the current ratio. */
-        virtual int prepareRead(Stretcher& stretcher, int numSamples) noexcept
+        virtual int prepareRead(Stretcher& target, int numSamples) noexcept
         {
-            juce::ignoreUnused(stretcher);
+            juce::ignoreUnused(target);
             return numSamples;
         }
     };

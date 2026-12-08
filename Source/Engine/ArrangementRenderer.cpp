@@ -545,7 +545,7 @@ struct SourceReader final : dsp::Stretcher::SampleSource
     /** For a warped clip's run of regions (Region::warpSegment): the stretch follows the region the
         input has reached. Rubber Band applies a ratio to the input it analyses next, which trails what
         has been read by about the lead-in, so the ratio changes when that point crosses a marker. */
-    int prepareRead(dsp::Stretcher& stretcher, int numSamples) noexcept override
+    int prepareRead(dsp::Stretcher& target, int numSamples) noexcept override
     {
         if (run == nullptr || runLength <= 1)
             return numSamples;
@@ -557,7 +557,7 @@ struct SourceReader final : dsp::Stretcher::SampleSource
         while (k > 0 && analysed < startSampleOf(k))
             --k;
         *segment = k;
-        stretcher.setTimeRatio(outputRate / (sourceRate * run[k].playbackRate));
+        target.setTimeRatio(outputRate / (sourceRate * run[k].playbackRate));
 
         // Read no further than the next marker, so the change lands on it.
         if (k + 1 < runLength)
