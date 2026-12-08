@@ -531,15 +531,27 @@ public:
                                     ++different;
                     expectEquals(different, 0);
 
-                    // ... starting where the chunk asked for finishes its stretch, not before.
-                    const auto firstStretch = firstChunk * rotated.getStep() - rotated.getPadding(c.length);
-                    if (!firstWrites.empty())
-                        expectGreaterOrEqual(firstWrites.front(), juce::jmax(0, firstStretch));
+                    // ... starting where the chunk asked for finishes its stretch, not before. Near the
+                    // end, the chunks left before the wrap may cover only the end padding: then the
+                    // first write comes after the wrap.
+                    const auto step = rotated.getStep();
+                    const auto pad = rotated.getPadding(c.length);
+                    const auto reach = (c.chunkLength + step - 1) / step;
+                    const auto heldCount = firstChunk > 0 ? juce::jmin(reach - 1, numChunks - firstChunk) : 0;
+                    const auto writesBeforeWrap = (firstChunk + heldCount) * step < pad + c.length;
+                    if (!firstWrites.empty() && writesBeforeWrap)
+                        expectGreaterOrEqual(firstWrites.front(), juce::jmax(0, firstChunk * step - pad));
                 }
 
-                // getChunkAt: the chunk that finishes a sample.
-                expectEquals(rotated.getChunkAt(0, c.length), 0);
-                expectEquals(rotated.getChunkAt(c.length - 1, c.length), numChunks - 1);
+                // getChunkAt: the chunk whose stretch (padded positions [i * step, (i + 1) * step))
+                // finishes a sample; the last chunk finishes whatever is left.
+                for (const auto sample : {0, c.length / 2, c.length - 1})
+                {
+                    const auto at = rotated.getChunkAt(sample, c.length);
+                    const auto padded = sample + rotated.getPadding(c.length);
+                    expect(at * rotated.getStep() <= padded);
+                    expect(padded < (at + 1) * rotated.getStep() || at == numChunks - 1);
+                }
             }
         }
     }
