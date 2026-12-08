@@ -52,18 +52,18 @@ size_t indexOf(const std::vector<Stem>& stems, Stem stem)
     return static_cast<size_t>(std::find(stems.begin(), stems.end(), stem) - stems.begin());
 }
 
-/** Adds mix - sum(stems[set]) to stems[target] (which is one of the set), so the set sums to the mix. The
-    sum is taken in double so the residual is exact to float rounding. */
-void addResidual(const juce::AudioBuffer<float>& mix, std::vector<juce::AudioBuffer<float>>& stems,
-                 const std::vector<size_t>& set, size_t target)
+/** Adds mix - sum(stems[set]) to stems[target] (which is one of the set), so the set sums to the mix, over
+    `numSamples` samples: samples [0, numSamples) of the stems against [mixStart, mixStart + numSamples) of
+    the mix. The sum is taken in double so the residual is exact to float rounding. */
+void addResidual(const juce::AudioBuffer<float>& mix, int mixStart, std::vector<juce::AudioBuffer<float>>& stems,
+                 const std::vector<size_t>& set, size_t target, int numSamples)
 {
-    const int numSamples = mix.getNumSamples();
     std::vector<const float*> sources(set.size());
     for (int channel = 0; channel < mix.getNumChannels(); ++channel)
     {
         for (size_t k = 0; k < set.size(); ++k)
             sources[k] = stems[set[k]].getReadPointer(channel);
-        const float* mixSamples = mix.getReadPointer(channel);
+        const float* mixSamples = mix.getReadPointer(channel) + mixStart;
         float* targetSamples = stems[target].getWritePointer(channel);
 
         for (int i = 0; i < numSamples; ++i)
@@ -154,13 +154,8 @@ bool StemPipeline::isProduced(Stem stem) const
     return false;
 }
 
-juce::Result StemPipeline::separate(const juce::AudioBuffer<float>& mix, std::vector<juce::AudioBuffer<float>>& stems,
-                                    const std::atomic<bool>* cancel, const Progress& progress)
+juce::Result StemPipeline::checkMembers() const
 {
-    const auto isCancelled = [cancel] { return cancel != nullptr && cancel->load(); };
-    stems.clear();
-
-    // Check everything before any work.
     if (members.empty())
         return juce::Result::fail("The stem pipeline has no models.");
     const double rate = getSampleRate();
@@ -171,8 +166,64 @@ juce::Result StemPipeline::separate(const juce::AudioBuffer<float>& mix, std::ve
         if (!juce::approximatelyEqual(member.separator->getSampleRate(), rate))
             return juce::Result::fail("The stem pipeline's models run at different sample rates.");
     }
+    return juce::Result::ok();
+}
+
+juce::Result StemPipeline::separate(const juce::AudioBuffer<float>& mix, std::vector<juce::AudioBuffer<float>>& stems,
+                                    const std::atomic<bool>* cancel, const Progress& progress)
+{
+    stems.clear();
+
+    // Check everything before any work.
+    if (const auto checked = checkMembers(); checked.failed())
+        return checked;
     if (mix.getNumChannels() != 2)
         return juce::Result::fail("Stem separation needs a two-channel mix.");
+
+    const int numSamples = mix.getNumSamples();
+    std::vector<juce::AudioBuffer<float>> result(outputs.size(), juce::AudioBuffer<float>(2, numSamples));
+    int readPosition = 0, writePosition = 0;
+    const auto readMix = [&mix, &readPosition, numSamples](juce::AudioBuffer<float>& dest, int destStart, int count)
+    {
+        const auto available = juce::jlimit(0, count, numSamples - readPosition);
+        for (int channel = 0; channel < 2; ++channel)
+        {
+            if (available > 0)
+                dest.copyFrom(channel, destStart, mix, channel, readPosition, available);
+            if (available < count)
+                dest.clear(channel, destStart + available, count - available);
+        }
+        readPosition += available;
+        return juce::Result::ok();
+    };
+    const auto writeStems =
+        [&result, &writePosition, numSamples](const std::vector<juce::AudioBuffer<float>>& blocks, int start, int count)
+    {
+        if (count > numSamples - writePosition || blocks.size() != result.size())
+            return juce::Result::fail("The stem pipeline produced the wrong amount of audio.");
+        for (size_t s = 0; s < result.size(); ++s)
+            for (int channel = 0; channel < 2; ++channel)
+                result[s].copyFrom(channel, writePosition, blocks[s], channel, start, count);
+        writePosition += count;
+        return juce::Result::ok();
+    };
+
+    if (const auto ran = separateStream(numSamples, readMix, writeStems, cancel, progress); ran.failed())
+        return ran;
+    stems = std::move(result);
+    return juce::Result::ok();
+}
+
+juce::Result StemPipeline::separateStream(int numSamples, const MixReader& readMix, const StemWriter& writeStems,
+                                          const std::atomic<bool>* cancel, const Progress& progress)
+{
+    const auto isCancelled = [cancel] { return cancel != nullptr && cancel->load(); };
+
+    // Check everything before any work.
+    if (const auto checked = checkMembers(); checked.failed())
+        return checked;
+    if (numSamples < 0 || !readMix || !writeStems)
+        return juce::Result::fail("The separation was set up wrongly.");
 
     // The stems the members' passes are accumulated into: every wanted stem a member produces, plus
     // the vocals when the instrumental is derived from them.
@@ -190,7 +241,14 @@ juce::Result StemPipeline::separate(const juce::AudioBuffer<float>& mix, std::ve
     if (deriveInstrumental && !contains(accumulated, Stem::vocals))
         accumulated.push_back(Stem::vocals);
 
-    const int numSamples = mix.getNumSamples();
+    // Every pass needs the mix, so it is read once and kept, with the accumulated stems. The passes'
+    // own outputs stream straight into `sums`, and the results stream out in blocks.
+    juce::AudioBuffer<float> mix(2, numSamples);
+    mix.clear();
+    if (numSamples > 0)
+        if (const auto loaded = readMix(mix, 0, numSamples); loaded.failed())
+            return loaded;
+
     std::vector<juce::AudioBuffer<float>> sums(accumulated.size());
     for (auto& sum : sums)
     {
@@ -199,16 +257,15 @@ juce::Result StemPipeline::separate(const juce::AudioBuffer<float>& mix, std::ve
     }
     std::vector<double> totalWeights(accumulated.size(), 0.0);
 
-    // Pass by pass, straight into `sums`. `transformed` is the one temporary copy of the mix.
+    // Pass by pass, straight into `sums`. A transformed pass reads the mix through its transform.
     const int numPasses = getNumPasses();
     int passIndex = 0;
-    juce::AudioBuffer<float> transformed;
-    std::vector<juce::AudioBuffer<float>> passStems;
 
     for (const auto& member : members)
     {
         const auto produced = member.separator->getStems();
         const int memberPasses = member.testTimeAugmentation ? 3 : 1;
+        const double passShare = 1.0 / static_cast<double>(memberPasses);
 
         for (int p = 0; p < memberPasses; ++p)
         {
@@ -216,21 +273,67 @@ juce::Result StemPipeline::separate(const juce::AudioBuffer<float>& mix, std::ve
                 return core::Job::cancelledResult();
 
             const auto pass = static_cast<Pass>(p);
-            const juce::AudioBuffer<float>* input = &mix;
-            if (pass != Pass::original)
+            int readPosition = 0, writePosition = 0;
+
+            const auto readPass =
+                [&mix, &readPosition, numSamples, pass](juce::AudioBuffer<float>& dest, int destStart, int count)
             {
-                transformed.setSize(2, numSamples, false, false, true);
+                const auto available = juce::jlimit(0, count, numSamples - readPosition);
                 for (int channel = 0; channel < 2; ++channel)
                 {
-                    if (pass == Pass::inverted)
-                        juce::FloatVectorOperations::negate(transformed.getWritePointer(channel),
-                                                            mix.getReadPointer(channel), numSamples);
-                    else
-                        juce::FloatVectorOperations::copy(transformed.getWritePointer(channel),
-                                                          mix.getReadPointer(1 - channel), numSamples);
+                    auto* out = dest.getWritePointer(channel) + destStart;
+                    if (available > 0)
+                    {
+                        if (pass == Pass::inverted)
+                            juce::FloatVectorOperations::negate(out, mix.getReadPointer(channel) + readPosition,
+                                                                available);
+                        else
+                            juce::FloatVectorOperations::copy(
+                                out, mix.getReadPointer(pass == Pass::swapped ? 1 - channel : channel) + readPosition,
+                                available);
+                    }
+                    if (available < count)
+                        juce::FloatVectorOperations::clear(out + available, count - available);
                 }
-                input = &transformed;
-            }
+                readPosition += available;
+                return juce::Result::ok();
+            };
+
+            const auto writePass = [&](const std::vector<juce::AudioBuffer<float>>& passStems, int start,
+                                       int count) -> juce::Result
+            {
+                if (passStems.size() != produced.size())
+                    return juce::Result::fail("A separation model returned the wrong number of stems.");
+                if (count <= 0)
+                    return juce::Result::ok();
+                if (count > numSamples - writePosition)
+                    return juce::Result::fail("A separation model returned a stem of the wrong length.");
+
+                for (size_t s = 0; s < produced.size(); ++s)
+                {
+                    const auto stem = produced[s];
+                    const float weight = member.getWeight(stem);
+                    if (weight <= 0.0f || !contains(accumulated, stem))
+                        continue;
+
+                    const auto& out = passStems[s];
+                    if (out.getNumChannels() != 2 || start < 0 || start + count > out.getNumSamples())
+                        return juce::Result::fail("A separation model returned a stem of the wrong length.");
+
+                    const auto index = indexOf(accumulated, stem);
+                    const auto gain = static_cast<float>(static_cast<double>(weight) * passShare *
+                                                         (pass == Pass::inverted ? -1.0 : 1.0));
+                    for (int channel = 0; channel < 2; ++channel)
+                    {
+                        const int from = pass == Pass::swapped ? 1 - channel : channel;
+                        juce::FloatVectorOperations::addWithMultiply(sums[index].getWritePointer(channel) +
+                                                                         writePosition,
+                                                                     out.getReadPointer(from) + start, gain, count);
+                    }
+                }
+                writePosition += count;
+                return juce::Result::ok();
+            };
 
             const int firstPass = passIndex;
             Progress passProgress;
@@ -241,41 +344,23 @@ juce::Result StemPipeline::separate(const juce::AudioBuffer<float>& mix, std::ve
                              static_cast<double>(numPasses));
                 };
 
-            passStems.clear();
-            if (const auto ran = member.separator->separate(*input, passStems, cancel, passProgress); ran.failed())
+            if (const auto ran =
+                    member.separator->separateStream(numSamples, readPass, writePass, cancel, passProgress);
+                ran.failed())
                 return isCancelled() ? core::Job::cancelledResult() : ran;
-            if (passStems.size() != produced.size())
-                return juce::Result::fail("A separation model returned the wrong number of stems.");
+            if (writePosition != numSamples)
+                return juce::Result::fail("A separation model returned a stem of the wrong length.");
 
-            const double passShare = 1.0 / static_cast<double>(memberPasses);
-            for (size_t s = 0; s < produced.size(); ++s)
+            for (const auto stem : produced)
             {
-                const auto stem = produced[s];
                 const float weight = member.getWeight(stem);
-                if (weight <= 0.0f || !contains(accumulated, stem))
-                    continue;
-
-                const auto& out = passStems[s];
-                if (out.getNumChannels() != 2 || out.getNumSamples() != numSamples)
-                    return juce::Result::fail("A separation model returned a stem of the wrong length.");
-
-                const auto index = indexOf(accumulated, stem);
-                const auto gain =
-                    static_cast<float>(static_cast<double>(weight) * passShare * (pass == Pass::inverted ? -1.0 : 1.0));
-                for (int channel = 0; channel < 2; ++channel)
-                {
-                    const int from = pass == Pass::swapped ? 1 - channel : channel;
-                    juce::FloatVectorOperations::addWithMultiply(sums[index].getWritePointer(channel),
-                                                                 out.getReadPointer(from), gain, numSamples);
-                }
-                totalWeights[index] += static_cast<double>(weight) * passShare;
+                if (weight > 0.0f && contains(accumulated, stem))
+                    totalWeights[indexOf(accumulated, stem)] += static_cast<double>(weight) * passShare;
             }
 
             ++passIndex;
         }
     }
-    passStems.clear();
-    transformed.setSize(0, 0);
 
     if (isCancelled())
         return core::Job::cancelledResult();
@@ -285,28 +370,12 @@ juce::Result StemPipeline::separate(const juce::AudioBuffer<float>& mix, std::ve
         if (totalWeights[i] > 0.0 && !juce::approximatelyEqual(totalWeights[i], 1.0))
             sums[i].applyGain(static_cast<float>(1.0 / totalWeights[i]));
 
-    // Derived instrumental: mix - vocals.
-    juce::AudioBuffer<float> derived;
-    if (deriveInstrumental)
-    {
-        const auto& vocals = sums[indexOf(accumulated, Stem::vocals)];
-        derived.setSize(2, numSamples);
-        for (int channel = 0; channel < 2; ++channel)
-            juce::FloatVectorOperations::subtract(derived.getWritePointer(channel), mix.getReadPointer(channel),
-                                                  vocals.getReadPointer(channel), numSamples);
-    }
-
-    stems.resize(outputs.size());
-    for (size_t o = 0; o < outputs.size(); ++o)
-        stems[o] = outputs[o] == Stem::instrumental && deriveInstrumental
-                       ? std::move(derived)
-                       : std::move(sums[indexOf(accumulated, outputs[o])]);
-
-    // Null sum over each full set the outputs hold.
+    // The null-sum sets the outputs hold: {vocals, instrumental} with the residual in the
+    // instrumental, and {vocals, drums, bass, (guitar, piano,) other} with it in other.
+    std::vector<std::pair<std::vector<size_t>, size_t>> nullSets;
     if (contains(outputs, Stem::vocals) && contains(outputs, Stem::instrumental))
-        addResidual(mix, stems, {indexOf(outputs, Stem::vocals), indexOf(outputs, Stem::instrumental)},
-                    indexOf(outputs, Stem::instrumental));
-
+        nullSets.push_back({{indexOf(outputs, Stem::vocals), indexOf(outputs, Stem::instrumental)},
+                            indexOf(outputs, Stem::instrumental)});
     if (contains(outputs, Stem::vocals) && contains(outputs, Stem::drums) && contains(outputs, Stem::bass) &&
         contains(outputs, Stem::other))
     {
@@ -314,7 +383,37 @@ juce::Result StemPipeline::separate(const juce::AudioBuffer<float>& mix, std::ve
         for (const auto stem : {Stem::vocals, Stem::drums, Stem::bass, Stem::guitar, Stem::piano, Stem::other})
             if (contains(outputs, stem))
                 set.push_back(indexOf(outputs, stem));
-        addResidual(mix, stems, set, indexOf(outputs, Stem::other));
+        nullSets.push_back({set, indexOf(outputs, Stem::other)});
+    }
+
+    // Out in blocks: the averaged stems, the derived instrumental (mix - vocals) and the null sums.
+    constexpr int blockSize = 65536;
+    std::vector<juce::AudioBuffer<float>> blocks(outputs.size(),
+                                                 juce::AudioBuffer<float>(2, juce::jmin(blockSize, numSamples)));
+    for (int start = 0; start < numSamples; start += blockSize)
+    {
+        if (isCancelled())
+            return core::Job::cancelledResult();
+
+        const int count = juce::jmin(blockSize, numSamples - start);
+        for (size_t o = 0; o < outputs.size(); ++o)
+            for (int channel = 0; channel < 2; ++channel)
+            {
+                auto* out = blocks[o].getWritePointer(channel);
+                if (outputs[o] == Stem::instrumental && deriveInstrumental)
+                    juce::FloatVectorOperations::subtract(
+                        out, mix.getReadPointer(channel) + start,
+                        sums[indexOf(accumulated, Stem::vocals)].getReadPointer(channel) + start, count);
+                else
+                    juce::FloatVectorOperations::copy(
+                        out, sums[indexOf(accumulated, outputs[o])].getReadPointer(channel) + start, count);
+            }
+
+        for (const auto& [set, target] : nullSets)
+            addResidual(mix, start, blocks, set, target, count);
+
+        if (const auto written = writeStems(blocks, 0, count); written.failed())
+            return written;
     }
 
     if (progress)
