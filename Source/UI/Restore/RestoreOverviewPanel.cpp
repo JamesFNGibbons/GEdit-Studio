@@ -31,7 +31,7 @@ namespace gedit::ui
 
 namespace
 {
-constexpr int titleHeight = 34, subtitleHeight = 20, gap = 14, buttonWidth = 120, statusHeight = 18;
+constexpr int titleHeight = 34, subtitleHeight = 20, gap = 14, buttonWidth = 120;
 constexpr int scoreWidth = 120, stateWidth = 130;
 } // namespace
 
