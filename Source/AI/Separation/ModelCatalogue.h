@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -78,16 +78,28 @@ struct ModelCatalogue
         are fallbacks: the model's own metadata overrides them when it is loaded. */
     static std::optional<RoFormerParameters> getRoFormerParameters(const juce::String& modelId);
 
-    /** Creates the separator for `model` from its file's bytes (MDX-Net or RoFormer, by id). Returns
-        nullptr and sets `*error` (if given) when the model can't be loaded or isn't one the catalogue
-        knows how to run. Worker thread. */
+    /** How the model with id `modelId` should run. The RoFormers (hundreds of MB of fp16 weights) run
+        on the CPU with InferenceOptions::forLargeCpuModel(): Core ML's compile of the 351 MB
+        BS-RoFormer SW graph took minutes and gigabytes. Anything else (Kim_Vocal_2) gets the
+        defaults: Core ML with a CPU fallback. Any thread. */
+    static InferenceOptions getInferenceOptions(const juce::String& modelId);
+
+    /** The sample rate and stems a separator for `model` would have, from the catalogue's settings
+        (getRoFormerParameters() / getMdxParameters()) without loading it. Fails if the catalogue
+        can't run `model`. Any thread. */
+    static juce::Result describeModel(const ModelInfo& model, double& sampleRate, std::vector<Stem>& stems);
+
+    /** Creates the separator for `model` from its file's bytes (MDX-Net or RoFormer, by id), with
+        `options`, or getInferenceOptions(model.id) when none are given. Returns nullptr and sets
+        `*error` (if given) when the model can't be loaded or isn't one the catalogue knows how to
+        run. Worker thread. */
     static std::unique_ptr<Separator> createSeparator(const ModelInfo& model, const juce::MemoryBlock& bytes,
-                                                      const InferenceOptions& options = {},
+                                                      const std::optional<InferenceOptions>& options = std::nullopt,
                                                       juce::Result* error = nullptr);
 
     /** createSeparator() reading the model's file from `store`. Worker thread. */
     static std::unique_ptr<Separator> createSeparator(const ModelInfo& model, const io::ModelStore& store,
-                                                      const InferenceOptions& options = {},
+                                                      const std::optional<InferenceOptions>& options = std::nullopt,
                                                       juce::Result* error = nullptr);
 
     /** BS-RoFormer SW: bass, drums, other, vocals, guitar, piano (Unblend ONNX, fp16, 351 MB). */

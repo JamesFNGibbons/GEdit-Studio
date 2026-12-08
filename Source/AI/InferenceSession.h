@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -62,9 +62,34 @@ struct InferenceOptions
         the CPU (true), or run the whole model on the CPU (false). */
     bool allowPartialOffload = true;
 
-    /** Threads for the CPU parts of the model; 0 lets ONNX Runtime choose (one per core). */
+    /** Threads for the CPU parts of the model (intra-op); 0 lets ONNX Runtime choose (one per core). */
     int cpuThreads = 0;
+
+    /** Threads for running independent operators side by side (inter-op); 0 lets ONNX Runtime
+        choose. */
+    int interOpThreads = 0;
+
+    /** Use ONNX Runtime's CPU memory arena (true, the default: fast, but it grows to the largest
+        working set and never gives memory back) or plain allocations (false: freed as soon as each
+        operator is done with them). */
+    bool useCpuMemoryArena = true;
+
+    /** Allocate the model's weights (initializers) with the device allocator instead of the arena,
+        so a large model's weights aren't rounded up into arena blocks
+        ("session.use_device_allocator_for_initializers"). */
+    bool useDeviceAllocatorForInitializers = false;
+
+    /** For a large model (hundreds of MB, like the fp16 RoFormers): Core ML's compile of such a graph
+        can take minutes and gigabytes, so it runs on the CPU, with getRecommendedCpuThreads()
+        intra-op threads, one inter-op thread, no CPU memory arena, the device allocator for its
+        weights and every graph optimisation. */
+    static InferenceOptions forLargeCpuModel();
 };
+
+/** Intra-op threads for heavy CPU inference: the performance cores less one (left for the UI and
+    audio), clamped to 1..6. On macOS the performance cores are sysctl hw.perflevel0.physicalcpu
+    (falling back to hw.physicalcpu); elsewhere the physical core count. Any thread. */
+int getRecommendedCpuThreads();
 
 /** A float32 input tensor that the caller owns; it is passed to the model without being copied and
     must stay valid until InferenceSession::run() returns. `data.size()` must equal the product of

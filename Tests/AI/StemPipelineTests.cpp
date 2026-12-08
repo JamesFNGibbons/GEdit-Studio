@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -99,6 +99,67 @@ public:
     int cancelOnCall = 0; // > 0: set *cancelFlag on this call
     std::atomic<bool>* cancelFlag = nullptr;
 };
+
+/** A fake model that logs "run <name>" for every pass and "destroy <name>" when it is destroyed:
+    vocals and instrumental, each half the mix. */
+class LoggedSeparator final : public Separator
+{
+public:
+    LoggedSeparator(juce::String nameToUse, juce::StringArray& eventsToUse)
+        : name(std::move(nameToUse)),
+          events(eventsToUse)
+    {
+    }
+    ~LoggedSeparator() override { events.add("destroy " + name); }
+
+    juce::String getModelId() const override { return name; }
+    double getSampleRate() const override { return 44100.0; }
+    std::vector<Stem> getStems() const override { return {Stem::vocals, Stem::instrumental}; }
+    juce::String getProviderDescription() const override { return "Test"; }
+
+    juce::Result separate(const juce::AudioBuffer<float>& mix, std::vector<juce::AudioBuffer<float>>& stems,
+                          const std::atomic<bool>*, const Progress&) override
+    {
+        events.add("run " + name);
+        stems.clear();
+        for (int s = 0; s < 2; ++s)
+        {
+            juce::AudioBuffer<float> out;
+            out.makeCopyOf(mix);
+            out.applyGain(0.5f);
+            stems.push_back(std::move(out));
+        }
+        return juce::Result::ok();
+    }
+
+private:
+    juce::String name;
+    juce::StringArray& events;
+};
+
+/** A member whose separator is made by a factory that logs "create <name>" (or fails, with
+    `fail`). It declares vocals and instrumental at 44.1 kHz unless `declaredStems` is given. */
+StemPipeline::Member makeFactoryMember(const juce::String& name, bool tta, juce::StringArray& events, bool fail = false,
+                                       std::vector<Stem> declaredStems = {Stem::vocals, Stem::instrumental})
+{
+    StemPipeline::Member member;
+    member.factory = [name, &events, fail](juce::Result& error) -> std::unique_ptr<Separator>
+    {
+        events.add("create " + name);
+        if (fail)
+        {
+            error = juce::Result::fail("No " + name + ".");
+            return nullptr;
+        }
+        return std::make_unique<LoggedSeparator>(name, events);
+    };
+    member.modelId = name;
+    member.sampleRate = 44100.0;
+    member.stems = std::move(declaredStems);
+    member.providerDescription = "Test";
+    member.testTimeAugmentation = tta;
+    return member;
+}
 
 juce::AudioBuffer<float> makeNoise(int length, juce::int64 seed)
 {
@@ -279,6 +340,58 @@ public:
             StemPipeline cancelled(std::move(more));
             expect(core::Job::isCancelledResult(cancelled.separate(mix, stems, &cancel, {})));
             expectEquals(idle->calls, 0);
+        }
+
+        beginTest("Factory members are created just before their passes and destroyed before the next");
+        {
+            juce::StringArray events;
+            std::vector<StemPipeline::Member> members;
+            members.push_back(makeFactoryMember("A", false, events));
+            members.push_back(makeFactoryMember("B", true, events));
+            StemPipeline pipeline(std::move(members));
+
+            // Everything is known from the declarations; nothing is created yet.
+            expect(events.isEmpty());
+            expect(pipeline.getStems() == std::vector<Stem>{Stem::vocals, Stem::instrumental});
+            expectWithinAbsoluteError(pipeline.getSampleRate(), 44100.0, 1.0e-9);
+            expectEquals(pipeline.getModelId(), juce::String("pipeline[A,B+tta]"));
+            expectEquals(pipeline.getProviderDescription(), juce::String("Test"));
+            expectEquals(pipeline.getNumPasses(), 4);
+
+            std::vector<juce::AudioBuffer<float>> stems;
+            expect(pipeline.separate(mix, stems, nullptr, {}).wasOk());
+            expectEquals(events.joinIntoString(", "),
+                         juce::String("create A, run A, destroy A, create B, run B, run B, run B, destroy B"));
+            expectEquals(static_cast<int>(stems.size()), 2);
+            if (stems.size() == 2)
+            {
+                expect(maxDifference(stems[0], scaled(mix, 0.5f)) < 1.0e-5);
+                expect(sumError(mix, stems) < 1.0e-5);
+            }
+        }
+
+        beginTest("A factory member that fails, or isn't what it declared, stops the pipeline cleanly");
+        {
+            juce::StringArray events;
+            std::vector<StemPipeline::Member> members;
+            members.push_back(makeFactoryMember("A", false, events));
+            members.push_back(makeFactoryMember("B", false, events, true));
+            members.push_back(makeFactoryMember("C", false, events));
+            StemPipeline failing(std::move(members));
+
+            std::vector<juce::AudioBuffer<float>> stems;
+            const auto result = failing.separate(mix, stems, nullptr, {});
+            expect(result.failed());
+            expectEquals(result.getErrorMessage(), juce::String("No B."));
+            expect(stems.empty());
+            expectEquals(events.joinIntoString(", "), juce::String("create A, run A, destroy A, create B"));
+
+            events.clear();
+            std::vector<StemPipeline::Member> mismatched;
+            mismatched.push_back(makeFactoryMember("D", false, events, false, {Stem::vocals}));
+            StemPipeline wrong(std::move(mismatched), {Stem::vocals});
+            expect(wrong.separate(mix, stems, nullptr, {}).failed());
+            expectEquals(events.joinIntoString(", "), juce::String("create D, destroy D"));
         }
     }
 

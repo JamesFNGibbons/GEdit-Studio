@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -86,6 +86,26 @@ float StemPipeline::Member::getWeight(Stem stem) const
     return 1.0f;
 }
 
+juce::String StemPipeline::Member::getModelId() const
+{
+    return separator != nullptr ? separator->getModelId() : modelId;
+}
+
+double StemPipeline::Member::getSampleRate() const
+{
+    return separator != nullptr ? separator->getSampleRate() : sampleRate;
+}
+
+std::vector<Stem> StemPipeline::Member::getStems() const
+{
+    return separator != nullptr ? separator->getStems() : stems;
+}
+
+juce::String StemPipeline::Member::getProviderDescription() const
+{
+    return separator != nullptr ? separator->getProviderDescription() : providerDescription;
+}
+
 StemPipeline::StemPipeline(std::vector<Member> pipelineMembers, std::vector<Stem> wantedStems,
                            juce::String pipelineModelId)
     : members(std::move(pipelineMembers)),
@@ -97,8 +117,8 @@ StemPipeline::StemPipeline(std::vector<Member> pipelineMembers, std::vector<Stem
 
     if (outputs.empty())
         for (const auto& member : members)
-            if (member.separator != nullptr)
-                for (const auto stem : member.separator->getStems())
+            if (!member.isEmpty())
+                for (const auto stem : member.getStems())
                     if (!contains(outputs, stem))
                         outputs.push_back(stem);
 
@@ -107,9 +127,9 @@ StemPipeline::StemPipeline(std::vector<Member> pipelineMembers, std::vector<Stem
         juce::StringArray parts;
         for (const auto& member : members)
         {
-            if (member.separator == nullptr)
+            if (member.isEmpty())
                 continue;
-            auto part = member.separator->getModelId();
+            auto part = member.getModelId();
             if (member.testTimeAugmentation)
                 part << "+tta";
             for (const auto& [stem, weight] : member.weights)
@@ -123,16 +143,16 @@ StemPipeline::StemPipeline(std::vector<Member> pipelineMembers, std::vector<Stem
 double StemPipeline::getSampleRate() const
 {
     for (const auto& member : members)
-        if (member.separator != nullptr)
-            return member.separator->getSampleRate();
+        if (!member.isEmpty())
+            return member.getSampleRate();
     return 44100.0;
 }
 
 juce::String StemPipeline::getProviderDescription() const
 {
     for (const auto& member : members)
-        if (member.separator != nullptr)
-            return member.separator->getProviderDescription();
+        if (!member.isEmpty())
+            return member.getProviderDescription();
     return "None";
 }
 
@@ -140,7 +160,7 @@ int StemPipeline::getNumPasses() const
 {
     int passes = 0;
     for (const auto& member : members)
-        if (member.separator != nullptr)
+        if (!member.isEmpty())
             passes += member.testTimeAugmentation ? 3 : 1;
     return passes;
 }
@@ -148,8 +168,7 @@ int StemPipeline::getNumPasses() const
 bool StemPipeline::isProduced(Stem stem) const
 {
     for (const auto& member : members)
-        if (member.separator != nullptr && member.getWeight(stem) > 0.0f &&
-            contains(member.separator->getStems(), stem))
+        if (!member.isEmpty() && member.getWeight(stem) > 0.0f && contains(member.getStems(), stem))
             return true;
     return false;
 }
@@ -161,9 +180,9 @@ juce::Result StemPipeline::checkMembers() const
     const double rate = getSampleRate();
     for (const auto& member : members)
     {
-        if (member.separator == nullptr)
+        if (member.isEmpty())
             return juce::Result::fail("The stem pipeline has an empty model slot.");
-        if (!juce::approximatelyEqual(member.separator->getSampleRate(), rate))
+        if (!juce::approximatelyEqual(member.getSampleRate(), rate))
             return juce::Result::fail("The stem pipeline's models run at different sample rates.");
     }
     return juce::Result::ok();
@@ -263,7 +282,33 @@ juce::Result StemPipeline::separateStream(int numSamples, const MixReader& readM
 
     for (const auto& member : members)
     {
-        const auto produced = member.separator->getStems();
+        if (isCancelled())
+            return core::Job::cancelledResult();
+
+        // A factory member is created now, just before its passes, and `loaded` destroys it at the
+        // end of this iteration, before the next member is created: one model in memory at a time.
+        std::unique_ptr<Separator> loaded;
+        Separator* separator = member.separator.get();
+        if (separator == nullptr)
+        {
+            auto created = juce::Result::ok();
+            loaded = member.factory(created);
+            if (loaded == nullptr)
+            {
+                if (isCancelled())
+                    return core::Job::cancelledResult();
+                return created.failed()
+                           ? created
+                           : juce::Result::fail("The " + member.modelId + " separation model couldn't be loaded.");
+            }
+            if (!juce::approximatelyEqual(loaded->getSampleRate(), member.sampleRate) ||
+                loaded->getStems() != member.stems)
+                return juce::Result::fail("The " + member.modelId +
+                                          " separation model doesn't have the sample rate or stems expected of it.");
+            separator = loaded.get();
+        }
+
+        const auto produced = separator->getStems();
         const int memberPasses = member.testTimeAugmentation ? 3 : 1;
         const double passShare = 1.0 / static_cast<double>(memberPasses);
 
@@ -344,8 +389,7 @@ juce::Result StemPipeline::separateStream(int numSamples, const MixReader& readM
                              static_cast<double>(numPasses));
                 };
 
-            if (const auto ran =
-                    member.separator->separateStream(numSamples, readPass, writePass, cancel, passProgress);
+            if (const auto ran = separator->separateStream(numSamples, readPass, writePass, cancel, passProgress);
                 ran.failed())
                 return isCancelled() ? core::Job::cancelledResult() : ran;
             if (writePosition != numSamples)

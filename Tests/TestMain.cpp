@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -21,6 +21,7 @@
  */
 
 #include "Bench/BenchResults.h"
+#include "Core/MemoryGuard.h"
 
 #include <juce_events/juce_events.h>
 
@@ -47,6 +48,10 @@ int main(int argc, char* argv[])
 
     // Message manager for components that post async messages (e.g. ChangeBroadcaster); torn down cleanly.
     juce::ScopedJuceInitialiser_GUI juce;
+
+    // Results mustn't depend on how much memory the machine has free; the guard's own tests turn it
+    // back on with an injected probe (core::MemoryGuard::ScopedOverride).
+    gedit::core::MemoryGuard::setEnabled(false);
 
     ConsoleTestRunner runner;
     runner.setAssertOnFailure(false);
