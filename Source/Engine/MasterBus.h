@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "Core/Concurrency/SampleRing.h"
 #include "DSP/Mastering/LoudnessMeter.h"
 #include "Engine/ArrangementRenderer.h"
 
@@ -97,6 +98,36 @@ public:
     /** Readings at or below this are silence (the EBU R128 absolute gate). */
     static constexpr float silentLufs = -70.0f;
 
+    // --- the spectrum tap and per-device gain reduction (the Master tab) ---------------------------
+    /** Where the spectrum tap listens: the mix going into the master chain, or the chain's output
+        (before the A/B switch, so it always shows the mastered signal). */
+    enum class TapPoint
+    {
+        preChain,
+        postChain
+    };
+    /** Samples each tap keeps (mono), enough for a 4096-point analyser with room for big blocks. */
+    static constexpr int tapCapacity = 16384;
+    /** Devices whose gain reduction is reported one by one (the first this many in the chain). */
+    static constexpr int maxMeteredDevices = 16;
+
+    /** Start or stop copying samples into the spectrum taps (off by default, so the audio thread does
+        no extra work unless an analyser is showing). Any thread. */
+    void setSpectrumTapEnabled(bool enabled) noexcept { tapEnabled.store(enabled); }
+    bool isSpectrumTapEnabled() const noexcept { return tapEnabled.load(); }
+
+    /** Copies the newest `numSamples` (mono) samples of a tap into `destination`, oldest first. False if
+        there aren't enough yet or the copy was overwritten while it was taken (try again on the next
+        frame). Lock-free. Any thread except the audio thread. */
+    bool readSpectrumTap(TapPoint point, float* destination, int numSamples) const noexcept;
+
+    /** The sample rate the bus was last prepared for. Any thread. */
+    double getSampleRate() const noexcept { return preparedSampleRate.load(); }
+
+    /** The gain reduction of the master device in slot `slotIndex` (dB, 0 or negative) at the last
+        block. Any thread. */
+    float getDeviceGainReductionDb(int slotIndex) const noexcept;
+
 private:
     using AtomicReading = std::array<std::atomic<float>, 6>;
     static void store(AtomicReading&, const dsp::LoudnessMeter::Reading&) noexcept;
@@ -112,6 +143,14 @@ private:
     AtomicReading masteredReading{}, originalReading{};
     std::atomic<float> gainReduction{0.0f}, levelMatchDb{0.0f};
     std::atomic<bool> levelMatch{true}, resetRequested{false};
+
+    void tapSamples(core::SampleRing& ring, const juce::AudioBuffer<float>& buffer, int numSamples) noexcept;
+    void storeDeviceGainReduction() noexcept;
+
+    core::SampleRing preTap{tapCapacity}, postTap{tapCapacity};
+    std::atomic<bool> tapEnabled{false};
+    std::atomic<double> preparedSampleRate{48000.0};
+    std::array<std::atomic<float>, maxMeteredDevices> deviceGainReduction{};
 };
 
 } // namespace gedit::engine

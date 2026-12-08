@@ -147,6 +147,16 @@ public:
     /** Level-match the master A/B comparison (on by default; see MasterBus). Any thread. */
     void setLevelMatchEnabled(bool enabled) noexcept;
     bool isLevelMatchEnabled() const noexcept;
+    /** Copy master samples into the spectrum taps (only while an analyser shows them). Any thread. */
+    void setMasterSpectrumTapEnabled(bool enabled) noexcept;
+    /** The newest `numSamples` mono samples going into (preChain) or coming out of (postChain) the
+        master devices; false if not available this time (see MasterBus::readSpectrumTap). Any thread
+        except the audio thread. */
+    bool readMasterSpectrum(MasterBus::TapPoint point, float* destination, int numSamples) const noexcept;
+    /** The sample rate the master bus runs at. Any thread. */
+    double getMasterSampleRate() const noexcept;
+    /** The gain reduction of the master device in slot `slotIndex` (dB, 0 or negative). Any thread. */
+    float getMasterDeviceGainReductionDb(int slotIndex) const noexcept;
     /** Audio callback CPU load, 0..1. */
     double getCpuUsage() const;
 

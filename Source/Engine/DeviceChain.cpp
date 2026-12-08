@@ -218,4 +218,14 @@ float DeviceChain::getGainReductionDb() const noexcept
     return total;
 }
 
+float DeviceChain::getGainReductionDb(int slotIndex) const noexcept
+{
+    if (slotIndex < 0 || static_cast<size_t>(slotIndex) >= effectIndexOfSlot.size())
+        return 0.0f;
+    const auto index = effectIndexOfSlot[static_cast<size_t>(slotIndex)];
+    if (index < 0 || index >= chain.size() || chain.isBypassed(index))
+        return 0.0f;
+    return juce::jmin(0.0f, chain.getEffect(index).getGainReductionDb());
+}
+
 } // namespace gedit::engine
