@@ -268,6 +268,10 @@ private:
     void restoreTrack(const juce::Uuid& trackId, const dsp::RestorationSettings& settings,
                       std::function<void(bool)> onDone = {});
     void cancelRestore();
+    /** A restore ended: the view and status say so (`message`), and its onDone hears `swapped`. */
+    void finishRestore(bool swapped, const juce::String& message, bool isError);
+    /** The preview no longer matches the settings (or track): stop it and drop it. */
+    void dropRestorePreview();
     /** Play the restored (true) or original version of `trackId`'s audio. */
     void useRestoredVersion(const juce::Uuid& trackId, bool restored);
     /** The Restore section's batches: analyse every unanalysed track, or restore every track in Auto. */
@@ -445,7 +449,8 @@ private:
     /** The A/B preview rendering (0: none), what it rendered, and the switch its auditions share. */
     core::JobQueue::JobId restorePreviewJob = 0;
     std::shared_ptr<const engine::RestorePreviewAudio> restorePreview;
-    engine::RestoreAudition::Switch restoreSwitch = engine::RestoreAudition::makeSwitch(engine::RestoreVersion::restored);
+    engine::RestoreAudition::Switch restoreSwitch =
+        engine::RestoreAudition::makeSwitch(engine::RestoreVersion::restored);
     /** The preview player's serial while it plays a restore audition; 0: none. */
     juce::uint32 restoreAuditionSerial = 0;
     /** Tracks still to do in a Restore All, and whether the batch only analyses. */

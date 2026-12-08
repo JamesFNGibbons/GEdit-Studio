@@ -385,10 +385,10 @@ void MainComponent::layoutStudio()
         // Never squeeze the arrangement below its minimum.
         const auto height = juce::jmax(
             0, juce::jmin(wanted, area.getHeight() - ui::ArrangementView::minimumHeight - ui::theme::panelGap * 2));
+        const auto bottom = area.removeFromBottom(height);
         if (mixerVisible)
-            panel.setBounds(area.removeFromBottom(height));
-        else
-            layoutBottomPanel(area.removeFromBottom(height)); // tabs: Clip | Restore
+            panel.setBounds(bottom);
+        layoutBottomPanel(mixerVisible ? juce::Rectangle<int>() : bottom); // tabs: Clip | Restore
         detailDivider->setBounds(area.removeFromBottom(ui::theme::panelGap * 2));
     }
     else
