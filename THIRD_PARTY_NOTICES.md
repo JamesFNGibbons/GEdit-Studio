@@ -75,3 +75,24 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Rubber Band Library
+
+| | |
+|---|---|
+| **Version** | 4.0.0 |
+| **Licence** | GNU General Public License, version 2 or later (GPL-2.0-or-later) |
+| **Website** | <https://breakfastquay.com/rubberband/> |
+| **Source** | <https://breakfastquay.com/files/releases/rubberband-4.0.0.tar.bz2> |
+| **SHA256** | `af050313ee63bc18b35b2e064e5dce05b276aaf6d1aa2b8a82ced1fe2f8028e9` |
+| **Copyright** | Copyright 2007-2024 Particular Programs Ltd. (bundled components under `src/ext` keep their own notices) |
+
+**How it's used:** Rubber Band time-stretches warped clips so they follow the project tempo, and shifts the pitch
+of transposed clips, with optional formant preservation. `cmake/RubberBand.cmake` fetches the official release
+tarball above and compiles its unmodified single-file build (`single/RubberBandSingle.cpp`, with its built-in
+resampler and, on macOS, Apple's vDSP FFT) into a static library, `gedit_rubberband`, which is linked into the app.
+`Source/DSP/Stretch/Stretcher.cpp` is the only GEdit Studio code that calls it.
+
+**Licence compatibility:** Rubber Band is licensed under the GPL version 2 "or (at your option) any later
+version", so it is used under GPL-3.0, which is how it's combined with GEdit Studio. The full GPL text is in the
+`COPYING` file of the Rubber Band source.
