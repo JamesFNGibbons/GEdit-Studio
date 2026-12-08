@@ -1165,8 +1165,8 @@ void ClipLane::showClipMenu(const model::Clip& clip, double beat)
                             case menuSplit:
                             {
                                 // Only this clip's track; focus the right half.
-                                if (const auto* track = self.edit.findTrackOfClip(id))
-                                    for (const auto& right : self.edit.splitAt(beat, {track->id}))
+                                if (const auto* clipTrack = self.edit.findTrackOfClip(id))
+                                    for (const auto& right : self.edit.splitAt(beat, {clipTrack->id}))
                                         self.editorState.selectClip(right);
                                 break;
                             }
