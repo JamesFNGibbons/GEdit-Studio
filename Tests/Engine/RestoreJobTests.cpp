@@ -100,9 +100,11 @@ public:
     {
         beginTest("The cache key is deterministic and follows the settings");
         {
-            const auto data = juce::String("some audio").toUTF8();
+            // Keep the strings alive: toUTF8() points into them.
+            const juce::String text("some audio"), otherText("other audio");
+            const auto data = text.toUTF8();
             const auto hash = io::ContentHash::ofData(data.getAddress(), data.sizeInBytes());
-            const auto otherData = juce::String("other audio").toUTF8();
+            const auto otherData = otherText.toUTF8();
             const auto otherHash = io::ContentHash::ofData(otherData.getAddress(), otherData.sizeInBytes());
 
             const auto key = RestoreJob::getCacheKey(hash, makeSettings(0.5));
