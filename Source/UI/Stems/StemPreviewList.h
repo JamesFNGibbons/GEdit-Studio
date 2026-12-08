@@ -66,6 +66,10 @@ public:
         (empty: none). */
     void setNote(const juce::String& note);
 
+    /** What an empty waveform says once the separation has started but no audio has arrived yet
+        (e.g. Ultra, which only writes its stems when every pass is done). Reset by setPreview(). */
+    void setPendingText(const juce::String& text);
+
     /** Height the list needs for `numStems` rows (and the note line). */
     static int getHeightFor(size_t numStems);
 
@@ -95,7 +99,7 @@ private:
 
     std::shared_ptr<const engine::StemPreview> preview;
     juce::OwnedArray<Row> rows;
-    juce::String note;
+    juce::String note, pendingText;
     juce::Rectangle<int> noteArea;
     bool running = false;
     std::optional<size_t> auditioning; // the row playing, if any

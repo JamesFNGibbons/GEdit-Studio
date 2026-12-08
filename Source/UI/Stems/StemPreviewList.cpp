@@ -179,9 +179,10 @@ public:
         {
             g.setColour(theme::textDim);
             g.setFont(theme::font(theme::stemsHintHeight));
-            const auto waiting = !owner.running ? juce::String("Not separated")
-                                 : started      ? juce::String("Separating...")
-                                                : juce::String("Loading the model...");
+            const auto waiting =
+                !owner.running ? juce::String("Not separated")
+                : started      ? (owner.pendingText.isNotEmpty() ? owner.pendingText : juce::String("Separating..."))
+                               : juce::String("Loading the model...");
             g.drawText(waiting, wave.reduced(8, 0), juce::Justification::centredLeft, true);
         }
 
@@ -290,6 +291,7 @@ void StemPreviewList::setPreview(std::shared_ptr<const engine::StemPreview> newP
     rows.clear();
     preview = std::move(newPreview);
     note = {};
+    pendingText = {};
 
     if (preview != nullptr)
     {
@@ -316,6 +318,13 @@ void StemPreviewList::setNote(const juce::String& newNote)
 {
     note = newNote;
     repaint(noteArea);
+}
+
+void StemPreviewList::setPendingText(const juce::String& text)
+{
+    pendingText = text;
+    for (auto* row : rows)
+        row->repaint();
 }
 
 int StemPreviewList::getHeightFor(size_t numStems)

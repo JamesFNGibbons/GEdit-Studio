@@ -147,6 +147,7 @@ void StemPreview::separationStarted(const std::vector<ai::Stem>& stemsStarted, i
         return;
     }
     jassert(stemsStarted == stems); // the panel's rows are the request's stems, in its order
+    juce::ignoreUnused(stemsStarted);
 
     totalLength = length;
     rate = sampleRate;
