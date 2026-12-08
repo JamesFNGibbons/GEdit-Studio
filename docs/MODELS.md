@@ -16,6 +16,36 @@ Quality figures come from different test sets and are not directly comparable. "
 in a checkpoint's file name (for example `sdr_12.9755`) are the author's own validation set and are only useful for
 comparing checkpoints from the same author.
 
+## Models the app uses today
+
+This is what `ai::ModelCatalogue` (`Source/AI/Separation/ModelCatalogue.cpp`) ships with. The app downloads only the
+models of the quality the user picks, from pinned revisions, and checks every file's size and SHA-256. The ONNX files
+come from [Ryan5453/unblend](https://huggingface.co/Ryan5453/unblend) (fp16 exports); Kim Vocal 2 comes from GitHub.
+Sizes are in decimal units, as the app shows them.
+
+| Model (as shown in the app) | Catalogue id | File | Size | Used by |
+|---|---|---|---|---|
+| HT Demucs (4 stems) | `htdemucs` | `htdemucs_fp16.onnx` | 85 MB | Fast |
+| SCNet XL (4 stems) | `scnet-xl-wide-v5` | `scnet_xl_wide_v5_fp16.onnx` | 115 MB | Balanced (CPU only for now) |
+| BS-RoFormer SW (6 stems) | `bs-roformer-sw` | `bs_roformer_sw_fp16.onnx` | 351 MB | Ultra: drums, bass, other, guitar, piano |
+| BS-RoFormer anvuew (vocals) | `bs-roformer-anvuew` | `bs_roformer_anvuew_fp16.onnx` | 104 MB | Ultra: vocal ensemble (weight 0.5) |
+| Mel-Band RoFormer Kim (vocals) | `melband-roformer-kim` | `melband_roformer_kim_fp16.onnx` | 474 MB | Ultra: vocal ensemble (weight 0.5) |
+| MDX-Net Kim Vocal 2 | `mdx-kim-vocal-2` | `Kim_Vocal_2.onnx` | 67 MB | No tier (kept in the catalogue, not downloaded) |
+
+| Quality | Stems | Download |
+|---|---|---|
+| **Fast** | Vocals, drums, bass, other, plus an instrumental (the mix minus the vocals) | 85 MB |
+| **Balanced** | As Fast | 115 MB |
+| **Ultra** (default) | As Fast, plus guitar and piano. BS-RoFormer SW's own vocals are not used; the vocals and instrumental come from the anvuew + Kim ensemble. Only the models the ticked stems need are run. Test-time augmentation is off for now. | 929 MB |
+
+Every tier installed comes to about 1.1 GB. On Apple Silicon each model runs on the GPU (WebGPU, then Core ML) when an
+on-device check finds it accurate, and on the CPU otherwise.
+
+**This differs from the recommendations below.** The shipped Ultra tier still uses BS-RoFormer SW, which the review
+advises against on provenance grounds, and Fast uses HT Demucs, which the review lists as research-only. For the
+developer preview the models are chosen on quality; licensing is revisited before a public release (issue #38 stays
+open).
+
 ## Summary
 
 - **Explicitly licensed by the people who trained them:** Kim Mel-Band RoFormer (MIT), every anvuew model (GPL-3.0),
