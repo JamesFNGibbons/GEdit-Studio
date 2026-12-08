@@ -113,9 +113,11 @@ void ClickDetector::detect(const float* x, int length, int begin, int end, std::
 
     // A click's core is where both directions agree (flag 3). The forward error smears up to p
     // samples after a click and the backward error up to p before it, and inside a longer click a
-    // click-polluted model may predict part of it; so with extendSingleSided the core grows over
-    // the neighbouring samples either direction flags (at most 2p each side), covering the whole
-    // click instead of its sharpest samples.
+    // click-polluted model may predict part of it; so with extendSingleSided the core grows (at
+    // most 2p each side) over the neighbours that the direction predicting from clean data flags:
+    // before the core the forward error (its past is clean; the backward error there is only the
+    // click's smear), after it the backward error. That covers the whole click without also
+    // replacing the up to p good samples each side that the smear would add.
     const auto firstNew = regions.size();
     int i = 0;
     while (i < count)
@@ -142,7 +144,7 @@ void ClickDetector::detect(const float* x, int length, int begin, int end, std::
             int misses = 0;
             for (int k = first - 1; k >= 0 && core - k <= 2 * p && misses <= 2; --k)
             {
-                if (flag[k] != 0)
+                if ((flag[k] & 1) != 0)
                 {
                     first = k;
                     misses = 0;
@@ -156,7 +158,7 @@ void ClickDetector::detect(const float* x, int length, int begin, int end, std::
             misses = 0;
             for (int k = last + 1; k < count && k - coreEnd <= 2 * p && misses <= 2; ++k)
             {
-                if (flag[k] != 0)
+                if ((flag[k] & 2) != 0)
                 {
                     last = k;
                     misses = 0;
