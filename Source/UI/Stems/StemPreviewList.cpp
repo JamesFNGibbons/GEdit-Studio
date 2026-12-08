@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <vector>
 
 namespace gedit::ui
@@ -118,6 +119,14 @@ public:
     {
         const auto& shown = owner.preview;
         ranges = shown != nullptr ? shown->getReadyRanges(index) : std::vector<engine::StemPreview::Range>{};
+
+        // Final audio replacing a draft (Ultra): every column is read again.
+        const auto latest = shown != nullptr ? shown->getRevision(index) : 0u;
+        if (latest != revision)
+        {
+            revision = latest;
+            std::fill(columnReady.begin(), columnReady.end(), false);
+        }
         updateColumns();
         button.setEnabled(shown != nullptr && shown->getNumSamplesAudible(index) > 0);
         setMouseCursor(button.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
@@ -227,6 +236,22 @@ public:
             g.setColour(theme::stemsPreviewPlayhead);
             g.fillRect(juce::Rectangle<float>(x - 0.5f, bed.getY(), 1.0f, bed.getHeight()));
         }
+
+        // A draft (Ultra's first pass) still showing: say so, and which pass is refining it.
+        const auto tag = getDraftTag();
+        if (tag.isNotEmpty())
+        {
+            const auto tagFont = theme::font(theme::stemsPreviewTagTextHeight);
+            const auto textWidth = juce::GlyphArrangement::getStringWidthInt(tagFont, tag);
+            const auto tagWidth = juce::jmin(wave.getWidth(), textWidth + 2 * theme::stemsPreviewTagPadding);
+            const auto tagArea = juce::Rectangle<int>(wave.getRight() - tagWidth, wave.getY(), tagWidth,
+                                                      juce::jmin(wave.getHeight(), theme::stemsPreviewTagHeight));
+            g.setColour(theme::stemsPreviewTagBack);
+            g.fillRoundedRectangle(tagArea.toFloat(), theme::cornerRadius * 2.0f);
+            g.setColour(theme::textDim);
+            g.setFont(tagFont);
+            g.drawText(tag, tagArea.reduced(theme::stemsPreviewTagPadding, 0), juce::Justification::centred, true);
+        }
     }
 
     void mouseDown(const juce::MouseEvent& e) override
@@ -261,8 +286,24 @@ private:
                 return juce::String(juce::CharPointer_UTF8("Checking the GPU\xe2\x80\xa6"));
             case ai::SeparationPhase::separating: break;
         }
-        return owner.pendingText.isNotEmpty() ? owner.pendingText
-                                              : juce::String(juce::CharPointer_UTF8("Separating\xe2\x80\xa6"));
+        return juce::String(juce::CharPointer_UTF8("Separating\xe2\x80\xa6"));
+    }
+
+    /** "Draft" while a separation of several passes (Ultra) fills this row with its first pass,
+        "Refining (2 of 3)" while the later passes run, and nothing once the final audio has
+        replaced the draft (or for a single model). */
+    juce::String getDraftTag() const
+    {
+        const auto& shown = owner.preview;
+        if (!owner.running || shown == nullptr || !shown->hasStarted() || !shown->isDraft(index))
+            return {};
+        const auto numPasses = shown->getNumPasses();
+        const auto pass = shown->getPass();
+        if (numPasses <= 1)
+            return {};
+        if (pass <= 1)
+            return "Draft";
+        return "Refining (" + juce::String(pass) + " of " + juce::String(numPasses) + ")";
     }
 
     /** Fills in the columns (one min/max per pixel of the waveform) whose peaks have all arrived,
@@ -325,6 +366,8 @@ private:
     std::vector<bool> columnReady;
     int columnsPeaks = 0;
 
+    std::uint32_t revision = 0; // the preview's, as of the columns
+
     JUCE_DECLARE_NON_COPYABLE(Row)
 };
 
@@ -341,7 +384,6 @@ void StemPreviewList::setPreview(std::shared_ptr<const engine::StemPreview> newP
     rows.clear();
     preview = std::move(newPreview);
     note = {};
-    pendingText = {};
 
     if (preview != nullptr)
     {
@@ -368,13 +410,6 @@ void StemPreviewList::setNote(const juce::String& newNote)
 {
     note = newNote;
     repaint(noteArea);
-}
-
-void StemPreviewList::setPendingText(const juce::String& text)
-{
-    pendingText = text;
-    for (auto* row : rows)
-        row->repaint();
 }
 
 int StemPreviewList::getHeightFor(size_t numStems)

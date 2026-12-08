@@ -198,6 +198,11 @@ constexpr int stemsPreviewTopGap = 12; // between the progress bar and the first
 constexpr int stemsPreviewFps = 24;    // repaints while a separation runs or an audition plays
 constexpr float stemsPreviewEdgeWidth = 1.5f;
 constexpr float stemsPreviewWaveAlpha = 0.85f; // the separated part's waveform, in the stem's colour
+// The "Draft" / "Refining (2 of 3)" tag over a row whose waveform is still a draft (Ultra).
+inline const juce::Colour stemsPreviewTagBack{0xd0131518};
+constexpr float stemsPreviewTagTextHeight = 10.5f;
+constexpr int stemsPreviewTagPadding = 5; // around the tag's text, and from the waveform's corner
+constexpr int stemsPreviewTagHeight = 14;
 
 inline const juce::Colour settingsSidebar{0xff1b1d21};
 inline const juce::Colour settingsSidebarHover{0x0fffffff};

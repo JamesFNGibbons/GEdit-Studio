@@ -24,6 +24,8 @@
 
 #include "IO/ModelStore.h"
 
+#include <algorithm>
+
 namespace gedit::ai
 {
 
@@ -129,6 +131,10 @@ std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const ju
     p.numChannels = 2;
     p.numOverlap = 2;
 
+    // Chunking, per model: Unblend's reference (unblend/apply.py) splits with split_overlap 0.25 (a
+    // step of three quarters of a chunk) and its triangular weight. MSST's usual num_overlap 2 (a
+    // step of half a chunk) runs about a third more chunks for the same track, and the time is
+    // almost all in the chunks.
     if (modelId == bsRoFormerSwId)
     {
         p.hopSize = 512;
@@ -136,6 +142,8 @@ std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const ju
         p.sources = {"bass", "drums", "other", "vocals", "guitar", "piano"};
         p.numStems = 6;
         p.outputComplement = false;
+        p.splitOverlap = 0.25; // step 441600
+        p.chunkWindow = ChunkWindow::triangular;
         return p;
     }
     if (modelId == bsRoFormerAnvuewId)
@@ -145,6 +153,8 @@ std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const ju
         p.sources = {"vocals", "other"};
         p.numStems = 1;
         p.outputComplement = true;
+        p.splitOverlap = 0.25; // step 720000
+        p.chunkWindow = ChunkWindow::triangular;
         return p;
     }
     if (modelId == melBandRoFormerKimId)
@@ -154,6 +164,8 @@ std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const ju
         p.sources = {"vocals", "other"};
         p.numStems = 1;
         p.outputComplement = true;
+        p.splitOverlap = 0.25; // step 264600
+        p.chunkWindow = ChunkWindow::triangular;
         return p;
     }
     return std::nullopt;
@@ -339,6 +351,52 @@ std::vector<ModelCatalogue::PipelineMember> ModelCatalogue::getPipelineFor(StemQ
         }
     }
     return {};
+}
+
+std::vector<ModelCatalogue::PipelineMember> ModelCatalogue::getPipelineFor(StemQuality quality,
+                                                                           const std::vector<Stem>& wanted)
+{
+    auto members = getPipelineFor(quality);
+    if (quality != StemQuality::ultra || wanted.empty())
+        return members;
+
+    const auto wants = [&wanted](Stem stem) { return std::find(wanted.begin(), wanted.end(), stem) != wanted.end(); };
+    const bool needsSixStem =
+        wants(Stem::drums) || wants(Stem::bass) || wants(Stem::other) || wants(Stem::guitar) || wants(Stem::piano);
+    const bool needsVocals = wants(Stem::vocals) || wants(Stem::instrumental);
+    if (!needsSixStem && !needsVocals)
+        return members; // nothing this pipeline knows: let it fail on what it can't make
+
+    members.erase(std::remove_if(members.begin(), members.end(),
+                                 [needsSixStem, needsVocals](const PipelineMember& member)
+                                 { return member.model.id == bsRoFormerSwId ? !needsSixStem : !needsVocals; }),
+                  members.end());
+    return members;
+}
+
+juce::Result ModelCatalogue::describePipeline(const std::vector<PipelineMember>& members, std::vector<Stem>& stems)
+{
+    stems.clear();
+    const auto has = [&stems](Stem stem) { return std::find(stems.begin(), stems.end(), stem) != stems.end(); };
+    for (const auto& member : members)
+    {
+        double rate = 0.0;
+        std::vector<Stem> made;
+        if (const auto described = describeModel(member.model, rate, made); described.failed())
+            return described;
+        for (const auto stem : made)
+        {
+            float weight = 1.0f;
+            for (const auto& [weighted, value] : member.weights)
+                if (weighted == stem)
+                    weight = value;
+            if (weight > 0.0f && !has(stem))
+                stems.push_back(stem);
+        }
+    }
+    if (has(Stem::vocals) && !has(Stem::instrumental))
+        stems.push_back(Stem::instrumental);
+    return juce::Result::ok();
 }
 
 bool ModelCatalogue::isInstalled(const ModelInfo& model, const io::ModelStore& store)

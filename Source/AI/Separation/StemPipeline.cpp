@@ -278,12 +278,16 @@ juce::Result StemPipeline::separateStream(int numSamples, const MixReader& readM
 
     // Pass by pass, straight into `sums`. A transformed pass reads the mix through its transform.
     const int numPasses = getNumPasses();
+    const int numMembers = getNumMembers();
     int passIndex = 0;
 
-    for (const auto& member : members)
+    for (int memberIndex = 0; memberIndex < numMembers; ++memberIndex)
     {
+        const auto& member = members[static_cast<size_t>(memberIndex)];
         if (isCancelled())
             return core::Job::cancelledResult();
+        if (memberListener)
+            memberListener(memberIndex, numMembers);
 
         // A factory member is created now, just before its passes, and `loaded` destroys it at the
         // end of this iteration, before the next member is created: one model in memory at a time.
@@ -318,6 +322,7 @@ juce::Result StemPipeline::separateStream(int numSamples, const MixReader& readM
                 return core::Job::cancelledResult();
 
             const auto pass = static_cast<Pass>(p);
+            const bool isDraft = draftWriter && memberIndex == 0 && pass == Pass::original;
             int readPosition = 0, writePosition = 0;
 
             const auto readPass =
@@ -376,6 +381,17 @@ juce::Result StemPipeline::separateStream(int numSamples, const MixReader& readM
                                                                      out.getReadPointer(from) + start, gain, count);
                     }
                 }
+
+                // The untransformed first pass of the first member, out as it comes: the draft.
+                if (isDraft)
+                {
+                    for (const auto& out : passStems)
+                        if (out.getNumChannels() != 2 || start < 0 || start + count > out.getNumSamples())
+                            return juce::Result::fail("A separation model returned a stem of the wrong length.");
+                    if (const auto drafted = draftWriter(produced, passStems, start, count); drafted.failed())
+                        return drafted;
+                }
+
                 writePosition += count;
                 return juce::Result::ok();
             };

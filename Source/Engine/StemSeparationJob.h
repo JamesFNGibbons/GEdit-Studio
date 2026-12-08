@@ -68,7 +68,7 @@ struct StemSeparationResult
 };
 
 /** Hears a separation's stems as they are written, e.g. engine::StemPreview for the Stems panel's live
-    waveforms. Both methods are called on the job's worker thread, in order. */
+    waveforms. Every method is called on the job's worker thread, in order. */
 class StemSeparationObserver
 {
 public:
@@ -98,9 +98,23 @@ public:
     virtual void phaseChanged(ai::SeparationPhase phase, bool onGpu) { juce::ignoreUnused(phase, onGpu); }
 
     /** A GPU failed part-way and the separation starts again from the beginning on the next engine
-        (ai::ProviderFallbackSeparator): stemWritten() starts again from sample 0 of each stem, with
-        the same stems, length and rate (separationStarted() isn't called again). */
+        (ai::ProviderFallbackSeparator): stemWritten() and draftWritten() start again from sample 0
+        of each stem, with the same stems, length and rate (separationStarted() isn't called
+        again). */
     virtual void separationRestarted() {}
+
+    /** A separation of several passes (Ultra's ai::StemPipeline) is starting pass `pass` (1-based)
+        of `numPasses`. Not called for a single model. */
+    virtual void passChanged(int pass, int numPasses) { juce::ignoreUnused(pass, numPasses); }
+
+    /** A draft of stem `index` while the final stems are still being made (Ultra's first pass):
+        the next `numSamples` samples from sample 0, in order, as stemWritten() but not final. The
+        final stems come later through stemWritten() / stemRangeWritten() and replace the drafts
+        sample for sample. A stem may get no draft. */
+    virtual void draftWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, int numSamples)
+    {
+        juce::ignoreUnused(index, audio, startSample, numSamples);
+    }
 };
 
 /** Where stems are cached and which separator makes them. The defaults are the app's; tests replace
@@ -199,6 +213,10 @@ public:
         /** Providers that failed during this job, by model id, so a separation that starts again
             skips them even if their failure couldn't be stored. Optional. */
         std::shared_ptr<std::map<juce::String, std::vector<ai::ExecutionProvider>>> failed;
+
+        /** The stems the job writes (empty: every stem). Ultra runs only the models they need
+            (ai::ModelCatalogue::getPipelineFor(quality, wanted)), and only those must be installed. */
+        std::vector<ai::Stem> wanted;
     };
 
     /** makeCatalogueSeparator() running the models as `run` says. Worker thread. */

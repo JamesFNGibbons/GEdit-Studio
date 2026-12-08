@@ -77,7 +77,9 @@ struct ModelCatalogue
     static std::optional<MdxParameters> getMdxParameters(const juce::String& modelId);
 
     /** The RoFormer settings of the model with id `modelId`, or nullopt if it isn't a RoFormer. These
-        are fallbacks: the model's own metadata overrides them when it is loaded. */
+        are fallbacks: the model's own metadata overrides them when it is loaded. The chunking
+        (splitOverlap 0.25 with ChunkWindow::triangular, as Unblend runs them) isn't in the metadata,
+        so it always comes from here. */
     static std::optional<RoFormerParameters> getRoFormerParameters(const juce::String& modelId);
 
     /** The HT Demucs or SCNet settings of the model with id `modelId`, or nullopt if it is neither.
@@ -156,6 +158,19 @@ struct ModelCatalogue
         here (and to getModelsFor(), so it is downloaded). Ultra is BS-RoFormer SW plus the vocal
         ensemble; fast (HT Demucs) and balanced (SCNet XL) are one member each and run without a pipeline. */
     static std::vector<PipelineMember> getPipelineFor(StemQuality quality);
+
+    /** getPipelineFor() with only the members `wanted` needs (empty: every stem, all of them). For
+        ultra: BS-RoFormer SW only when drums, bass, other, guitar or piano is wanted, and the vocal
+        ensemble only when the vocals or the instrumental is (SW's vocals weigh 0, so they never
+        need SW). So vocals and instrumental alone skip SW, and drums / bass / other alone skip the
+        vocal models. No member runs with test-time augmentation. Fast and balanced ignore
+        `wanted`. */
+    static std::vector<PipelineMember> getPipelineFor(StemQuality quality, const std::vector<Stem>& wanted);
+
+    /** The stems an ai::StemPipeline of `members` should write: every stem a member makes with a
+        positive weight, in order of first appearance, plus the instrumental (mix - vocals) when
+        the vocals are made and no member makes it. Fails as describeModel() does. Any thread. */
+    static juce::Result describePipeline(const std::vector<PipelineMember>& members, std::vector<Stem>& stems);
 };
 
 } // namespace gedit::ai

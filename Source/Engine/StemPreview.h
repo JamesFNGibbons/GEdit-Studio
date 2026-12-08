@@ -59,9 +59,18 @@ namespace gedit::engine
       - then the samples are published as ready: each stem keeps its ready stretches as a sorted
         list of ranges (getReadyRanges(), behind a small lock the worker holds only to add one), and
         the ready prefix from sample 0 as atomic counts (getNumSamplesReady(), getNumPeaksReady()).
-    So a reader that sees a range ready can read its peaks and play its audio: both were final
-    before the range was published. Samples that are already ready are never written again (a
-    separation that starts over after a GPU failure, separationRestarted(), leaves what is shown).
+    So a reader that sees a range ready can read its peaks and play its audio: both were written
+    before the range was published. Final samples are never written again (a separation that starts
+    over after a GPU failure, separationRestarted(), leaves what is shown).
+
+    Drafts (Ultra, whose final stems only come when its last pass is done): draftWritten() fills
+    samples that aren't ready yet exactly as above, so the rows fill in live with the first model's
+    output. The final writes then replace them: the audio is overwritten in the spool
+    (io::SampleSpool::writeAt), and each peak is gathered aside from the final samples and swapped
+    in whole once all of them have arrived; getRevision() goes up so a reader knows to read the
+    peaks again. Peaks are single atomic words, so a reader sees a peak either before or after it
+    is replaced, never torn; an audition playing a stretch as it is replaced hears one or the other.
+    isDraft() says a stem still has draft samples; getPass() / getNumPasses() which pass is running.
 
     Readers (the panel's paint, any thread but the worker and the audio thread) use hasStarted()
     first; before that, every count is 0. createAudition() makes a source that plays a ready stretch
@@ -144,8 +153,17 @@ public:
     std::vector<Range> getReadyRanges(size_t stem) const;
     /** Where `stem` was last written up to (the "generating" edge), or -1 before any. */
     juce::int64 getLastWrittenEnd(size_t stem) const noexcept;
-    /** True when every stem has all its samples. */
+    /** True when every stem has all its samples (drafts count). */
     bool isComplete() const noexcept;
+
+    /** True while some ready samples of `stem` are drafts the final stems haven't replaced yet. */
+    bool isDraft(size_t stem) const noexcept;
+    /** Goes up whenever final samples replace drafts of `stem`: peaks read before may have changed. */
+    std::uint32_t getRevision(size_t stem) const noexcept;
+    /** The pass a separation of several passes is on (1-based) and how many it has; 0 and 0 for a
+        single model, or before the first passChanged(). */
+    int getPass() const noexcept { return pass.load(std::memory_order_acquire); }
+    int getNumPasses() const noexcept { return passes.load(std::memory_order_acquire); }
 
     /** Samples of `stem` that can be auditioned now, in all its ready stretches (0 without a
         spool). */
@@ -170,30 +188,42 @@ public:
                           int numSamples) override;
     void phaseChanged(ai::SeparationPhase newPhase, bool onGpu) override;
     void separationRestarted() override;
+    void passChanged(int newPass, int numPasses) override;
+    void draftWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, int numSamples) override;
 
 private:
     /** One stem's peaks, audio and writing state. */
     struct Lane
     {
-        std::unique_ptr<Peak[]> peaks;            // getNumPeaks() of them; set before `started`
+        // getNumPeaks() peaks, each a Peak packed into one word (packPeak()); set before `started`.
+        std::unique_ptr<std::atomic<std::uint64_t>[]> peaks;
         std::shared_ptr<io::SampleSpool> spool;   // set before `started`; null: no auditioning
         std::atomic<int> peaksReady{0};           // complete peaks from 0
         std::atomic<juce::int64> samplesReady{0}; // ready samples from 0
         std::atomic<juce::int64> audible{0};      // ready samples in all, when the spool works
         std::atomic<juce::int64> edge{-1};        // end of the last stretch written
+        std::atomic<juce::int64> readyTotal{0};   // ready samples in all, drafts included
+        std::atomic<juce::int64> finalTotal{0};   // final samples in all
+        std::atomic<std::uint32_t> revision{0};   // up when final samples replace drafts
 
         mutable std::mutex rangesLock;
-        std::vector<Range> ranges; // ready; guarded by rangesLock (written only by the worker)
+        std::vector<Range> ranges;      // ready; guarded by rangesLock (written only by the worker)
+        std::vector<Range> finalRanges; // final (a subset of `ranges`); guarded by rangesLock
 
         // Worker thread only.
-        std::vector<std::uint16_t> covered; // samples of each peak written so far
-        juce::int64 cursor = 0;             // where stemWritten() writes next
+        std::vector<std::uint16_t> covered;      // samples of each peak made ready so far
+        std::vector<std::uint16_t> finalCovered; // final samples of each peak so far
+        std::vector<Peak> finalPeaks;            // each peak's final samples so far
+        juce::int64 cursor = 0;                  // where stemWritten() writes next
+        juce::int64 draftCursor = 0;             // where draftWritten() writes next
         bool spoolFailed = false;
+        bool drafted = false; // some draft was shown
     };
 
-    /** The samples of one stretch that aren't ready yet, into `lane`: audio, peaks, then published. */
-    void write(Lane& lane, const juce::AudioBuffer<float>& audio, int startSample, juce::int64 position,
-               int numSamples);
+    /** One stretch into `lane`: the audio, the peaks, then published. A draft (`isFinal` false)
+        fills only samples that aren't ready; a final stretch also replaces drafts. */
+    void write(Lane& lane, const juce::AudioBuffer<float>& audio, int startSample, juce::int64 position, int numSamples,
+               bool isFinal);
 
     const std::vector<ai::Stem> stems;
     const juce::File spoolFolder;
@@ -207,6 +237,7 @@ private:
 
     std::atomic<int> phase{-1}; // ai::SeparationPhase, or -1
     std::atomic<bool> gpu{false};
+    std::atomic<int> pass{0}, passes{0};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StemPreview)
 };

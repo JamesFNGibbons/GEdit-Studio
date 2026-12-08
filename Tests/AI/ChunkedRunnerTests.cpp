@@ -455,14 +455,22 @@ public:
             {
                 int chunkLength, numOverlap, length;
                 ChunkWindow window;
+                int stepLength; // 0: chunkLength / numOverlap
             };
             const Case cases[] = {
-                {1000, 2, 9876, ChunkWindow::fade},  // the RoFormers' overlap
-                {1000, 4, 7777, ChunkWindow::hann},  // more chunks reach each stretch
-                {999, 4, 5003, ChunkWindow::fade},   // the step doesn't divide the chunk
-                {1000, 2, 1500, ChunkWindow::fade},  // too short to pad
-                {1000, 1, 4321, ChunkWindow::fade},  // butt-joined
-                {1024, 3, 20000, ChunkWindow::hann}, // many chunks
+                {1000, 2, 9876, ChunkWindow::fade, 0},  // MSST's num_overlap 2
+                {1000, 4, 7777, ChunkWindow::hann, 0},  // more chunks reach each stretch
+                {999, 4, 5003, ChunkWindow::fade, 0},   // the step doesn't divide the chunk
+                {1000, 2, 1500, ChunkWindow::fade, 0},  // too short to pad
+                {1000, 1, 4321, ChunkWindow::fade, 0},  // butt-joined
+                {1024, 3, 20000, ChunkWindow::hann, 0}, // many chunks
+                // Unblend's split_overlap 0.25 (the RoFormers' and HT Demucs' / SCNet's): a step of
+                // int(0.75 x chunk), which doesn't divide the chunk, with the triangular weight.
+                {1000, 1, 9876, ChunkWindow::triangular, 750},
+                {5888, 1, 30011, ChunkWindow::triangular, 4416}, // BS-RoFormer SW's 588800 / 441600, scaled
+                {999, 1, 6007, ChunkWindow::triangular, 749},    // odd chunk, odd step
+                {1000, 1, 480, ChunkWindow::triangular, 750},    // too short to pad
+                {1000, 1, 8000, ChunkWindow::triangular, 400},   // three chunks reach each stretch
             };
 
             for (const auto& c : cases)
@@ -470,6 +478,7 @@ public:
                 ChunkSettings settings;
                 settings.chunkLength = c.chunkLength;
                 settings.numOverlap = c.numOverlap;
+                settings.stepLength = c.stepLength;
                 settings.numStems = 2;
                 settings.window = c.window;
                 const auto input = makeNoise(c.length, c.length);
