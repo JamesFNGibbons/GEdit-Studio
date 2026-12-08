@@ -26,7 +26,11 @@
 #include "Model/WarpMarkers.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cmath>
+#include <cstddef>
+#include <system_error>
 #include <vector>
 
 namespace gedit::io
@@ -192,6 +196,78 @@ model::EffectChainState chainFromJson(const juce::var& json)
         }
     }
     return chain;
+}
+
+/** A double spelled so that juce::JSON reads it back bit for bit. juce::JSON writes at most 15 decimal
+    places, and its reader keeps 18 digits counted from the first non-zero one before the point (zeros
+    after the point count), so a value such as 0.0123456789012345678 comes back a few ulps out. JUCE's own
+    spelling is kept whenever it reads back exactly; otherwise the shortest round-trip scientific form
+    (at most 17 significant digits) is used, which always does. */
+juce::String exactNumber(double value)
+{
+    const auto plain = juce::JSON::toString(juce::var(value));
+    if (!std::isfinite(value) || juce::exactlyEqual(plain.getDoubleValue(), value))
+        return plain;
+
+    std::array<char, 40> buffer{};
+    const auto result =
+        std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::scientific);
+    if (result.ec != std::errc())
+        return plain;
+    return juce::String(buffer.data(), static_cast<size_t>(result.ptr - buffer.data()));
+}
+
+/** Writes `v` as indented JSON, like juce::JSON::toString but with every double exact (see exactNumber). */
+void writeExactJson(juce::MemoryOutputStream& out, const juce::var& v, int depth)
+{
+    const auto indent = [&out](int level) { out << juce::String::repeatedString("  ", level); };
+
+    if (auto* object = v.getDynamicObject())
+    {
+        const auto& properties = object->getProperties();
+        if (properties.isEmpty())
+        {
+            out << "{}";
+            return;
+        }
+        out << "{";
+        for (int i = 0; i < properties.size(); ++i)
+        {
+            out << (i > 0 ? ",\n" : "\n");
+            indent(depth + 1);
+            out << juce::JSON::toString(juce::var(properties.getName(i).toString())) << ": ";
+            writeExactJson(out, properties.getValueAt(i), depth + 1);
+        }
+        out << "\n";
+        indent(depth);
+        out << "}";
+    }
+    else if (const auto* array = v.getArray())
+    {
+        if (array->isEmpty())
+        {
+            out << "[]";
+            return;
+        }
+        out << "[";
+        for (int i = 0; i < array->size(); ++i)
+        {
+            out << (i > 0 ? ",\n" : "\n");
+            indent(depth + 1);
+            writeExactJson(out, array->getReference(i), depth + 1);
+        }
+        out << "\n";
+        indent(depth);
+        out << "]";
+    }
+    else if (v.isDouble())
+    {
+        out << exactNumber(static_cast<double>(v));
+    }
+    else
+    {
+        out << juce::JSON::toString(v);
+    }
 }
 } // namespace
 
@@ -364,7 +440,7 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
                                   " was saved by a newer version of GEdit Studio. Update the app to open it.");
 
     // Migrate a copy so the caller's data is never changed.
-    auto copy = juce::JSON::parse(juce::JSON::toString(json));
+    auto copy = json.clone();
     if (auto result = migrate(*copy.getDynamicObject(), static_cast<int>(*version)); result.failed())
         return result;
 
@@ -546,7 +622,9 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
 
 juce::Result ProjectSerialiser::save(const model::Edit::ProjectState& project, const juce::File& projectFile)
 {
-    const auto result = AtomicFileWriter::writeText(projectFile, juce::JSON::toString(toJson(project, projectFile)));
+    juce::MemoryOutputStream text;
+    writeExactJson(text, toJson(project, projectFile), 0);
+    const auto result = AtomicFileWriter::writeText(projectFile, text.toString());
     if (result.failed())
         return juce::Result::fail("Couldn't save " + nameOf(projectFile) + ": " + result.getErrorMessage());
     return result;

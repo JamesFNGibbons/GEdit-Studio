@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
 
 namespace gedit::dsp
 {
@@ -98,7 +99,27 @@ void Stretcher::prepare(int maxBlockSize, int numChannels, double sampleRate, En
 
     inputBuffer.setSize(channels, maxInput, false, true, false);
     discardBuffer.setSize(channels, maxInput, false, true, false);
+    warmUp();
     reset(1.0, 1.0, false);
+}
+
+void Stretcher::warmUp()
+{
+    // Rubber Band sets up its FFTs lazily, allocating, on the first audio it stretches (and its
+    // resampler on the first pitch shift). Feeding silence until output appears does that here, off
+    // the audio thread, so a voice's first use in playback (which may come at any seek) never allocates.
+    inputBuffer.clear();
+    for (const auto pitch : {1.0, 0.75, 1.5})
+    {
+        reset(1.0, pitch, false);
+        for (int attempt = 0; attempt < maxRoundsWithoutOutput && stretcher->available() <= 0; ++attempt)
+        {
+            const auto required =
+                static_cast<int>(juce::jmin(stretcher->getSamplesRequired(), static_cast<size_t>(maxInput)));
+            const auto n = juce::jlimit(1, maxInput, required);
+            stretcher->process(inputBuffer.getArrayOfReadPointers(), static_cast<size_t>(n), false);
+        }
+    }
 }
 
 int Stretcher::reset(double newTimeRatio, double newPitchScale, bool preserveFormants) noexcept
