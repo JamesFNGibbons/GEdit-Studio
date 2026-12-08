@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -59,6 +59,12 @@ struct ExportRequest
     /** Scale the render so its peak sits at normaliseCeilingDb. */
     bool normalise = false;
     float normaliseCeilingDb = OfflineRenderer::defaultCeilingDb;
+    /** Loudness-normalise instead: bring the render to targetLufs (integrated) with its true peak no
+        higher than truePeakCeilingDb, limiting only if the gain alone would pass the ceiling (see
+        LoudnessNormalisation). Takes the place of `normalise`. */
+    bool loudnessNormalise = false;
+    float targetLufs = -14.0f;
+    float truePeakCeilingDb = -1.0f;
     /** The file to write (any existing file is replaced atomically, only on success). */
     juce::File target;
 };
@@ -80,6 +86,16 @@ struct ExportReport
     float renderPeakDb = -100.0f;
     /** Gain applied by normalisation, in dB (0 when off). */
     float normaliseGainDb = 0.0f;
+    /** Loudness normalisation (ExportRequest::loudnessNormalise): whether it ran, the render's
+        integrated loudness before it, and the loudness and true peak of what was written. */
+    bool loudnessNormalised = false;
+    float measuredLufs = -100.0f;
+    float outputLufs = -100.0f;
+    float outputTruePeakDb = -100.0f;
+    /** True if the limiter had to catch peaks; limiterMissing if it was needed but this build has none
+        (the level was then trimmed to the ceiling instead, so it ends up quieter than the target). */
+    bool limited = false;
+    bool limiterMissing = false;
     /** Peak of what was written, in dBFS (before any integer clamping). */
     float outputPeakDb = -100.0f;
     /** Samples above 0 dBFS in what was written. In an integer file these were clipped; a

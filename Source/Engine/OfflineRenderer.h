@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -66,6 +66,12 @@ public:
         /** Samples rendered per ArrangementRenderer call. 512 matches AudioEngine's minimum
             block size. It only affects rounding in the last bits of the playhead position. */
         int blockSize = 512;
+        /** Run each track's devices (pre-fader), as playback does. */
+        bool trackDevices = true;
+        /** Run the master devices (unless the snapshot's A/B switch bypasses them), as playback does.
+            Their latency is compensated exactly: the render is trimmed by it and the end flushed. Off
+            renders the mix the master chain would receive (the mastering assistant analyses that). */
+        bool masterDevices = true;
     };
 
     /** Called with the proportion done, 0..1, from the rendering thread. */

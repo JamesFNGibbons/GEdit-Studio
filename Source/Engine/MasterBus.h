@@ -1,0 +1,117 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-08
+ * Modified: 2026-12-08
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#pragma once
+
+#include "DSP/Mastering/LoudnessMeter.h"
+#include "Engine/ArrangementRenderer.h"
+
+#include <juce_audio_basics/juce_audio_basics.h>
+
+#include <array>
+#include <atomic>
+
+namespace gedit::engine
+{
+
+class DeviceChain;
+
+/** Loudness readings of the master bus for the UI: the mastered output (after the master chain) and
+    the original (the mix before it), plus the chain's gain reduction and the level-matching gain the
+    A/B switch applies to the original. */
+struct MasterMeters
+{
+    dsp::LoudnessMeter::Reading mastered{};
+    dsp::LoudnessMeter::Reading original{};
+    float gainReductionDb = 0.0f; ///< 0 or negative
+    float levelMatchDb = 0.0f;    ///< gain applied to the original while A/B plays it
+};
+
+/** The audio callback's master bus (an ArrangementRenderer MasterProcessor): meters the mix before the
+    master chain, runs the chain, meters the result, and plays either the mastered or the original mix
+    for the A/B switch, crossfading between them.
+
+    A/B is level-matched: the original is played at the integrated-loudness difference between the two
+    (short-term until there is enough audio for an integrated reading), so the louder one doesn't sound
+    better just for being louder. The chain keeps running while the original plays, so its meters and
+    state stay live and switching back never clicks.
+
+    Owned by AudioEngine's implementation. prepare() runs before the device starts (never during
+    processing); processMaster() on the audio thread; the setters and getMeters() from any thread. */
+class MasterBus final : public MasterProcessor
+{
+public:
+    /** Starts with silent readings. Message thread. */
+    MasterBus();
+
+    /** Allocates for blocks of up to `maxBlockSize` samples. Not while processing. */
+    void prepare(double sampleRate, int maxBlockSize);
+
+    /** The chain to run for the next blocks (null: none) and whether A/B plays the original. Set by
+        the audio callback from the published snapshot before rendering. Audio thread. */
+    void setChain(DeviceChain* chain, bool playOriginal) noexcept
+    {
+        currentChain = chain;
+        originalWanted = playOriginal;
+    }
+
+    /** Meters, chain, A/B. Real-time safe. Audio thread. */
+    void processMaster(juce::AudioBuffer<float>& mix, int numSamples) noexcept override;
+
+    /** The latest readings. Any thread. */
+    MasterMeters getMeters() const noexcept;
+
+    /** Start the loudness measurements again (integrated, range, true peak). Takes effect at the next
+        block. Any thread. */
+    void resetMeters() noexcept { resetRequested.store(true); }
+
+    /** Level-match the A/B comparison (on by default). Any thread. */
+    void setLevelMatchEnabled(bool enabled) noexcept { levelMatch.store(enabled); }
+    bool isLevelMatchEnabled() const noexcept { return levelMatch.load(); }
+
+    /** The level-matching gain for two readings: the mastered integrated loudness minus the
+        original's (short-term while either has no integrated reading yet), limited to ±24 dB; 0 when
+        neither gives a usable difference. Any thread. */
+    static float computeLevelMatchDb(const dsp::LoudnessMeter::Reading& mastered,
+                                     const dsp::LoudnessMeter::Reading& original) noexcept;
+
+    /** Readings at or below this are silence (the EBU R128 absolute gate). */
+    static constexpr float silentLufs = -70.0f;
+
+private:
+    using AtomicReading = std::array<std::atomic<float>, 6>;
+    static void store(AtomicReading&, const dsp::LoudnessMeter::Reading&) noexcept;
+    static dsp::LoudnessMeter::Reading load(const AtomicReading&) noexcept;
+
+    dsp::LoudnessMeter originalMeter, masteredMeter;
+    juce::AudioBuffer<float> dry;
+    juce::SmoothedValue<float> originalMix{0.0f}; // 0 = mastered, 1 = original
+    juce::SmoothedValue<float> matchGain{1.0f};   // linear gain on the original
+    DeviceChain* currentChain = nullptr;
+    bool originalWanted = false;
+
+    AtomicReading masteredReading{}, originalReading{};
+    std::atomic<float> gainReduction{0.0f}, levelMatchDb{0.0f};
+    std::atomic<bool> levelMatch{true}, resetRequested{false};
+};
+
+} // namespace gedit::engine

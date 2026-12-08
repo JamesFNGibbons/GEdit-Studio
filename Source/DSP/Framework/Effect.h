@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -70,6 +70,11 @@ public:
 
     /** Delay the effect adds, in samples, at the prepared sample rate. Any thread. */
     virtual int getLatencySamples() const noexcept { return 0; }
+
+    /** How much the effect is turning the signal down right now, in dB (0 or negative), for gain-reduction
+        meters. Dynamics effects (compressors, limiters) override it, storing the value in an atomic from
+        process(); the default is 0. Any thread. */
+    virtual float getGainReductionDb() const noexcept { return 0.0f; }
 
     /** How long the effect keeps producing output after its input falls silent (reverb tails etc.). Any thread. */
     virtual double getTailSeconds() const noexcept { return 0.0; }
