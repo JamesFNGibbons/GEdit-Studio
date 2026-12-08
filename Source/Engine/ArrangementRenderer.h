@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -35,6 +35,8 @@
 
 namespace gedit::engine
 {
+
+class DeviceChain;
 
 /** Decoded source audio held in memory. Stereo. */
 struct SourceAudio
@@ -100,6 +102,9 @@ struct ArrangementSnapshot
         float gain = 1.0f;   // linear, from the track volume (0 at or below TrackMix::minVolumeDb)
         float pan = 0.0f;    // -1 (left) .. +1 (right); see ArrangementRenderer::panGains
         bool audible = true; // model::Edit::isAudible: mute and solo already applied
+        /** The track's devices (processed pre-fader). The snapshot only carries the settings: the
+            running effects are DeviceChains, passed to the renderer in Options::trackChains. */
+        model::EffectChainState devices;
     };
 
     std::vector<SourceRef> sources;
@@ -108,6 +113,9 @@ struct ArrangementSnapshot
     int beatsPerBar = 4;
     model::LoopRegion loop;
     float masterGain = 1.0f; // linear, from the master volume (0 at or below TrackMix::minVolumeDb)
+    /** The master devices and the A/B switch (true: the chain is bypassed), as settings. */
+    model::EffectChainState masterDevices;
+    bool masterChainBypassed = false;
 
     /** End of the last region on any track (audible or not), in timeline seconds. */
     double getEndSeconds() const noexcept;
@@ -144,10 +152,22 @@ struct RenderScratch
     /** The master gain applied by the last block, so master volume changes ramp too. */
     float masterGain = 0.0f;
     bool masterStarted = false; ///< false: the next block starts at the target master gain, no ramp
+    /** The track mix of one chunk, when the master is processed (Options::master). */
+    juce::AudioBuffer<float> masterBuffer;
 
     /** Allocate for chunks of up to `maxBlockSize` samples and `numTrackSlots` tracks, and reset every
         track's state. Not on the audio thread. */
     void prepare(int maxBlockSize, int numTrackSlots);
+};
+
+/** Processes the master bus: the sum of every track after the master volume, before the metronome.
+    The audio callback's implementation also meters it and runs the A/B switch; an offline render's just
+    runs the master DeviceChain. Called by ArrangementRenderer once per chunk. */
+struct MasterProcessor
+{
+    virtual ~MasterProcessor() = default;
+    /** Process the first `numSamples` samples of the stereo `mix` in place. Real-time safe. */
+    virtual void processMaster(juce::AudioBuffer<float>& mix, int numSamples) noexcept = 0;
 };
 
 /** Renders and mixes the arrangement into a buffer. Pure and allocation-free: everything it needs
@@ -176,6 +196,11 @@ public:
             the same slot across snapshots so its ramp and meter carry over when tracks are added,
             removed or moved. */
         std::span<const int> trackSlots{};
+        /** The running devices of each snapshot track (parallel to snapshot.tracks; null or missing:
+            none). Each track's chain runs on its audio before the volume and pan. */
+        std::span<DeviceChain* const> trackChains{};
+        /** The master bus processor, or null for none (the mix goes straight to the output). */
+        MasterProcessor* master = nullptr;
     };
 
     /** The pan law: dsp::constantPowerBalance, a stereo balance built on the sin/cos constant-power

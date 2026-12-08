@@ -124,17 +124,60 @@ juce::var treeToJson(const juce::ValueTree& tree)
 juce::ValueTree treeFromJson(const juce::var& json, int depth = 0)
 {
     const auto type = json["type"].toString();
-    if (json.getDynamicObject() == nullptr || type.isEmpty() || depth > 32)
+    if (json.getDynamicObject() == nullptr || type.isEmpty() || depth > 32 ||
+        !juce::Identifier::isValidIdentifier(type))
         return {};
     juce::ValueTree tree{juce::Identifier(type)};
     if (const auto* properties = json["properties"].getDynamicObject())
         for (const auto& property : properties->getProperties())
-            tree.setProperty(property.name, property.value, nullptr);
+            if (!property.value.isObject() && !property.value.isArray())
+                tree.setProperty(property.name, property.value, nullptr);
     if (const auto* children = json["children"].getArray())
         for (const auto& child : *children)
             if (const auto loaded = treeFromJson(child, depth + 1); loaded.isValid())
                 tree.appendChild(loaded, nullptr);
     return tree;
+}
+
+/** A device chain as a JSON array of {id, type, enabled, state}. */
+juce::var chainToJson(const model::EffectChainState& chain)
+{
+    juce::Array<juce::var> slots;
+    for (const auto& s : chain.slots)
+    {
+        auto slot = makeObject();
+        set(slot, "id", s.id.toDashedString());
+        set(slot, "type", s.typeId);
+        set(slot, "enabled", s.enabled);
+        if (s.state.isValid())
+            set(slot, "state", treeToJson(s.state));
+        slots.add(slot);
+    }
+    return slots;
+}
+
+/** A chain chainToJson() wrote. Optional: a missing or unreadable list is an empty chain (files saved
+    before devices existed), and slots without a type are skipped. */
+model::EffectChainState chainFromJson(const juce::var& json)
+{
+    model::EffectChainState chain;
+    if (const auto* slots = json.getArray())
+    {
+        for (const auto& s : *slots)
+        {
+            model::EffectSlot slot;
+            slot.typeId = s["type"].toString();
+            if (slot.typeId.isEmpty())
+                continue;
+            slot.id = uuidOrNew(s["id"]);
+            if (chain.find(slot.id) != nullptr)
+                slot.id = juce::Uuid();
+            slot.enabled = s.hasProperty("enabled") ? static_cast<bool>(s["enabled"]) : true;
+            slot.state = treeFromJson(s["state"]);
+            chain.slots.push_back(std::move(slot));
+        }
+    }
+    return chain;
 }
 } // namespace
 
@@ -193,6 +236,7 @@ juce::var ProjectSerialiser::toJson(const model::Edit::ProjectState& project, co
         set(mix, "muted", t.mix.muted);
         set(mix, "soloed", t.mix.soloed);
         set(track, "mix", mix);
+        set(track, "devices", chainToJson(t.devices));
 
         juce::Array<juce::var> clips;
         for (const auto& c : t.clips)
@@ -210,6 +254,8 @@ juce::var ProjectSerialiser::toJson(const model::Edit::ProjectState& project, co
 
     auto master = makeObject();
     set(master, "volumeDb", static_cast<double>(project.master.volumeDb));
+    set(master, "devices", chainToJson(project.master.devices));
+    set(master, "chainBypassed", project.master.chainBypassed);
     set(root, "master", master);
     return root;
 }
@@ -366,6 +412,9 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
     // Optional (older files have no master): 0 dB.
     project.master.volumeDb = juce::jlimit(model::TrackMix::minVolumeDb, model::TrackMix::maxVolumeDb,
                                            static_cast<float>(number(copy["master"], "volumeDb").value_or(0.0)));
+    // Optional too (older files have no devices): an empty master chain, not bypassed.
+    project.master.devices = chainFromJson(copy["master"]["devices"]);
+    project.master.chainBypassed = static_cast<bool>(copy["master"]["chainBypassed"]);
 
     const auto* tracks = copy["tracks"].getArray();
     if (tracks == nullptr)
@@ -383,6 +432,7 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
         track.mix.pan = juce::jlimit(-1.0f, 1.0f, static_cast<float>(number(mix, "pan").value_or(0.0)));
         track.mix.muted = static_cast<bool>(mix["muted"]);
         track.mix.soloed = static_cast<bool>(mix["soloed"]);
+        track.devices = chainFromJson(t["devices"]);
 
         const auto* clips = t["clips"].getArray();
         if (clips == nullptr)

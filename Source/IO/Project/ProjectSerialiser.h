@@ -58,6 +58,10 @@ struct ProjectLoadReport
     - Tracks hold their mixer settings and clips; clips refer to sources by id.
     - `master` holds the master channel's settings (`volumeDb`). It is optional: files saved before
       it existed load at 0 dB, so adding it didn't need a new version.
+    - Device chains: each track and `master` may hold `devices`, a list of {`id`, `type` (the effect id),
+      `enabled`, `state`} where `state` is the effect's saved ValueTree as JSON ({`type`, `properties`,
+      `children`}). `master` also has `chainBypassed` (the A/B switch). Both are optional: older files
+      load with empty chains, so adding them didn't need a new version.
     - A source's detected `key` ({`tonic` 0..11, `minor`, `confidence`}) is optional too: files saved
       before keys were detected load with no key.
     - A restored version of a source (issue #90) has `restoredFrom` (the original's id) and

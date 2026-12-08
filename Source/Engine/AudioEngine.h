@@ -24,6 +24,7 @@
 
 #include "Engine/ArrangementRenderer.h"
 #include "Engine/DecodeJob.h"
+#include "Engine/MasterBus.h"
 #include "IO/AudioDecoder.h"
 #include "IO/AudioFormats.h"
 #include "Model/Edit.h"
@@ -39,6 +40,11 @@ namespace gedit::engine
 {
 
 /** Plays the Edit's arrangement through the audio device, plus browser previews and a metronome.
+
+    Each track runs through its devices (model::Track::devices) before its volume and pan, and the mix
+    through the master devices after the master volume (see MasterBus for the meters and A/B). The
+    devices are built off the audio thread and published with the arrangement; changing a device's
+    settings updates the running effects in place.
 
     Every track is mixed with its volume, pan (see ArrangementRenderer::panGains), mute and solo;
     mixer changes ramp over one audio block so they don't click. Each source file is decoded into
@@ -133,6 +139,14 @@ public:
         for tracks that aren't heard (muted, or not soloed while another track is) and while the
         device is stopped. channel 0 = left, 1 = right. Any thread except the audio thread. */
     float getTrackLevel(const juce::Uuid& trackId, int channel) const noexcept;
+    /** Loudness of the master bus while playing: the mastered output (after the master devices) and the
+        original mix (before them), the devices' gain reduction and the A/B level-match gain. Any thread. */
+    MasterMeters getMasterMeters() const noexcept;
+    /** Start the master loudness measurements (integrated, range, true peak) again. Any thread. */
+    void resetMasterMeters() noexcept;
+    /** Level-match the master A/B comparison (on by default; see MasterBus). Any thread. */
+    void setLevelMatchEnabled(bool enabled) noexcept;
+    bool isLevelMatchEnabled() const noexcept;
     /** Audio callback CPU load, 0..1. */
     double getCpuUsage() const;
 

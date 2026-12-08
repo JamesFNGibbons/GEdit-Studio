@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -23,6 +23,7 @@
 #include "ExportJob.h"
 
 #include "Core/TimeFormat.h"
+#include "Engine/Mastering/LoudnessNormalisation.h"
 #include "IO/AudioDecoder.h"
 #include "IO/AudioFileWriter.h"
 
@@ -68,6 +69,12 @@ juce::String ExportReport::getSummary() const
 
     if (renderPeakDb <= silenceDb)
         lines.add("The exported range is silent.");
+    else if (loudnessNormalised)
+        lines.add("Loudness-normalised from " + juce::String(measuredLufs, 1) + " to " + juce::String(outputLufs, 1) +
+                  " LUFS, true peak " + juce::String(outputTruePeakDb, 1) + " dBTP" + (limited ? " (limited)." : ".") +
+                  (limiterMissing ? " No limiter is available, so it was turned down to keep the peak under the "
+                                    "ceiling."
+                                  : ""));
     else if (!juce::approximatelyEqual(normaliseGainDb, 0.0f))
         lines.add("Normalised by " + formatDb(normaliseGainDb) + ": peak " + formatDb(outputPeakDb) + "FS.");
     else
@@ -172,7 +179,43 @@ juce::Result ExportJob::run(core::JobContext& context)
         std::llround(static_cast<double>(rendered.getNumSamples()) * report->sampleRate / renderSettings.sampleRate));
     report->renderPeakDb = toDb(OfflineRenderer::getPeak(rendered));
 
-    if (request.normalise)
+    if (request.loudnessNormalise)
+    {
+        // Pass 1: measure. Pass 2: gain, and the limiter only if the gain would pass the ceiling.
+        context.setStatus("Measuring loudness...");
+        const auto rate = renderSettings.sampleRate;
+        const auto before = LoudnessNormalisation::measure(rendered, rate, &context.getCancelFlag());
+        if (context.isCancelled())
+            return cancelledResult();
+        const auto plan = LoudnessNormalisation::plan(before.integratedLufs, before.truePeakDb, request.targetLufs,
+                                                      request.truePeakCeilingDb);
+        rendered.applyGain(juce::Decibels::decibelsToGain(plan.gainDb));
+        if (plan.needsLimiter)
+        {
+            context.setStatus("Limiting...");
+            report->limited = LoudnessNormalisation::limit(rendered, rate, request.truePeakCeilingDb);
+            report->limiterMissing = !report->limited;
+        }
+
+        auto after = LoudnessNormalisation::measure(rendered, rate, &context.getCancelFlag());
+        if (context.isCancelled())
+            return cancelledResult();
+        // Whatever is still over the ceiling (no limiter, or one that isn't true-peak) is trimmed.
+        if (const auto trim = LoudnessNormalisation::safetyTrimDb(after.truePeakDb, request.truePeakCeilingDb);
+            trim < 0.0f)
+        {
+            rendered.applyGain(juce::Decibels::decibelsToGain(trim));
+            after.integratedLufs += trim;
+            after.truePeakDb += trim;
+        }
+
+        report->loudnessNormalised = !before.isSilent();
+        report->measuredLufs = before.integratedLufs;
+        report->outputLufs = after.integratedLufs;
+        report->outputTruePeakDb = after.truePeakDb;
+        report->normaliseGainDb = report->outputLufs - report->measuredLufs;
+    }
+    else if (request.normalise)
         report->normaliseGainDb = toDb(OfflineRenderer::normaliseToPeak(rendered, request.normaliseCeilingDb));
 
     report->outputPeakDb = toDb(OfflineRenderer::getPeak(rendered));

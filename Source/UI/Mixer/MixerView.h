@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -30,6 +30,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -61,6 +62,9 @@ public:
     static constexpr int preferredHeight = 250;
     /** Below this height the faders get too short to use. */
     static constexpr int minimumHeight = 190;
+
+    /** The master strip was clicked: the owner shows the master's devices. */
+    std::function<void()> onMasterClicked;
 
     void paint(juce::Graphics&) override;
     void resized() override;

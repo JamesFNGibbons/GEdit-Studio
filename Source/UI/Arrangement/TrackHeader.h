@@ -46,7 +46,7 @@ namespace gedit::ui
     and dragging the header up or down reorders tracks (reported through onReorderDrag /
     onReorderEnd; the arrangement does the move). Everything else goes through model::Edit.
     Message thread. */
-class TrackHeader : public juce::Component
+class TrackHeader : public juce::Component, public juce::DragAndDropTarget
 {
 public:
     TrackHeader(model::Edit&, model::EditorState&);
@@ -65,12 +65,20 @@ public:
     std::function<void(int parentY)> onReorderDrag;
     /** The reorder drag finished (commit = false if it was cancelled). */
     std::function<void(bool commit)> onReorderEnd;
+    /** The track's devices were asked for (its "FX" badge clicked, or a device dropped on it). */
+    std::function<void()> onShowDevices;
 
     void paint(juce::Graphics&) override;
     void resized() override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
+
+    // DragAndDropTarget: drop a device from the device browser to add it to the track.
+    bool isInterestedInDragSource(const SourceDetails&) override;
+    void itemDragEnter(const SourceDetails&) override;
+    void itemDragExit(const SourceDetails&) override;
+    void itemDropped(const SourceDetails&) override;
 
 private:
     model::Edit& edit;
@@ -81,6 +89,9 @@ private:
     juce::Label name;
     /** The key of the file the track plays, if all its clips come from one file with a known key. */
     KeyChip keyChip{KeyChip::Style::compact};
+    /** "FX": the track has devices. Click to show them in the device view. */
+    juce::TextButton devicesBadge{"FX"};
+    bool deviceDropHover = false;
     juce::Colour colour;
     bool selected = false;
     bool reordering = false;

@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -189,6 +189,7 @@ ControlBar::ControlBar(model::Edit& e, model::EditorState& es, engine::AudioEngi
     cpuLabel.setTooltip("CPU load of the audio engine.");
 
     meter.setTooltip("Output level (left / right).");
+    addAndMakeVisible(loudness);
 
     sectionSwitcher.onSectionChosen = [this](Section section)
     {
@@ -367,13 +368,13 @@ void ControlBar::resized()
     place(crossfadeButton, 28, 0);
     const auto leftEnd = x;
 
-    // Right group, laid out from the right edge: the section switcher, then follow, CPU and meter.
+    // Right group, laid out from the right edge: the section switcher, then the master loudness, follow, CPU and meter.
     // The switcher shows every section when there's room beside the centre group, otherwise it
     // collapses to a single menu button.
-    constexpr int followW = 50, cpuW = 54, meterW = 64;
+    constexpr int followW = 50, cpuW = 54, meterW = 64, loudnessW = theme::controlBarLoudnessWidth;
     constexpr int timeW = 74, transportW = 26, sectionGap = 8;
     constexpr int centreW = timeW + sectionGap + 3 * transportW + 2 * spacing + sectionGap + timeW + spacing + timeW;
-    const auto fixedStart = getWidth() - margin - (followW + spacing + cpuW + spacing + meterW);
+    const auto fixedStart = getWidth() - margin - (loudnessW + spacing + followW + spacing + cpuW + spacing + meterW);
     const auto roomForSwitcher = fixedStart - (leftEnd + groupGap + centreW + groupGap) - groupGap;
     const bool compactSwitcher = roomForSwitcher < SectionSwitcher::getPreferredWidth(false);
     sectionSwitcher.setCompact(compactSwitcher);
@@ -382,6 +383,7 @@ void ControlBar::resized()
     x = rightStart;
     place(sectionSwitcher, switcherW, 0);
     divider();
+    place(loudness, loudnessW);
     place(followButton, followW);
     place(cpuLabel, cpuW);
     // The meter is shorter than other controls: two 4px bars.

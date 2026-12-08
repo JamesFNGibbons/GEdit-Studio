@@ -25,6 +25,8 @@
 #include "Core/Concurrency/LockFreePublisher.h"
 
 #include "ArrangementRenderer.h"
+#include "DeviceChain.h"
+#include "MasterBus.h"
 
 #include <algorithm>
 #include <array>
@@ -67,6 +69,11 @@ struct PlaybackState
     std::vector<std::shared_ptr<const SourceAudio>> audio; // owns what `sources` points to
     std::vector<const SourceAudio*> sources;               // parallel to snapshot->sources; null = not decoded
     std::vector<int> trackSlots;                           // parallel to snapshot->tracks; -1 = no slot
+    // The running devices. Chains carry over from state to state while only their settings change, so
+    // the shared pointers keep each alive until no published state uses it (freed by collect()).
+    std::vector<std::shared_ptr<DeviceChain>> chainOwners;
+    std::vector<DeviceChain*> trackChains; // parallel to snapshot->tracks; null = no devices
+    std::shared_ptr<DeviceChain> masterChain;
 };
 } // namespace
 
@@ -87,6 +94,7 @@ public:
     explicit Impl(AudioEngine& o) : owner(o)
     {
         scratch.prepare(mixBuffer.getNumSamples(), maxTrackSlots);
+        masterBus.prepare(44100.0, mixBuffer.getNumSamples());
         slotOwners.assign(static_cast<size_t>(maxTrackSlots), juce::Uuid::null());
         slotAudible.assign(static_cast<size_t>(maxTrackSlots), false);
 
@@ -307,10 +315,13 @@ public:
         mixBuffer.setSize(2, blockSize, false, true, false);
         previewBuffer.setSize(2, blockSize, false, true, false);
         scratch.prepare(blockSize, maxTrackSlots);
+        masterBus.prepare(rate, blockSize);
         transport.prepareToPlay(blockSize, rate);
 
         const auto previous = deviceRate.exchange(rate);
-        if (!juce::approximatelyEqual(previous, rate))
+        const auto previousBlock = deviceBlockSize.exchange(blockSize);
+        // The devices are rebuilt for the new rate or block size (publishState) on the message thread.
+        if (!juce::approximatelyEqual(previous, rate) || previousBlock != blockSize)
             triggerAsyncUpdate(); // re-decode the sources at the new rate, on the message thread
 
         deviceRunning = true;
@@ -332,6 +343,9 @@ public:
         const juce::ScopedNoDenormals noDenormals;
 
         states.fetch(audioState);
+        masterBus.setChain(audioState != nullptr ? audioState->masterChain.get() : nullptr,
+                           audioState != nullptr && audioState->snapshot != nullptr &&
+                               audioState->snapshot->masterChainBypassed);
 
         for (int done = 0; done < numSamples;)
         {
@@ -341,7 +355,8 @@ public:
             bool rendered = false;
             if (owner.playing.load() && audioState != nullptr && audioState->snapshot != nullptr)
             {
-                const ArrangementRenderer::Options options{sampleRate, owner.metronome.load(), audioState->trackSlots};
+                const ArrangementRenderer::Options options{sampleRate, owner.metronome.load(), audioState->trackSlots,
+                                                           audioState->trackChains, &masterBus};
                 auto start = owner.positionBeats.load();
                 const auto end = ArrangementRenderer::render(*audioState->snapshot, audioState->sources, scratch,
                                                              mixBuffer, 0, n, start, options);
@@ -436,8 +451,49 @@ private:
         }
 
         state->trackSlots = assignSlots(*state->snapshot);
+        buildChains(*state);
         latestState = state;
         states.publish(std::move(state));
+    }
+
+    /** The running devices for a chain: the existing ones with the new settings if only settings changed
+        (and they were prepared for this rate and block size), otherwise new ones; none for an empty chain. */
+    std::shared_ptr<DeviceChain> chainFor(const model::EffectChainState& devices,
+                                          const std::shared_ptr<DeviceChain>& existing) const
+    {
+        if (devices.isEmpty())
+            return nullptr;
+        const auto rate = deviceRate.load() > 0.0 ? deviceRate.load() : 44100.0;
+        const auto block = deviceBlockSize.load();
+        if (existing != nullptr && existing->canUpdateTo(devices) &&
+            juce::approximatelyEqual(existing->getSampleRate(), rate) && existing->getMaxBlockSize() >= block)
+        {
+            existing->update(devices); // lock-free for the audio thread
+            return existing;
+        }
+        // Built and prepared here, on the message thread; the audio thread only ever processes it.
+        return std::make_shared<DeviceChain>(devices, rate, block);
+    }
+
+    /** Give every track and the master its running devices, reusing the ones already playing. */
+    void buildChains(PlaybackState& state)
+    {
+        std::map<juce::Uuid, std::shared_ptr<DeviceChain>> next;
+        state.trackChains.reserve(state.snapshot->tracks.size());
+        for (const auto& track : state.snapshot->tracks)
+        {
+            const auto it = liveTrackChains.find(track.id);
+            auto chain = chainFor(track.devices, it != liveTrackChains.end() ? it->second : nullptr);
+            state.trackChains.push_back(chain.get());
+            if (chain != nullptr)
+            {
+                next[track.id] = chain;
+                state.chainOwners.push_back(std::move(chain));
+            }
+        }
+        liveTrackChains = std::move(next);
+        liveMasterChain = chainFor(state.snapshot->masterDevices, liveMasterChain);
+        state.masterChain = liveMasterChain;
     }
 
     /** Keep each track in the meter/ramp slot it had; give new tracks free slots and free the slots
@@ -563,6 +619,9 @@ private:
     std::set<juce::String> failedFiles;
     core::LockFreePublisher<PlaybackState> states;
     std::shared_ptr<const PlaybackState> latestState; // the last one published, for getPlaybackAudio
+    // The devices playing now, by track; reused while only their settings change.
+    std::map<juce::Uuid, std::shared_ptr<DeviceChain>> liveTrackChains;
+    std::shared_ptr<DeviceChain> liveMasterChain;
 
     // Meter slots: written on the message thread, read by getTrackLevel (any thread but audio).
     mutable juce::SpinLock slotLock;
@@ -570,6 +629,7 @@ private:
     std::vector<bool> slotAudible;
 
     std::atomic<double> deviceRate{0.0};
+    std::atomic<int> deviceBlockSize{512};
     std::atomic<bool> deviceRunning{false};
     std::array<std::atomic<float>, 2> levels{};
     std::array<std::atomic<float>, maxTrackSlots * 2> trackLevels{}; // [slot * 2 + channel]
@@ -586,6 +646,12 @@ private:
     RenderScratch scratch;
     double sampleRate = 44100.0;
 
+public:
+    /** The master bus: meters, master chain and A/B. Processed on the audio thread; its readings and
+        settings are atomics (see MasterBus). */
+    MasterBus masterBus;
+
+private:
     JUCE_DECLARE_NON_COPYABLE(Impl)
 };
 
@@ -659,6 +725,10 @@ float AudioEngine::getTrackLevel(const juce::Uuid& trackId, int channel) const n
 {
     return impl->getTrackLevel(trackId, channel);
 }
+MasterMeters AudioEngine::getMasterMeters() const noexcept { return impl->masterBus.getMeters(); }
+void AudioEngine::resetMasterMeters() noexcept { impl->masterBus.resetMeters(); }
+void AudioEngine::setLevelMatchEnabled(bool enabled) noexcept { impl->masterBus.setLevelMatchEnabled(enabled); }
+bool AudioEngine::isLevelMatchEnabled() const noexcept { return impl->masterBus.isLevelMatchEnabled(); }
 double AudioEngine::getCpuUsage() const { return deviceManager.getCpuUsage(); }
 
 AudioEngine::PlaybackAudio AudioEngine::getPlaybackAudio() const { return impl->getPlaybackAudio(); }

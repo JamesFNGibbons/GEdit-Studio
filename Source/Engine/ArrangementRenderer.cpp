@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -23,6 +23,7 @@
 #include "ArrangementRenderer.h"
 
 #include "DSP/Primitives/Gain.h"
+#include "Engine/DeviceChain.h"
 
 #include <cmath>
 
@@ -90,6 +91,12 @@ int slotFor(size_t trackIndex, const ArrangementRenderer::Options& options, cons
         slot = options.trackSlots[trackIndex];
     return juce::isPositiveAndBelow(slot, static_cast<int>(scratch.tracks.size())) ? slot : -1;
 }
+
+/** The running devices of a snapshot track, or null. */
+DeviceChain* chainFor(size_t trackIndex, const ArrangementRenderer::Options& options) noexcept
+{
+    return trackIndex < options.trackChains.size() ? options.trackChains[trackIndex] : nullptr;
+}
 } // namespace
 
 // =============================================================================================
@@ -124,6 +131,8 @@ ArrangementSnapshot::create(const std::vector<model::Source>& sources, const std
     s->beatsPerBar = juce::jmax(1, grid.getBeatsPerBar());
     s->loop = loop;
     s->masterGain = ArrangementRenderer::volumeGain(master.volumeDb);
+    s->masterDevices = master.devices;
+    s->masterChainBypassed = master.chainBypassed;
 
     s->sources.reserve(sources.size());
     for (const auto& src : sources)
@@ -147,6 +156,7 @@ ArrangementSnapshot::create(const std::vector<model::Source>& sources, const std
         track.gain = ArrangementRenderer::volumeGain(t.mix.volumeDb);
         track.pan = juce::jlimit(-1.0f, 1.0f, t.mix.pan);
         track.audible = model::Edit::isAudible(t, tracks);
+        track.devices = t.devices;
         track.regions.reserve(t.clips.size());
         std::vector<const model::Clip*> regionClips; // the clip each region plays
         regionClips.reserve(t.clips.size());
@@ -227,6 +237,7 @@ void RenderScratch::prepare(int maxBlockSize, int numTrackSlots)
 {
     trackBuffer.setSize(2, juce::jmax(1, maxBlockSize), false, true, false);
     tracks.assign(static_cast<size_t>(juce::jmax(0, numTrackSlots)), TrackMixState{});
+    masterBuffer.setSize(2, juce::jmax(1, maxBlockSize), false, true, false);
     masterGain = 0.0f;
     masterStarted = false;
 }
@@ -293,6 +304,20 @@ double ArrangementRenderer::renderBlock(const ArrangementSnapshot& snapshot, Sou
     scratch.masterGain = masterTarget;
     const bool masterSilent = masterFrom <= 0.0f && masterTarget <= 0.0f;
 
+    // With a master processor the tracks are summed into the scratch master bus first, processed, then
+    // added to `out`; without one they go straight to `out`.
+    auto* master = options.master;
+    if (master != nullptr && scratch.masterBuffer.getNumSamples() < numSamples)
+    {
+        jassertfalse; // RenderScratch::prepare() was given a smaller block size
+        master = nullptr;
+    }
+    auto& mixBus = master != nullptr ? scratch.masterBuffer : out;
+    const int mixStart = master != nullptr ? 0 : startSample;
+    const int mixChannels = master != nullptr ? 2 : numOutChannels;
+    if (master != nullptr)
+        scratch.masterBuffer.clear(0, numSamples);
+
     // --- tracks -------------------------------------------------------------------------------
     for (size_t i = 0; i < snapshot.tracks.size(); ++i)
     {
@@ -326,15 +351,27 @@ double ArrangementRenderer::renderBlock(const ArrangementSnapshot& snapshot, Sou
         forEachSegment(snapshot, t, numSamples, samplesPerBeat, [&](int offset, int n, double t0)
                        { renderRegions(track, sources, trackLeft + offset, trackRight + offset, n, t0, sr); });
 
+        // The track's devices, pre-fader.
+        if (auto* chain = chainFor(i, options))
+            chain->process(trackBuffer, 0, numSamples);
+
         for (int ch = 0; ch < 2; ++ch)
         {
             const auto c = static_cast<size_t>(ch);
             trackBuffer.applyGainRamp(ch, 0, numSamples, from[c], target[c]);
             state.peak[c] = juce::jmax(state.peak[c], trackBuffer.getMagnitude(ch, 0, numSamples));
-            if (ch < numOutChannels && !masterSilent)
-                out.addFromWithRamp(ch, startSample, trackBuffer.getReadPointer(ch), numSamples, masterFrom,
-                                    masterTarget);
+            if (ch < mixChannels && !masterSilent)
+                mixBus.addFromWithRamp(ch, mixStart, trackBuffer.getReadPointer(ch), numSamples, masterFrom,
+                                       masterTarget);
         }
+    }
+
+    // --- master bus -----------------------------------------------------------------------------
+    if (master != nullptr)
+    {
+        master->processMaster(scratch.masterBuffer, numSamples);
+        for (int ch = 0; ch < numOutChannels; ++ch)
+            out.addFrom(ch, startSample, scratch.masterBuffer, ch, 0, numSamples);
     }
 
     // --- metronome ----------------------------------------------------------------------------

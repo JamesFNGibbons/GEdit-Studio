@@ -39,8 +39,10 @@
 #include "UI/Browser/BrowserPanel.h"
 #include "UI/ControlBar.h"
 #include "UI/Detail/ClipDetailView.h"
+#include "UI/Devices/DeviceView.h"
 #include "UI/Export/ExportDialog.h"
 #include "UI/LookAndFeel.h"
+#include "UI/Master/MasterSection.h"
 #include "UI/Mixer/MixerView.h"
 #include "UI/Mixer/TrackMixControls.h"
 #include "UI/Overview/OverviewHeader.h"
@@ -155,6 +157,7 @@ private:
         cmdInsertTrack,
         cmdDeleteTrack,
         cmdToggleMixer,
+        cmdToggleDevices,
         cmdToggleOverview,
         cmdOverviewFollows,
         cmdSettings,
@@ -346,6 +349,7 @@ private:
     ui::ArrangementView arrangement{edit, editorState, engine, thumbnails};
     ui::ClipDetailView detail{edit, editorState, engine, thumbnails};
     ui::MixerView mixer{edit, editorState, engine};
+    ui::DeviceView devices{edit, editorState, engine};
     ui::OverviewStrip overview{edit, editorState, engine};
     ui::OverviewHeader overviewHeader{edit, engine};
     ui::StatusBar statusBar;
@@ -381,6 +385,11 @@ private:
     /** The bottom panel shows the mixer while mixerVisible, otherwise the clip detail view if
         detailVisible. Each keeps its own height. */
     bool browserVisible = true, detailVisible = true, mixerVisible = false;
+    /** The bottom panel shows the device view (the selected track's or the master's devices) in place of
+        the clip detail view; Shift-Tab switches between them. */
+    bool devicesVisible = false;
+    /** Show the device view in the bottom panel (e.g. after clicking the master strip). */
+    void showDevices();
     /** The overview strip across the top; saved in the settings. */
     bool overviewVisible = true;
     static constexpr const char* overviewVisibleKey = "view.overviewVisible";
@@ -393,6 +402,7 @@ private:
     void setOverviewFollows(bool follow);
     static constexpr int overviewMinimumHeight = 32;
     int browserWidth = 260, detailHeight = 165, mixerHeight = ui::MixerView::preferredHeight;
+    int devicesHeight = ui::theme::deviceViewPreferredHeight;
     int panelSizeAtDragStart = 0;
 
     std::unique_ptr<juce::FileChooser> fileChooser;
@@ -413,6 +423,9 @@ private:
 
     // Declared last so it's destroyed first: jobs may use anything above.
     core::JobQueue jobQueue{1};
+    /** The Master section (mastering assistant); after jobQueue, which its analysis runs on, so it goes
+        first and can cancel it. */
+    ui::MasterSection masterSection{edit, engine, jobQueue};
     juce::Component::SafePointer<juce::DialogWindow> exportWindow;
     /** Created the first time it's opened; closing it only hides it. */
     std::unique_ptr<ui::SettingsWindow> settingsWindow;

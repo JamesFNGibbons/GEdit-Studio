@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -23,9 +23,12 @@
 #include "OfflineRenderer.h"
 
 #include "Core/Jobs/Job.h"
+#include "Engine/DeviceChain.h"
 
 #include <cmath>
 #include <limits>
+#include <memory>
+#include <vector>
 
 namespace gedit::engine
 {
@@ -40,6 +43,18 @@ double renderSeconds(const ArrangementSnapshot& snapshot, const OfflineRenderer:
 
 // Progress is reported about this often (in blocks), so the callback stays cheap.
 constexpr int progressInterval = 64;
+
+/** The master bus of an offline render: just the master devices. */
+struct ChainMaster final : MasterProcessor
+{
+    explicit ChainMaster(DeviceChain* c) : chain(c) {}
+    void processMaster(juce::AudioBuffer<float>& mix, int numSamples) noexcept override
+    {
+        if (chain != nullptr)
+            chain->process(mix, 0, numSamples);
+    }
+    DeviceChain* chain;
+};
 } // namespace
 
 juce::int64 OfflineRenderer::getLengthInSamples(const ArrangementSnapshot& snapshot, const Settings& settings) noexcept
@@ -81,11 +96,38 @@ juce::Result OfflineRenderer::render(const ArrangementSnapshot& snapshot, Source
     RenderScratch scratch;
     scratch.prepare(settings.blockSize, static_cast<int>(snapshot.tracks.size()));
 
-    const ArrangementRenderer::Options options{settings.sampleRate, settings.metronome};
+    // Fresh devices too, built from the snapshot's settings exactly as the engine builds them.
+    std::vector<std::unique_ptr<DeviceChain>> chainOwners;
+    std::vector<DeviceChain*> trackChains(snapshot.tracks.size(), nullptr);
+    if (settings.trackDevices)
+    {
+        for (size_t i = 0; i < snapshot.tracks.size(); ++i)
+        {
+            if (snapshot.tracks[i].devices.isEmpty())
+                continue;
+            chainOwners.push_back(
+                std::make_unique<DeviceChain>(snapshot.tracks[i].devices, settings.sampleRate, settings.blockSize));
+            trackChains[i] = chainOwners.back().get();
+        }
+    }
+    std::unique_ptr<DeviceChain> masterChain;
+    if (settings.masterDevices && !snapshot.masterChainBypassed && !snapshot.masterDevices.isEmpty())
+        masterChain = std::make_unique<DeviceChain>(snapshot.masterDevices, settings.sampleRate, settings.blockSize);
+    ChainMaster master{masterChain.get()};
+    const auto latency = masterChain != nullptr ? juce::jmax(0, masterChain->getLatencySamples()) : 0;
+
+    ArrangementRenderer::Options options{settings.sampleRate, settings.metronome};
+    options.trackChains = trackChains;
+    options.master = masterChain != nullptr ? &master : nullptr;
+
+    // Rendered a block at a time into `block`, then copied into place: with master devices the output
+    // is shifted back by their latency, and the last `latency` samples come from flushing them.
+    juce::AudioBuffer<float> block(2, settings.blockSize);
     auto position = settings.range.start;
     int blocks = 0;
+    const auto total = numSamples + latency;
 
-    for (int done = 0; done < numSamples;)
+    for (int done = 0; done < total;)
     {
         if (cancel != nullptr && cancel->load())
         {
@@ -93,13 +135,36 @@ juce::Result OfflineRenderer::render(const ArrangementSnapshot& snapshot, Source
             return core::Job::cancelledResult();
         }
 
-        const int n = juce::jmin(settings.blockSize, numSamples - done);
-        // Carry the playhead from block to block exactly as AudioEngine's callback does.
-        position = ArrangementRenderer::render(straight, sources, scratch, out, done, n, position, options);
+        block.clear();
+        auto n = juce::jmin(settings.blockSize, total - done);
+        if (done < numSamples)
+        {
+            // Carry the playhead from block to block exactly as AudioEngine's callback does.
+            n = juce::jmin(n, numSamples - done);
+            position = ArrangementRenderer::render(straight, sources, scratch, block, 0, n, position, options);
+        }
+        else
+        {
+            // Past the end: silence through the master devices, to flush what their latency holds back.
+            master.processMaster(block, n);
+        }
+
+        // Render sample i belongs at i - latency.
+        auto destination = done - latency;
+        auto offset = 0;
+        auto count = n;
+        if (destination < 0)
+        {
+            offset = -destination;
+            count -= offset;
+            destination = 0;
+        }
+        for (int ch = 0; ch < 2 && count > 0; ++ch)
+            out.copyFrom(ch, destination, block, ch, offset, count);
         done += n;
 
-        if (progress && (++blocks % progressInterval == 0 || done == numSamples))
-            progress(static_cast<double>(done) / static_cast<double>(numSamples));
+        if (progress && (++blocks % progressInterval == 0 || done == total))
+            progress(static_cast<double>(done) / static_cast<double>(total));
     }
 
     return juce::Result::ok();
