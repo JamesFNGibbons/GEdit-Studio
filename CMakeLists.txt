@@ -125,6 +125,8 @@ if(GEDIT_BUILD_TESTS)
     file(GLOB GEDIT_TESTED_DEVICE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Devices/*.cpp)
     target_sources(GEditTests PRIVATE ${GEDIT_TESTED_DEVICE_SOURCES}
                                       ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Master/EqEditor.cpp
+                                      ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Master/MasterKnob.cpp
+                                      ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Master/MasteringControls.cpp
                                       ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Master/LoudnessWidgets.cpp
                                       ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Widgets/ToggleTextButton.cpp)
 

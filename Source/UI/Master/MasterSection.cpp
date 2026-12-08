@@ -52,9 +52,11 @@ MasterSection::MasterSection(model::Edit& e, engine::AudioEngine& ae, core::JobQ
       jobs(q),
       originalButton("Original", theme::abOriginal),
       masteredButton("Mastered", theme::abMastered),
-      levelMatchButton("Level-matched", theme::abOriginal)
+      levelMatchButton("Level-matched", theme::abOriginal),
+      controls(e, ae)
 {
     setOpaque(true);
+    addAndMakeVisible(controls);
 
     addAndMakeVisible(history);
     addAndMakeVisible(gainReduction);
@@ -169,6 +171,7 @@ void MasterSection::editChanged() { updateButtons(); }
 
 void MasterSection::visibilityChanged()
 {
+    controls.setActive(isShowing());
     if (isShowing())
         startTimerHz(theme::loudnessRefreshHz);
     else
@@ -326,15 +329,27 @@ juce::Rectangle<int> MasterSection::getReadoutArea() const
     return main.removeFromTop(theme::masterReadoutHeight);
 }
 
-juce::Rectangle<int> MasterSection::getSummaryArea() const
+juce::Rectangle<int> MasterSection::getSummaryArea() const { return getSideLayout().summary; }
+
+MasterSection::SideLayout MasterSection::getSideLayout() const
 {
     auto side = getSideArea();
     // Below the title, styles, targets and the analyse button.
     const auto styleRows = (styleButtons.size() + 1) / 2;
     side.removeFromTop(sectionTitleHeight + styleRows * (theme::masterStyleButtonHeight + 4) + rowGap +
                        targetRowHeight * 2 + rowGap + buttonHeight + rowGap);
-    side.removeFromBottom(buttonHeight + rowGap); // apply / show devices
-    return side;
+
+    // The summary gets what the device controls can spare, within a few lines either way.
+    const auto spare = side.getHeight() - (buttonHeight + 2 * rowGap) - theme::masterControlsMinHeight;
+    const auto summaryHeight = juce::jlimit(summaryLineHeight * 3, summaryLineHeight * 8, spare);
+
+    SideLayout layout;
+    layout.summary = side.removeFromTop(summaryHeight);
+    side.removeFromTop(rowGap);
+    layout.buttons = side.removeFromTop(buttonHeight);
+    side.removeFromTop(rowGap);
+    layout.controls = side;
+    return layout;
 }
 
 void MasterSection::resized()
@@ -378,10 +393,12 @@ void MasterSection::resized()
     analyseButton.setBounds(side.removeFromTop(buttonHeight));
     side.removeFromTop(rowGap);
 
-    auto bottom = side.removeFromBottom(buttonHeight);
+    const auto layout = getSideLayout();
+    auto bottom = layout.buttons;
     applyButton.setBounds(bottom.removeFromLeft(bottom.getWidth() / 2 - 2));
     showDevicesButton.setBounds(bottom.removeFromRight(bottom.getWidth() - 4));
-    addChainButton.setBounds(getSummaryArea().removeFromBottom(buttonHeight));
+    addChainButton.setBounds(layout.summary.withTrimmedTop(juce::jmax(0, layout.summary.getHeight() - buttonHeight)));
+    controls.setBounds(layout.controls);
 }
 
 // --- painting ---------------------------------------------------------------------------------

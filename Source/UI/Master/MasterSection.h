@@ -26,6 +26,7 @@
 #include "Engine/Mastering/MasteringAssistantJob.h"
 #include "Model/Edit.h"
 #include "UI/Master/LoudnessWidgets.h"
+#include "UI/Master/MasteringControls.h"
 #include "UI/Widgets/NumberBox.h"
 #include "UI/Widgets/ToggleTextButton.h"
 
@@ -80,6 +81,13 @@ private:
 
     juce::Rectangle<int> getReadoutArea() const;
     juce::Rectangle<int> getSideArea() const;
+    /** The assistant column below the analyse button: the summary, the Apply / Show Devices row and
+        the device controls. */
+    struct SideLayout
+    {
+        juce::Rectangle<int> summary, buttons, controls;
+    };
+    SideLayout getSideLayout() const;
     juce::Rectangle<int> getSummaryArea() const;
     void paintReadouts(juce::Graphics&, juce::Rectangle<int> area) const;
     void paintSummary(juce::Graphics&, juce::Rectangle<int> area) const;
@@ -109,6 +117,8 @@ private:
     juce::String status;
     std::shared_ptr<const engine::MasteringSuggestion> suggestion;
     bool suggestionApplied = false;
+
+    MasteringControls controls; // the master devices' knobs and the EQ, under the assistant
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MasterSection)
 };
