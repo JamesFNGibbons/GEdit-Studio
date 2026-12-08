@@ -26,6 +26,7 @@
 #include "Engine/Mastering/MasteringAssistantJob.h"
 #include "Model/Edit.h"
 #include "UI/Master/LoudnessWidgets.h"
+#include "UI/Master/MasterWaveform.h"
 #include "UI/Widgets/NumberBox.h"
 #include "UI/Widgets/ToggleTextButton.h"
 
@@ -45,9 +46,11 @@ namespace gedit::ui
 /** The Master section: a mastering workspace around the master device chain (the same chain the
     device view shows at the bottom of the Studio).
 
-    Left: big loudness readouts against the target (Integrated, Short-term, Momentary, True Peak,
-    Range), the short-term loudness history with gain reduction, and a level-matched A/B switch
-    (Original / Mastered) so a louder master doesn't just sound better.
+    Centre: big loudness readouts against the target (Integrated, Short-term, Momentary, True Peak,
+    Range) on top; then the master waveform (MasterWaveform: true peaks of the Original or Mastered
+    mix, gain reduction and a warning when it is heavily limited), large; then, smaller, a
+    level-matched A/B switch (Original / Mastered) so a louder master doesn't just sound better, and
+    the short-term loudness history with gain reduction.
 
     Right: the assistant. Pick a style (Club, Streaming, Loud & Punchy, Warm Vinyl, Transparent,
     Preserve Dynamics), adjust its loudness target, then "Analyse & Suggest" renders the mix,
@@ -79,6 +82,8 @@ private:
     void updateTargets();
 
     juce::Rectangle<int> getReadoutArea() const;
+    juce::Rectangle<int> getCentreArea() const;
+    juce::Rectangle<int> getAbArea() const;
     juce::Rectangle<int> getSideArea() const;
     juce::Rectangle<int> getSummaryArea() const;
     void paintReadouts(juce::Graphics&, juce::Rectangle<int> area) const;
@@ -91,6 +96,7 @@ private:
     engine::MasterMeters meters;
     int historyTick = 0;
 
+    MasterWaveform waveform;
     LoudnessHistory history;
     GainReductionMeter gainReduction;
     ToggleTextButton originalButton, masteredButton, levelMatchButton;

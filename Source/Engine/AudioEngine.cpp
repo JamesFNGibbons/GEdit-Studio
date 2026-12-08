@@ -452,6 +452,14 @@ private:
 
         state->trackSlots = assignSlots(*state->snapshot);
         buildChains(*state);
+
+        // A different master chain (devices or settings; not the A/B switch, which only changes what is
+        // heard) makes the loudness readings stale: restart them once the changes settle (timerCallback).
+        if (latestState != nullptr && !(latestState->snapshot->masterDevices == state->snapshot->masterDevices))
+        {
+            masterChangedAtMs = juce::Time::getMillisecondCounter();
+            masterResetPending = true;
+        }
         latestState = state;
         states.publish(std::move(state));
     }
@@ -591,6 +599,13 @@ private:
         if (owner.previewing.load() && readerSource != nullptr && transport.hasStreamFinished())
             stopPreview();
 
+        // Debounced: dragging a device's knob restarts the measurements once, after it stops moving.
+        if (masterResetPending && juce::Time::getMillisecondCounter() - masterChangedAtMs >= masterResetDebounceMs)
+        {
+            masterResetPending = false;
+            masterBus.requestAutoReset();
+        }
+
         states.collect();
     }
 
@@ -622,6 +637,10 @@ private:
     // The devices playing now, by track; reused while only their settings change.
     std::map<juce::Uuid, std::shared_ptr<DeviceChain>> liveTrackChains;
     std::shared_ptr<DeviceChain> liveMasterChain;
+    // The master chain changed at this time and the loudness readings are to restart (see publishState).
+    static constexpr juce::uint32 masterResetDebounceMs = 400;
+    juce::uint32 masterChangedAtMs = 0;
+    bool masterResetPending = false;
 
     // Meter slots: written on the message thread, read by getTrackLevel (any thread but audio).
     mutable juce::SpinLock slotLock;
@@ -699,7 +718,14 @@ void AudioEngine::keepDecodedAudio(const juce::File& file, const DecodedSource& 
 
 juce::Result AudioEngine::prepareProject(model::Edit::ProjectState& project) { return impl->prepareProject(project); }
 
-void AudioEngine::play() { playing = true; }
+void AudioEngine::play()
+{
+    // Playing from stop starts the master loudness measurements again, so Integrated measures this
+    // playback, not whatever played before (MasterBus rate-limits it).
+    if (!playing.exchange(true))
+        impl->masterBus.requestAutoReset();
+}
+
 void AudioEngine::stop() { playing = false; }
 bool AudioEngine::isPlaying() const noexcept { return playing; }
 

@@ -38,6 +38,8 @@ constexpr int rowGap = 10;
 constexpr int buttonHeight = 28;
 constexpr int targetRowHeight = 26;
 constexpr int summaryLineHeight = 20;
+constexpr int abButtonsHeight = 30;  // Original / Mastered
+constexpr int abControlsHeight = 22; // Level-matched, Reset
 
 juce::String formatSigned(double value, const char* unit)
 {
@@ -50,12 +52,14 @@ MasterSection::MasterSection(model::Edit& e, engine::AudioEngine& ae, core::JobQ
     : edit(e),
       engine(ae),
       jobs(q),
+      waveform(e, ae),
       originalButton("Original", theme::abOriginal),
       masteredButton("Mastered", theme::abMastered),
       levelMatchButton("Level-matched", theme::abOriginal)
 {
     setOpaque(true);
 
+    addAndMakeVisible(waveform);
     addAndMakeVisible(history);
     addAndMakeVisible(gainReduction);
 
@@ -326,6 +330,20 @@ juce::Rectangle<int> MasterSection::getReadoutArea() const
     return main.removeFromTop(theme::masterReadoutHeight);
 }
 
+juce::Rectangle<int> MasterSection::getCentreArea() const
+{
+    auto main = getLocalBounds().reduced(theme::masterPadding);
+    main.removeFromRight(theme::masterSideWidth + theme::masterPadding);
+    main.removeFromTop(sectionTitleHeight + theme::masterReadoutHeight + rowGap);
+    return main;
+}
+
+juce::Rectangle<int> MasterSection::getAbArea() const
+{
+    auto lower = getCentreArea().removeFromBottom(theme::masterHistoryHeight);
+    return lower.removeFromLeft(juce::jmin(lower.getWidth() / 2, theme::masterAbWidth));
+}
+
 juce::Rectangle<int> MasterSection::getSummaryArea() const
 {
     auto side = getSideArea();
@@ -339,25 +357,28 @@ juce::Rectangle<int> MasterSection::getSummaryArea() const
 
 void MasterSection::resized()
 {
-    // Main column.
-    auto main = getLocalBounds().reduced(theme::masterPadding);
-    main.removeFromRight(theme::masterSideWidth + theme::masterPadding);
-    main.removeFromTop(sectionTitleHeight + theme::masterReadoutHeight + rowGap);
+    // Centre column: the readouts on top (painted), the waveform (large), then the A/B controls and the
+    // loudness history (smaller).
+    auto centre = getCentreArea();
+    auto lower = centre.removeFromBottom(theme::masterHistoryHeight);
+    centre.removeFromBottom(rowGap);
+    waveform.setBounds(centre);
+    waveform.setVisible(centre.getHeight() >= theme::masterWaveMinHeight);
 
-    auto historyRow = main.removeFromTop(theme::masterHistoryHeight);
-    gainReduction.setBounds(historyRow.removeFromRight(theme::masterGainReductionWidth));
-    historyRow.removeFromRight(6);
-    history.setBounds(historyRow);
-    main.removeFromTop(rowGap);
+    auto abArea = getAbArea();
+    lower.removeFromLeft(abArea.getWidth() + rowGap);
+    gainReduction.setBounds(lower.removeFromRight(theme::masterGainReductionWidth));
+    lower.removeFromRight(6);
+    history.setBounds(lower);
 
-    auto abRow = main.removeFromTop(theme::masterAbHeight).withWidth(juce::jmin(main.getWidth(), theme::masterAbWidth));
-    auto abButtons = abRow.removeFromTop(abRow.getHeight() - 22);
+    auto abButtons = abArea.removeFromTop(abButtonsHeight);
     originalButton.setBounds(abButtons.removeFromLeft(abButtons.getWidth() / 2));
     masteredButton.setBounds(abButtons);
-    abRow.removeFromTop(4);
-    levelMatchButton.setBounds(abRow.removeFromLeft(110));
-    abRow.removeFromLeft(6);
-    resetButton.setBounds(abRow.removeFromLeft(60));
+    abArea.removeFromTop(4);
+    auto abControls = abArea.removeFromTop(abControlsHeight);
+    levelMatchButton.setBounds(abControls.removeFromLeft(110));
+    abControls.removeFromLeft(6);
+    resetButton.setBounds(abControls.removeFromLeft(60));
 
     // The assistant column.
     auto side = getSideArea();
@@ -396,26 +417,22 @@ void MasterSection::paint(juce::Graphics& g)
     g.drawText("Master", main.removeFromTop(sectionTitleHeight), juce::Justification::centredLeft, false);
     paintReadouts(g, getReadoutArea());
 
-    // The A/B row's note: how much the Original is turned while level-matched.
+    // The A/B controls' note, under them: how much the Original is turned while level-matched.
+    const auto note = getAbArea().withTrimmedTop(abButtonsHeight + 4 + abControlsHeight + 4);
     if (edit.getMaster().devices.isEmpty())
     {
         g.setColour(theme::textDim);
         g.setFont(theme::font(theme::loudnessSmallFontHeight));
-        g.drawText("The master has no devices yet: analyse the mix for a suggestion, or add a mastering chain.",
-                   originalButton.getBounds()
-                       .withRight(main.getRight())
-                       .translated(0, theme::masterAbHeight + 4)
-                       .withHeight(18),
-                   juce::Justification::centredLeft, true);
+        g.drawFittedText("The master has no devices yet: analyse the mix for a suggestion, or add a mastering chain.",
+                         note, juce::Justification::topLeft, 3);
     }
     else if (engine.isLevelMatchEnabled() && edit.getMaster().chainBypassed)
     {
         g.setColour(theme::textDim);
         g.setFont(theme::font(theme::loudnessSmallFontHeight));
-        g.drawText("Original turned " + formatSigned(static_cast<double>(meters.levelMatchDb), "dB") +
-                       " to match the master",
-                   resetButton.getBounds().withLeft(resetButton.getRight() + 10).withRight(main.getRight()),
-                   juce::Justification::centredLeft, true);
+        g.drawFittedText("Original turned " + formatSigned(static_cast<double>(meters.levelMatchDb), "dB") +
+                             " to match the master",
+                         note, juce::Justification::topLeft, 2);
     }
 
     // The assistant column.

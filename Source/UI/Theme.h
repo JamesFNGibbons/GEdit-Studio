@@ -398,6 +398,37 @@ constexpr float deviceTitleFontHeight = 11.5f;
 constexpr float deviceLabelFontHeight = 10.0f;
 constexpr float deviceDropMarkerWidth = 3.0f;
 
+// --- Master waveform ------------------------------------------------------------------------------
+// UI/Master/MasterWaveform: a DJ-style waveform of the original or mastered mix (true peaks, an RMS
+// body inside them), a gain-reduction lane and an overview strip. Original is blue and Mastered orange,
+// like the A/B switch.
+inline const juce::Colour masterWaveBed{0xff0b0c0e};
+inline const juce::Colour masterWaveOriginalPeak{0xff2f7fa6};
+inline const juce::Colour masterWaveOriginalRms{0xff9adcf8};
+inline const juce::Colour masterWaveMasteredPeak{0xffb8692a};
+inline const juce::Colour masterWaveMasteredRms{0xffffc788};
+inline const juce::Colour masterWaveGhost{0x55c9ced6};     // the original behind the mastered (overlay)
+inline const juce::Colour masterWaveOver{0xffff3b3b};      // samples at or above the ceiling
+inline const juce::Colour masterWaveCentre{0x26ffffff};    // the zero line
+inline const juce::Colour masterWaveFullScale{0x50ffffff}; // 0 dBFS
+inline const juce::Colour masterWaveCeiling{0xc0ffa53d};   // the limiter's ceiling
+inline const juce::Colour masterWavePlayhead{0xffffffff};
+inline const juce::Colour masterWaveGrBed{0xff111316};
+inline const juce::Colour masterWaveGrHeavy{0x40ff5a5a}; // behind columns with more than the heavy GR
+inline const juce::Colour masterWaveBadge{0x30ff5a5a};
+inline const juce::Colour masterWaveBadgeText{0xffff7a7a};
+constexpr int masterWaveToolbarHeight = 22;
+constexpr int masterWaveGrLaneHeight = 26;
+constexpr int masterWaveOverviewHeight = 26;
+constexpr int masterWaveMinHeight = 150; // below this the waveform is not shown
+constexpr int masterWaveMaxBucketPx = 8; // deepest zoom: one 64-sample bucket this many pixels wide
+constexpr int masterWavePlayheadHz = 30;
+constexpr int masterWaveDebounceMs = 600;    // re-render this long after the last change
+constexpr float masterWaveGrScaleDb = 12.0f; // the gain-reduction lane's full height
+constexpr float masterWaveHeavyGrDb = 3.0f;  // shaded above this
+constexpr float masterWaveDbRange = 48.0f;   // the dB scale's depth below 0 dBFS
+constexpr float masterWaveFontHeight = 11.0f;
+
 // --- Loudness and the Master section ------------------------------------------------------------
 // UI/Master: LUFS readouts, the loudness history, the gain-reduction meter, the A/B switch and the
 // mastering assistant's workspace.
