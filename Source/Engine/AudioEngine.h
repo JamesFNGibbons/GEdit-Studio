@@ -104,6 +104,8 @@ public:
         file. Stops playback. Message thread. */
     juce::Result prepareProject(model::Edit::ProjectState& project);
 
+    /** Starts the transport. From stop, the master loudness measurements start again
+        (MasterBus::requestAutoReset). */
     void play();
     void stop();
     bool isPlaying() const noexcept;
@@ -142,7 +144,8 @@ public:
     /** Loudness of the master bus while playing: the mastered output (after the master devices) and the
         original mix (before them), the devices' gain reduction and the A/B level-match gain. Any thread. */
     MasterMeters getMasterMeters() const noexcept;
-    /** Start the master loudness measurements (integrated, range, true peak) again. Any thread. */
+    /** Start the master loudness measurements (integrated, range, true peak) again. They also restart by
+        themselves on play from stop and, debounced, when the master chain changes. Any thread. */
     void resetMasterMeters() noexcept;
     /** Level-match the master A/B comparison (on by default; see MasterBus). Any thread. */
     void setLevelMatchEnabled(bool enabled) noexcept;

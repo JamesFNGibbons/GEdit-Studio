@@ -59,6 +59,8 @@ void MasterBus::prepare(double sampleRate, int maxBlockSize)
     originalMix.setCurrentAndTargetValue(originalWanted ? 1.0f : 0.0f);
     matchGain.reset(sampleRate, matchRampSeconds);
     matchGain.setCurrentAndTargetValue(1.0f);
+    minAutoResetSamples = static_cast<juce::int64>(std::ceil(minAutoResetSeconds * sampleRate));
+    samplesSinceReset = minAutoResetSamples; // the first automatic reset is honoured at once
 }
 
 float MasterBus::computeLevelMatchDb(const dsp::LoudnessMeter::Reading& mastered,
@@ -82,11 +84,20 @@ void MasterBus::processMaster(juce::AudioBuffer<float>& mix, int numSamples) noe
         return;
     }
 
-    if (resetRequested.exchange(false))
+    // A manual reset happens at once; an automatic one at most once per minAutoResetSeconds of audio
+    // (a held request is honoured when the window ends).
+    bool reset = resetRequested.exchange(false);
+    if (!reset && samplesSinceReset >= minAutoResetSamples && autoResetRequested.load())
+        reset = true;
+    if (reset)
     {
+        autoResetRequested.store(false);
         originalMeter.reset();
         masteredMeter.reset();
+        samplesSinceReset = 0;
+        resetCount.fetch_add(1);
     }
+    samplesSinceReset += numSamples;
 
     // The original: measured, and kept for the A/B switch.
     originalMeter.process(mix, numSamples);

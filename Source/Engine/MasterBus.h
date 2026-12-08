@@ -53,7 +53,12 @@ struct MasterMeters
     A/B is level-matched: the original is played at the integrated-loudness difference between the two
     (short-term until there is enough audio for an integrated reading), so the louder one doesn't sound
     better just for being louder. The chain keeps running while the original plays, so its meters and
-    state stay live and switching back never clicks.
+    state stay live and switching back never clicks. Both meters therefore always measure the same
+    thing whichever version plays: "mastered" is after the chain, "original" before it.
+
+    The integrated measurements start again by themselves when what they measure changes (playback
+    from stop, a different master chain: see requestAutoReset), so they never average in audio from
+    before the current chain.
 
     Owned by AudioEngine's implementation. prepare() runs before the device starts (never during
     processing); processMaster() on the audio thread; the setters and getMeters() from any thread. */
@@ -84,6 +89,21 @@ public:
         block. Any thread. */
     void resetMeters() noexcept { resetRequested.store(true); }
 
+    /** Start the loudness measurements again because what they measure has changed: playback started
+        from stop, or the master chain's devices or settings changed (AudioEngine calls this, the latter
+        debounced). Unlike resetMeters() it is rate-limited on the audio thread: at most one automatic
+        reset per minAutoResetSeconds of processed audio. A request inside that window is held and
+        honoured when the window ends, so the readings always end up measuring only what came after the
+        last change. Any thread. */
+    void requestAutoReset() noexcept { autoResetRequested.store(true); }
+
+    /** Least audio between two automatic resets, in seconds. */
+    static constexpr double minAutoResetSeconds = 0.5;
+
+    /** How many times the measurements have been started again (manual or automatic), so a view can
+        clear what it drew from the old readings. Any thread. */
+    juce::uint32 getResetCount() const noexcept { return resetCount.load(); }
+
     /** Level-match the A/B comparison (on by default). Any thread. */
     void setLevelMatchEnabled(bool enabled) noexcept { levelMatch.store(enabled); }
     bool isLevelMatchEnabled() const noexcept { return levelMatch.load(); }
@@ -108,10 +128,14 @@ private:
     juce::SmoothedValue<float> matchGain{1.0f};   // linear gain on the original
     DeviceChain* currentChain = nullptr;
     bool originalWanted = false;
+    // Audio thread: samples processed since the last reset, and the rate limit for automatic ones.
+    juce::int64 samplesSinceReset = 0;
+    juce::int64 minAutoResetSamples = 0;
 
     AtomicReading masteredReading{}, originalReading{};
     std::atomic<float> gainReduction{0.0f}, levelMatchDb{0.0f};
-    std::atomic<bool> levelMatch{true}, resetRequested{false};
+    std::atomic<bool> levelMatch{true}, resetRequested{false}, autoResetRequested{false};
+    std::atomic<juce::uint32> resetCount{0};
 };
 
 } // namespace gedit::engine
