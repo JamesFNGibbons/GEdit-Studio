@@ -25,11 +25,15 @@
 #include "Core/Jobs/JobQueue.h"
 #include "Engine/Mastering/MasterPreviewJob.h"
 #include "Model/Edit.h"
+#include "UI/Master/WaveformScale.h"
+#include "UI/Master/WaveformStream.h"
 #include "UI/Widgets/ToggleTextButton.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <limits>
 #include <memory>
+#include <vector>
 
 namespace gedit::engine
 {
@@ -42,9 +46,11 @@ namespace gedit::ui
 /** The Master tab's waveform: the whole mix as DJ software shows it, so you can see what the master
     chain does to the peaks and troughs and whether it is squashing them.
 
-    - The real peaks and troughs (min/max of the samples, from engine::WaveformPeaks) on a linear
-      amplitude scale (dB optional), with the RMS body inside them, the zero, 0 dBFS and limiter
-      ceiling lines, and everything at or over the ceiling in red. Deep zoom draws each 64-sample
+    - The real peaks and troughs (min/max of the samples, from engine::WaveformPeaks) on a CALIBRATED,
+      fixed amplitude scale (WaveformScale: the edge is +1 dBFS, linear or dB), never fitted to the
+      audio, so a quiet track is drawn small and gain or a limiter visibly grows it. The RMS body is
+      inside the peaks; a dBFS ruler on the left; the zero, 0 dBFS, -6 dBFS and limiter ceiling lines;
+      everything at or over the ceiling (or 0 dBFS) in red, with a mark at the edge over 0 dBFS. Deep zoom draws each 64-sample
       bucket as a block: the real extremes, never interpolated.
     - Shows the Original or the Mastered mix, following the A/B switch. Overlay puts the original
       behind the mastered as a ghost at the same scale (not level-matched), so flattened peaks show.
@@ -55,8 +61,10 @@ namespace gedit::ui
       see the whole track; the overview strip shows and moves the visible range.
 
     Re-rendered in the background (engine::MasterPreviewJob on its own queue) about 600 ms after the
-    arrangement or the master chain last changed; stale renders are cancelled and the old picture
-    stays up, marked "Updating...", until the new one arrives. Message thread. */
+    arrangement or the master chain last changed; stale renders are cancelled. The render streams in:
+    the job posts partial previews to its feed, and the view draws them filling in from the left behind
+    a glowing write head, new columns fading in, with the previous render dimmed ahead of it (so a
+    change sweeps across) and a progress bar in the toolbar. Message thread. */
 class MasterWaveform : public juce::Component,
                        public juce::SettableTooltipClient,
                        private model::Edit::Listener,
@@ -95,9 +103,27 @@ private:
     void setPreview(std::shared_ptr<const engine::MasterPreview> next);
     void updateTimer();
 
+    // --- streaming in ---------------------------------------------------------------------------
+    /** Takes the render's newest partial preview from its feed, if there is one. */
+    void pollStream();
+    /** Samples [start, end) have just arrived: fade them in and repaint them. */
+    void addArrival(double start, double end);
+    /** Repaints the fading columns and forgets those that have finished fading in. */
+    void updateFades();
+    /** Repaints the columns showing samples [start, end), with the write head's glow, in the waveform,
+        the gain-reduction lane and the overview. */
+    void repaintSamples(double start, double end);
+    /** The fade-in opacity of the column at `sample` (1 unless it arrived in the last fade time). */
+    float fadeAt(double sample, double nowMs) const noexcept;
+
     // --- view -----------------------------------------------------------------------------------
     bool showingOriginal() const noexcept;
+    /** The version on show (Original or Mastered) of `p`, or null. */
+    const engine::MasterPreviewVersion* versionOf(const engine::MasterPreview* p) const noexcept;
+    /** The last complete render's version on show (null before the first). */
     const engine::MasterPreviewVersion* getShownVersion() const noexcept;
+    /** The render streaming in, else the last complete one (null before the first). */
+    const engine::MasterPreview* getLatest() const noexcept;
     double getTotalSamples() const noexcept;
     double getMinViewLength() const noexcept;
     void setView(double start, double length);
@@ -108,8 +134,10 @@ private:
     double getPlayheadSample() const noexcept;
     void updateReadout();
     void updateButtons();
+    WaveformScale::Mode getScaleMode() const noexcept;
 
     juce::Rectangle<int> getToolbarArea() const;
+    juce::Rectangle<int> getRulerArea() const;
     juce::Rectangle<int> getWaveArea() const;
     juce::Rectangle<int> getReductionArea() const;
     juce::Rectangle<int> getOverviewArea() const;
@@ -121,24 +149,43 @@ private:
         normal,
         ghost
     };
-    float yFor(float value, float centre, float halfHeight) const noexcept;
-    void paintWave(juce::Graphics&, juce::Rectangle<int> area) const;
-    void paintVersion(juce::Graphics&, juce::Rectangle<int> area, const engine::MasterPreviewVersion&, Style) const;
+    /** Which layer a version is drawn on while a render streams in: the new render (up to its write
+        head, fading in) or the previous one (dimmed, ahead of the write head and under fading columns). */
+    enum class Layer
+    {
+        live,
+        backdrop
+    };
+    /** What a paint pass shares: the time, the write head (in samples; past the end when complete). */
+    struct Pass
+    {
+        double nowMs = 0.0;
+        double edge = std::numeric_limits<double>::max();
+    };
+    /** The opacity of a column starting at `sample` on `layer` (0: not drawn). */
+    float layerAlpha(Layer layer, double sample, const Pass& pass) const noexcept;
+
+    void paintWave(juce::Graphics&, juce::Rectangle<int> area, const Pass&) const;
+    void paintRuler(juce::Graphics&, juce::Rectangle<int> area) const;
+    void paintVersion(juce::Graphics&, juce::Rectangle<int> area, const engine::MasterPreviewVersion&, Style, Layer,
+                      float ceiling, const Pass&) const;
     void paintColumn(juce::Graphics&, juce::Rectangle<int> area, float x0, float x1,
-                     const engine::WaveformPeaks::Bucket&, juce::Colour peak, juce::Colour rms, Style) const;
-    void paintReduction(juce::Graphics&, juce::Rectangle<int> area) const;
-    void paintOverview(juce::Graphics&, juce::Rectangle<int> area) const;
+                     const engine::WaveformPeaks::Bucket&, juce::Colour peak, juce::Colour rms, Style, float ceiling,
+                     float alpha) const;
+    void paintUnrendered(juce::Graphics&, juce::Rectangle<int> area, float fromX) const;
+    void paintWriteHead(juce::Graphics&, juce::Rectangle<int> area, float x, int glowPx) const;
+    void paintReduction(juce::Graphics&, juce::Rectangle<int> area, const Pass&) const;
+    void paintOverview(juce::Graphics&, juce::Rectangle<int> area, const Pass&) const;
     void paintToolbar(juce::Graphics&, juce::Rectangle<int> area) const;
     float xForSample(double sample, juce::Rectangle<int> area) const noexcept;
+    float overviewXForSample(double sample, juce::Rectangle<int> area) const noexcept;
 
     model::Edit& edit;
     engine::AudioEngine& engine;
 
-    std::shared_ptr<const engine::MasterPreview> preview;
+    std::shared_ptr<const engine::MasterPreview> preview; ///< the last complete render
     engine::OverCompression assessment;
-    float amplitudeTop = 1.0f; ///< linear amplitude at the top of the waveform
-    float ceilingGain = 1.0f;  ///< linear; samples at or above it are drawn red
-    juce::String readout;      ///< crest of the visible section and the track's PLR
+    juce::String readout; ///< crest of the visible section and the track's PLR
 
     ToggleTextButton overlayButton, dbButton, colourButton;
     bool overlay = false, dbScale = false, bandColours = false;
@@ -165,8 +212,20 @@ private:
     bool renderPending = true;
     juce::String renderError; // why the last render failed, shown in place of the waveform
 
+    // Streaming in.
+    PreviewStream stream;                                    ///< the current render and its newest partial
+    std::shared_ptr<engine::MasterPreviewFeed> feed;         ///< the current render's partials
+    juce::uint32 feedGeneration = 0;                         ///< the render `feed` belongs to
+    std::shared_ptr<const engine::MasterPreview> fadingFrom; ///< the previous render, while the last columns fade in
+    double renderProgress = 0.0;                             ///< 0..1, for the toolbar's progress bar
+    struct Arrival
+    {
+        double start = 0.0, end = 0.0; ///< samples
+        double timeMs = 0.0;           ///< when they arrived (juce::Time::getMillisecondCounterHiRes)
+    };
+    std::vector<Arrival> arrivals; ///< columns still fading in
+
     core::JobQueue::JobId renderJob = 0;
-    juce::uint32 generation = 0;
     juce::TimedCallback debounce{[this] { startRender(); }};
     // Last, so it is destroyed first: no job callback can reach a half-destroyed view.
     core::JobQueue jobs{1};

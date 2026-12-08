@@ -86,9 +86,56 @@ struct MasterPreview
     /** The limiter's output ceiling (dBTP) if the chain has an enabled limiter. */
     std::optional<float> ceilingDb;
 
+    /** The whole arrangement's length in samples (known from the start, even in a partial preview). */
+    juce::int64 totalSamples = 0;
+    /** Samples rendered so far into both versions: totalSamples once complete. */
+    juce::int64 renderedSamples = 0;
+    /** False for a partial preview (see MasterPreviewFeed): its loudness readings aren't made yet, and
+        its peaks end at renderedSamples. */
+    bool complete = false;
+
     bool isEmpty() const noexcept { return original == nullptr || original->peaks.isEmpty(); }
+    /** How far the render has got, 0..1. */
+    double getProgress() const noexcept
+    {
+        if (complete || totalSamples <= 0)
+            return 1.0;
+        return static_cast<double>(renderedSamples) / static_cast<double>(totalSamples);
+    }
     /** The over-compression warning for the mastered version. */
     OverCompression assess() const;
+};
+
+/** The latest partial preview of a running MasterPreviewJob, handed from its worker to the message
+    thread: the worker post()s a new one every partialIntervalMs, replacing any not yet taken, and the
+    view take()s the newest when it next paints. Shared (std::shared_ptr) between the job and the view,
+    so either may go first. The lock is only held to swap a pointer; no object is freed under it. Any
+    thread (not the audio thread). */
+class MasterPreviewFeed
+{
+public:
+    /** Makes `partial` the newest, dropping any not yet taken. */
+    void post(std::shared_ptr<const MasterPreview> partial)
+    {
+        {
+            const juce::SpinLock::ScopedLockType sl(lock);
+            std::swap(latest, partial);
+        }
+        // `partial` now holds the one replaced, released here outside the lock.
+    }
+
+    /** The newest partial not yet taken, or null. */
+    std::shared_ptr<const MasterPreview> take()
+    {
+        std::shared_ptr<const MasterPreview> result;
+        const juce::SpinLock::ScopedLockType sl(lock);
+        std::swap(result, latest);
+        return result;
+    }
+
+private:
+    juce::SpinLock lock;
+    std::shared_ptr<const MasterPreview> latest;
 };
 
 /** A core::Job that renders the arrangement exactly as playback does (track devices, volumes, the
@@ -107,6 +154,11 @@ public:
     static constexpr int blockSize = 512;
     /** Samples per band-colour bin. */
     static constexpr int bandBinSamples = 1024;
+    /** Wall-clock time between partial previews. */
+    static constexpr double partialIntervalMs = 250.0;
+
+    /** Called on the worker with each partial preview. */
+    using PartialCallback = std::function<void(std::shared_ptr<const MasterPreview>)>;
 
     explicit MasterPreviewJob(MasterPreviewRequest request);
 
@@ -117,12 +169,18 @@ public:
         has completed successfully. Message thread. */
     std::shared_ptr<const MasterPreview> getResult() const noexcept { return result; }
 
-    /** The work itself, for tests: fills `out`. An empty arrangement gives an empty preview. Any thread
-        except the audio thread. */
+    /** Where the partial previews go while the job runs. Keep the pointer before queueing the job.
+        Any thread. */
+    std::shared_ptr<MasterPreviewFeed> getFeed() const noexcept { return feed; }
+
+    /** The work itself, for tests: fills `out`. An empty arrangement gives an empty preview. `partial`, if
+        set, is called every partialIntervalMs (and once at the start, with nothing rendered) with a
+        partial preview. Any thread except the audio thread. */
     static juce::Result render(const MasterPreviewRequest& job, MasterPreview& out,
                                const std::atomic<bool>* cancel = nullptr,
                                const std::function<void(double)>& progress = {},
-                               const dsp::EffectRegistry& registry = dsp::EffectRegistry::instance());
+                               const dsp::EffectRegistry& registry = dsp::EffectRegistry::instance(),
+                               const PartialCallback& partial = {});
 
     /** The ceiling of the last enabled limiter in `chain`, if any. Any thread except the audio thread. */
     static std::optional<float> findCeilingDb(const model::EffectChainState& chain,
@@ -131,6 +189,7 @@ public:
 private:
     const MasterPreviewRequest request;
     std::shared_ptr<MasterPreview> result = std::make_shared<MasterPreview>();
+    std::shared_ptr<MasterPreviewFeed> feed = std::make_shared<MasterPreviewFeed>();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MasterPreviewJob)
 };

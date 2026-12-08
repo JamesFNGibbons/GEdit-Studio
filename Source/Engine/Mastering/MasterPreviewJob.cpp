@@ -34,7 +34,8 @@ namespace gedit::engine
 
 namespace
 {
-constexpr int progressInterval = 64; // blocks between progress reports
+constexpr int progressInterval = 64;    // blocks between progress reports
+constexpr int partialCheckInterval = 8; // blocks between looks at the clock for a partial preview
 
 /** Streams one version of the mix into its peaks, bands and loudness meter. */
 struct VersionBuilder
@@ -61,6 +62,15 @@ struct VersionBuilder
         bands.process(left, right, count);
         juce::AudioBuffer<float> view(buffer.getArrayOfWritePointers(), 2, offset, count);
         meter.process(view, count);
+    }
+
+    /** Everything so far, as a partial version (no loudness reading yet). */
+    std::shared_ptr<const MasterPreviewVersion> snapshot() const
+    {
+        auto version = std::make_shared<MasterPreviewVersion>();
+        version->peaks = peaks.snapshot();
+        version->bands = bands.getBinsSoFar();
+        return version;
     }
 
     std::shared_ptr<const MasterPreviewVersion> finish()
@@ -128,7 +138,11 @@ MasterPreviewJob::MasterPreviewJob(MasterPreviewRequest r) : core::Job("Master P
 
 juce::Result MasterPreviewJob::run(core::JobContext& context)
 {
-    return render(request, *result, &context.getCancelFlag(), [&context](double p) { context.setProgress(p); });
+    auto partialFeed = feed;
+    return render(
+        request, *result, &context.getCancelFlag(), [&context](double p) { context.setProgress(p); },
+        dsp::EffectRegistry::instance(),
+        [partialFeed](std::shared_ptr<const MasterPreview> partial) { partialFeed->post(std::move(partial)); });
 }
 
 std::optional<float> MasterPreviewJob::findCeilingDb(const model::EffectChainState& chain,
@@ -152,9 +166,10 @@ std::optional<float> MasterPreviewJob::findCeilingDb(const model::EffectChainSta
 
 juce::Result MasterPreviewJob::render(const MasterPreviewRequest& job, MasterPreview& out,
                                       const std::atomic<bool>* cancel, const std::function<void(double)>& progress,
-                                      const dsp::EffectRegistry& registry)
+                                      const dsp::EffectRegistry& registry, const PartialCallback& partial)
 {
     out = {};
+    out.complete = true;
     out.snapshot = job.snapshot;
     out.sampleRate = renderRate(job);
     if (job.snapshot == nullptr || job.snapshot->secondsPerBeat <= 0.0)
@@ -172,6 +187,7 @@ juce::Result MasterPreviewJob::render(const MasterPreviewRequest& job, MasterPre
     const auto total = OfflineRenderer::getLengthInSamples(snapshot, settings);
     if (total <= 0)
         return juce::Result::ok();
+    out.totalSamples = total;
 
     // Straight through, as an export plays: the loop brace is for playback only.
     auto straight = snapshot;
@@ -226,6 +242,26 @@ juce::Result MasterPreviewJob::render(const MasterPreviewRequest& job, MasterPre
     const auto renderTotal = total + (master != nullptr ? latency : 0);
     int blocks = 0;
 
+    // A partial preview of everything rendered so far, every partialIntervalMs.
+    const auto postPartial = [&]
+    {
+        auto p = std::make_shared<MasterPreview>();
+        p->snapshot = out.snapshot;
+        p->sampleRate = rate;
+        p->hasChain = out.hasChain;
+        p->ceilingDb = out.ceilingDb;
+        p->totalSamples = total;
+        p->complete = false;
+        p->original = original.snapshot();
+        p->mastered = master != nullptr ? mastered.snapshot() : p->original;
+        p->renderedSamples =
+            juce::jmin(p->original->peaks.getLengthInSamples(), p->mastered->peaks.getLengthInSamples());
+        partial(std::move(p));
+    };
+    auto lastPartialMs = juce::Time::getMillisecondCounterHiRes();
+    if (partial)
+        postPartial(); // nothing rendered yet: the length, so the view can lay out
+
     for (juce::int64 done = 0; done < renderTotal;)
     {
         if (cancel != nullptr && cancel->load())
@@ -256,12 +292,23 @@ juce::Result MasterPreviewJob::render(const MasterPreviewRequest& job, MasterPre
         }
 
         done += n;
-        if (progress && (++blocks % progressInterval == 0 || done == renderTotal))
+        ++blocks;
+        if (progress && (blocks % progressInterval == 0 || done == renderTotal))
             progress(static_cast<double>(done) / static_cast<double>(renderTotal));
+        if (partial && blocks % partialCheckInterval == 0 && done < renderTotal)
+        {
+            const auto now = juce::Time::getMillisecondCounterHiRes();
+            if (now - lastPartialMs >= partialIntervalMs)
+            {
+                lastPartialMs = now;
+                postPartial();
+            }
+        }
     }
 
     out.original = original.finish();
     out.mastered = master != nullptr ? mastered.finish() : out.original;
+    out.renderedSamples = total;
     return juce::Result::ok();
 }
 

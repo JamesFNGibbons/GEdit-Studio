@@ -227,6 +227,119 @@ public:
                                               bruteForce(signal, level, i, &reduction).reductionDb, 1.0e-6f);
         }
 
+        beginTest("A partial snapshot is the full build's prefix, and covers the same samples at every level");
+        {
+            const auto whole = build(signal, false);
+            for (const auto cut : {1, 64, 100, 4096, 37777, 65536, 99999})
+            {
+                WaveformPeaksBuilder builder;
+                builder.prepare(rate, signal.getNumSamples());
+                // Fed in uneven pieces up to `cut`, then snapshotted mid-stream.
+                for (int done = 0; done < cut;)
+                {
+                    const auto n = juce::jmin(cut - done, 300);
+                    builder.process(signal.getReadPointer(0, done), signal.getReadPointer(1, done), n);
+                    done += n;
+                }
+                const auto partial = builder.snapshot();
+                const auto finished = static_cast<juce::int64>(cut / WaveformPeaks::samplesPerBucket);
+                expectEquals(partial.getLengthInSamples(), finished * WaveformPeaks::samplesPerBucket);
+                expectEquals(builder.getSamplesProcessed(), static_cast<juce::int64>(cut)); // unchanged
+                if (finished == 0)
+                {
+                    expect(partial.isEmpty());
+                    continue;
+                }
+
+                // The samples the snapshot covers, for brute force over the provisional buckets.
+                juce::AudioBuffer<float> prefix(2, static_cast<int>(partial.getLengthInSamples()));
+                for (int ch = 0; ch < 2; ++ch)
+                    prefix.copyFrom(ch, 0, signal, ch, 0, prefix.getNumSamples());
+
+                for (int level = 0; level < partial.getNumLevels(); ++level)
+                {
+                    const auto size = WaveformPeaks::getBucketSize(level);
+                    const auto buckets = partial.getNumBuckets(level);
+                    expectEquals(buckets, (partial.getLengthInSamples() + size - 1) / size);
+                    for (juce::int64 i = 0; i < buckets; ++i)
+                    {
+                        const bool finishedBucket = (i + 1) * size <= partial.getLengthInSamples();
+                        if (finishedBucket)
+                            expectSameBucket(partial.getBucket(level, i), whole.getBucket(level, i), 0.0f);
+                        else
+                            expectSameBucket(partial.getBucket(level, i), bruteForce(prefix, level, i),
+                                             0.5f / WaveformPeaks::rmsSteps + 1.0e-6f);
+                    }
+                }
+
+                // summarise() over the whole partial sees every sample in it.
+                const auto all = partial.summarise(0, partial.getLengthInSamples());
+                float lo = std::numeric_limits<float>::max(), hi = std::numeric_limits<float>::lowest();
+                for (int i = 0; i < prefix.getNumSamples(); ++i)
+                    for (int ch = 0; ch < 2; ++ch)
+                    {
+                        lo = juce::jmin(lo, prefix.getSample(ch, i));
+                        hi = juce::jmax(hi, prefix.getSample(ch, i));
+                    }
+                JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal")
+                expect(all.min == lo && all.max == hi);
+                JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+            }
+
+            // Snapshotting doesn't disturb the build.
+            WaveformPeaksBuilder builder;
+            builder.prepare(rate, signal.getNumSamples());
+            for (int done = 0; done < signal.getNumSamples();)
+            {
+                const auto n = juce::jmin(signal.getNumSamples() - done, 5000);
+                builder.process(signal.getReadPointer(0, done), signal.getReadPointer(1, done), n);
+                (void)builder.snapshot();
+                done += n;
+            }
+            const auto rebuilt = builder.finish();
+            expectEquals(rebuilt.getNumLevels(), whole.getNumLevels());
+            for (int level = 0; level < whole.getNumLevels(); ++level)
+                for (juce::int64 i = 0; i < whole.getNumBuckets(level); ++i)
+                    expectSameBucket(rebuilt.getBucket(level, i), whole.getBucket(level, i), 0.0f);
+        }
+
+        beginTest("The preview job posts partial previews that grow towards the final one");
+        {
+            const auto a = makeArrangement({});
+            MasterPreviewRequest request;
+            request.snapshot = a.snapshot;
+            request.audio = a.audio;
+            MasterPreview preview;
+            std::vector<std::shared_ptr<const MasterPreview>> partials;
+            expect(MasterPreviewJob::render(request, preview, nullptr, {}, dsp::EffectRegistry::instance(),
+                                            [&partials](std::shared_ptr<const MasterPreview> p)
+                                            { partials.push_back(std::move(p)); })
+                       .wasOk());
+            expect(preview.complete);
+            expectEquals(preview.renderedSamples, preview.totalSamples);
+            expect(!partials.empty()); // at least the one at the start
+            juce::int64 last = -1;
+            for (const auto& p : partials)
+            {
+                expect(!p->complete);
+                expectEquals(p->totalSamples, preview.totalSamples);
+                expect(p->renderedSamples >= last);
+                last = p->renderedSamples;
+                for (juce::int64 i = 0; i < p->original->peaks.getNumBuckets(0); ++i)
+                    expectSameBucket(p->original->peaks.getBucket(0, i), preview.original->peaks.getBucket(0, i), 0.0f);
+            }
+            expectEquals(partials.front()->renderedSamples, static_cast<juce::int64>(0));
+
+            // The feed keeps only the newest.
+            MasterPreviewFeed feed;
+            expect(feed.take() == nullptr);
+            feed.post(partials.front());
+            auto newest = std::make_shared<MasterPreview>();
+            feed.post(newest);
+            expect(feed.take() == newest);
+            expect(feed.take() == nullptr);
+        }
+
         beginTest("The preview job: mastered peaks are the original times the gain");
         {
             auto gainDb = 6.0f;
