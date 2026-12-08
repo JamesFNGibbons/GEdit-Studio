@@ -69,6 +69,9 @@ void ClickDetector::detect(const float* x, int length, int begin, int end, std::
         if (!ArModel::levinson(autocorrelation.data(), p, coefficients.data()))
             continue; // silence: nothing to find
 
+        if (settings.robustFit)
+            refitWithoutOutliers(x, fitStart, fitEnd);
+
         const int n = frameEnd - frameStart;
         forwardError.resize(toSize(n));
         backwardError.resize(toSize(n));
@@ -185,6 +188,54 @@ void ClickDetector::detect(const float* x, int length, int begin, int end, std::
     }
 }
 
+void ClickDetector::refitWithoutOutliers(const float* x, int fitStart, int fitEnd)
+{
+    // A click inside the fit window pollutes an autocorrelation fit: the model learns to predict
+    // part of the click, so only its sharpest samples stand out and the repair leaves the rest.
+    // Flag the window's excitation outliers under the first model and refit by the covariance
+    // method on only the prediction equations that avoid them.
+    const int p = settings.order;
+    const int fitLength = fitEnd - fitStart;
+    if (fitLength <= 4 * p)
+        return;
+
+    fitData.resize(toSize(fitLength));
+    fitExclude.assign(toSize(fitLength), 0);
+    magnitudes.resize(toSize(fitLength - p));
+    auto* data = fitData.data();
+    auto* exclude = fitExclude.data();
+    auto* mag = magnitudes.data();
+    const auto* a = coefficients.data();
+    for (int i = 0; i < fitLength; ++i)
+        data[i] = static_cast<double>(x[fitStart + i]);
+    for (int i = p; i < fitLength; ++i)
+    {
+        double prediction = 0.0;
+        for (int j = 0; j < p; ++j)
+            prediction += a[j] * data[i - 1 - j];
+        mag[i - p] = std::abs(data[i] - prediction);
+    }
+    // medianOf reorders, so keep a copy of the magnitudes in order.
+    fitResidual.assign(magnitudes.begin(), magnitudes.end());
+    const auto sigma = 1.4826 * restoration::medianOf(magnitudes);
+    const auto limit = std::max(0.6 * settings.threshold * sigma, settings.absoluteFloor);
+
+    bool anyOutlier = false;
+    const auto* residual = fitResidual.data();
+    for (int i = p; i < fitLength; ++i)
+        if (residual[i - p] > limit)
+        {
+            exclude[i] = 1;
+            anyOutlier = true;
+        }
+    if (!anyOutlier)
+        return;
+
+    robustCoefficients.resize(toSize(p));
+    if (ArModel::fitCovariance(data, fitLength, exclude, p, robustCoefficients.data()))
+        std::copy(robustCoefficients.begin(), robustCoefficients.end(), coefficients.begin());
+}
+
 int ClickDetector::detectAndRepair(float* x, int length, int blockBegin, int blockEnd,
                                    const ClickRepairOptions& options, std::vector<ClickRegion>& repaired)
 {
@@ -213,8 +264,11 @@ int ClickDetector::detectAndRepair(float* x, int length, int blockBegin, int blo
                                   ? std::clamp(2 * gap + 8, options.shortOrderMin, options.shortOrderMax)
                                   : options.longOrder;
             const int context = std::max(options.minContext, 4 * order);
-            if (!ArModel::repairGap(x, length, start, stop, order, context))
+            bool fellBack = false;
+            if (!ArModel::repairGap(x, length, start, stop, order, context, &fellBack))
                 continue;
+            if (fellBack)
+                ++numFallbacks;
 
             // A region a later pass finds again (an imperfect first repair) is the same click.
             bool seen = false;

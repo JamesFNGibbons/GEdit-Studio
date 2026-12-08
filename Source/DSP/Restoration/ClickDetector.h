@@ -51,6 +51,9 @@ struct ClickDetectorSettings
     /** Grow each click over the neighbouring samples that only one prediction direction flags
         (at most 2 * order each side), so longer or ringing clicks are covered whole. */
     bool extendSingleSided = false;
+    /** Refit each frame's model without the samples the first fit flags as outliers (covariance
+        method), so a click in the fit window can't teach the model to predict it. Costlier. */
+    bool robustFit = false;
 };
 
 /** A run of samples [start, end) judged to be a click, in buffer indices. */
@@ -110,11 +113,18 @@ public:
         musical onset rather than a click. `span` samples are compared on each side. */
     static bool looksLikeOnset(const float* x, int length, int start, int end, int span) noexcept;
 
+    /** Repairs that had to fall back to a straight line (the AR interpolation failed). */
+    int getNumFallbacks() const noexcept { return numFallbacks; }
+
 private:
+    void refitWithoutOutliers(const float* x, int fitStart, int fitEnd);
+
     ClickDetectorSettings settings;
     std::vector<double> autocorrelation, coefficients, forwardError, backwardError, magnitudes;
-    std::vector<unsigned char> flags;
+    std::vector<double> fitData, fitResidual, robustCoefficients;
+    std::vector<unsigned char> flags, fitExclude;
     std::vector<ClickRegion> found;
+    int numFallbacks = 0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ClickDetector)
 };

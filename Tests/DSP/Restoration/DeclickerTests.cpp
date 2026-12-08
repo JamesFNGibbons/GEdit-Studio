@@ -26,6 +26,7 @@
 #include "DSP/Restoration/Restoration.h"
 #include "RestorationTestSignals.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -103,6 +104,98 @@ public:
             logMessage("Clicks found: " + juce::String(found) + " of " + juce::String(numClicks) +
                        ", regions repaired: " + juce::String(static_cast<int>(stats.clickRegions.size())));
             expectGreaterOrEqual(found * 100, numClicks * 95);
+
+            // Diagnostics: where the remaining error is.
+            {
+                juce::int64 repairedSamples = 0;
+                for (const auto& region : stats.clickRegions)
+                    repairedSamples += region.second - region.first;
+                logMessage("Repaired samples: " + juce::String(repairedSamples) +
+                           ", straight-line fallbacks: " + juce::String(stats.clickFallbacks));
+                std::vector<unsigned char> repairedMask(static_cast<size_t>(length), 0);
+                for (const auto& region : stats.clickRegions)
+                    for (auto i = std::max<juce::int64>(0, region.first);
+                         i < std::min<juce::int64>(length, region.second); ++i)
+                        repairedMask[static_cast<size_t>(i)] = 1;
+                std::vector<unsigned char> clickMask(static_cast<size_t>(length), 0);
+                for (const auto& click : injected)
+                    for (int i = click.first; i < click.second; ++i)
+                        clickMask[static_cast<size_t>(i)] = 1;
+
+                const auto* c = clean.getReadPointer(0);
+                const auto* d = clicked.getReadPointer(0);
+                const auto* r = restored.getReadPointer(0);
+                double insideBefore = 0.0, insideAfter = 0.0, outsideBefore = 0.0, outsideAfter = 0.0;
+                double missedBefore = 0.0, missedAfter = 0.0;
+                int missedSamples = 0;
+                for (int i = 0; i < length; ++i)
+                {
+                    const auto eb = static_cast<double>(d[i]) - static_cast<double>(c[i]);
+                    const auto ea = static_cast<double>(r[i]) - static_cast<double>(c[i]);
+                    if (repairedMask[static_cast<size_t>(i)] != 0)
+                    {
+                        insideBefore += eb * eb;
+                        insideAfter += ea * ea;
+                    }
+                    else
+                    {
+                        outsideBefore += eb * eb;
+                        outsideAfter += ea * ea;
+                        if (clickMask[static_cast<size_t>(i)] != 0)
+                        {
+                            missedBefore += eb * eb;
+                            missedAfter += ea * ea;
+                            ++missedSamples;
+                        }
+                    }
+                }
+                logMessage("Error inside repaired regions: before " + juce::String(insideBefore, 5) + ", after " +
+                           juce::String(insideAfter, 5) + "; outside: before " + juce::String(outsideBefore, 5) +
+                           ", after " + juce::String(outsideAfter, 5));
+                logMessage("Click samples outside every region: " + juce::String(missedSamples) + ", error before " +
+                           juce::String(missedBefore, 5) + ", after " + juce::String(missedAfter, 5));
+
+                for (size_t k = 0; k < 3 && k < injected.size(); ++k)
+                {
+                    const auto& click = injected[k];
+                    juce::String bounds;
+                    for (const auto& region : stats.clickRegions)
+                        if (region.first < click.second + 64 && click.first - 64 < region.second)
+                            bounds << "[" << juce::String(region.first) << ", " << juce::String(region.second) << ") ";
+                    double maxBefore = 0.0, maxAfter = 0.0;
+                    for (int i = click.first; i < click.second; ++i)
+                    {
+                        maxBefore =
+                            std::max(maxBefore, std::abs(static_cast<double>(d[i]) - static_cast<double>(c[i])));
+                        maxAfter = std::max(maxAfter, std::abs(static_cast<double>(r[i]) - static_cast<double>(c[i])));
+                    }
+                    logMessage("Click " + juce::String(static_cast<int>(k)) + " [" + juce::String(click.first) + ", " +
+                               juce::String(click.second) + "): regions " + bounds + "max error before " +
+                               juce::String(maxBefore, 4) + ", after " + juce::String(maxAfter, 4));
+                }
+
+                // Alignment: the lag (output against clean) with the least error should be 0.
+                int bestLag = 0;
+                double bestError = -1.0;
+                const int from = static_cast<int>(0.5 * testRate);
+                const int count = static_cast<int>(testRate);
+                for (int lag = -8; lag <= 8; ++lag)
+                {
+                    double error = 0.0;
+                    for (int i = from; i < from + count; ++i)
+                    {
+                        const auto e = static_cast<double>(r[i + lag]) - static_cast<double>(c[i]);
+                        error += e * e;
+                    }
+                    if (bestError < 0.0 || error < bestError)
+                    {
+                        bestError = error;
+                        bestLag = lag;
+                    }
+                }
+                logMessage("Best output/clean lag: " + juce::String(bestLag));
+                expectEquals(bestLag, 0);
+            }
 
             const int start = static_cast<int>(0.1 * testRate);
             const int span = length - 2 * start;

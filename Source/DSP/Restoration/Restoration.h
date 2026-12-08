@@ -187,6 +187,7 @@ public:
     struct Stats
     {
         int clicksRepaired = 0;
+        int clickFallbacks = 0; // click repairs that fell back to a straight line
         int cracklesRepaired = 0;
         juce::int64 crackleSamplesLimited = 0;
         int clippedRunsRepaired = 0;
