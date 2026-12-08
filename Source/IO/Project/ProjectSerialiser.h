@@ -70,7 +70,12 @@ struct ProjectLoadReport
       original is found is dropped on load and its clips play the original.
     - Everything is stored as plain numbers and strings, so the files diff well in version control.
 
-    Version history: 1 = one source and one list of clips; 2 = sources and tracks.
+    - Clips (version 3, issues #32 and #33) have `warp`, `warpMarkers` (a list of {`sourceSeconds`,
+      `beat`}), `transposeSemitones`, `cents` and `preserveFormants`. Missing fields load as their
+      defaults; migrating a version 2 file sets `warp` to false on every clip, so it sounds the same.
+
+    Version history: 1 = one source and one list of clips; 2 = sources and tracks; 3 = clip warp and
+    pitch.
 
     Saving goes through AtomicFileWriter, so a crash never leaves a half-written project.
     All functions are stateless; call them from the message thread or a background thread. */
@@ -79,7 +84,7 @@ class ProjectSerialiser
 public:
     static constexpr const char* fileExtension = ".gedit";
     static constexpr const char* formatName = "gedit-project";
-    static constexpr int currentVersion = 2;
+    static constexpr int currentVersion = 3;
 
     /** The project as JSON. Source paths are made relative to `projectFile`'s folder. */
     static juce::var toJson(const model::Edit::ProjectState& project, const juce::File& projectFile);
