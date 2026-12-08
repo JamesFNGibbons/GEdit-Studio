@@ -424,6 +424,9 @@ public:
             expect(c->preserveFormants);
             expect(c->isTransposed());
             expectNear(c->getTransposition(), -7.5);
+            // A minor (8A) down 7 semitones is D minor; up 15 is C minor.
+            expect(SourceKey{9, true}.transposedBy(-7) == SourceKey{2, true});
+            expect(SourceKey{9, true}.transposedBy(15) == SourceKey{0, true});
             // Pitch doesn't change timing.
             expectNear(e.getClipLengthBeats(*c), 120.0);
             e.undo();

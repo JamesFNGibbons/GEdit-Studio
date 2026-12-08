@@ -35,10 +35,12 @@ ClipDetailView::ClipDetailView(model::Edit& e, model::EditorState& s, engine::Au
       thumbnails(t),
       clipBox(e),
       sampleBox(e),
+      warpBox(e),
       sampleEditor(e, s, en, t)
 {
     addChildComponent(clipBox);
     addChildComponent(sampleBox);
+    addChildComponent(warpBox);
     addChildComponent(sampleEditor);
 
     edit.addListener(this);
@@ -96,6 +98,7 @@ void ClipDetailView::refresh()
         hasClip = nowHasClip;
         clipBox.setVisible(hasClip);
         sampleBox.setVisible(hasClip);
+        warpBox.setVisible(hasClip);
         sampleEditor.setVisible(hasClip);
         repaint();
     }
@@ -110,6 +113,7 @@ void ClipDetailView::refresh()
     updateSourceInfo(source != nullptr ? source->file : juce::File());
     clipBox.update(*clip);
     sampleBox.update(*clip, sourceInfo);
+    warpBox.update(*clip);
     sampleEditor.setClip(clip->id);
 }
 
@@ -133,6 +137,8 @@ void ClipDetailView::resized()
     clipBox.setBounds(r.removeFromLeft(ClipBox::preferredWidth));
     r.removeFromLeft(theme::panelGap);
     sampleBox.setBounds(r.removeFromLeft(SampleBox::preferredWidth));
+    r.removeFromLeft(theme::panelGap);
+    warpBox.setBounds(r.removeFromLeft(WarpBox::preferredWidth));
     r.removeFromLeft(theme::panelGap);
     sampleEditor.setBounds(r);
 }

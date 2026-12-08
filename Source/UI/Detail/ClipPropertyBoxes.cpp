@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -363,6 +363,155 @@ void SampleBox::resized()
     beatRow.removeFromLeft(4);
     nudgeLeftButton.setBounds(beatRow.removeFromLeft(28));
     nudgeRightButton.setBounds(beatRow.removeFromLeft(28));
+}
+
+//==============================================================================================
+WarpBox::WarpBox(model::Edit& e) : PropertyBox("Warp / Pitch"), edit(e), keyChip(KeyChip::Style::full)
+{
+    // --- warp ---------------------------------------------------------------------------------
+    warpButton.setButtonText("Warp");
+    warpButton.setClickingTogglesState(true);
+    warpButton.setTooltip("Warp: stretch the clip to the project tempo, so it stays in time when the tempo "
+                          "changes. Off: it plays at its original speed");
+    warpButton.onClick = [this]
+    {
+        if (clipId)
+            edit.setClipWarp(*clipId, warpButton.getToggleState());
+    };
+
+    // --- pitch --------------------------------------------------------------------------------
+    transposeBox.setRange(-model::Clip::maxTransposeSemitones, model::Clip::maxTransposeSemitones, 1.0);
+    transposeBox.setDefaultValue(0.0);
+    transposeBox.setDragSensitivity(0.1);
+    transposeBox.setNumDecimalPlaces(0);
+    transposeBox.setSuffix(" st");
+    transposeBox.setTooltip("Transpose the clip in semitones (double-click to reset)");
+    transposeBox.onValueChange = [this](double v)
+    {
+        if (clipId)
+            edit.setClipTranspose(*clipId, juce::roundToInt(v));
+    };
+    wrapInGesture(transposeBox, "Transpose Clip");
+
+    centsBox.setRange(-model::Clip::maxCents, model::Clip::maxCents, 1.0);
+    centsBox.setDefaultValue(0.0);
+    centsBox.setDragSensitivity(0.25);
+    centsBox.setNumDecimalPlaces(0);
+    centsBox.setSuffix(" ct");
+    centsBox.setTooltip("Fine-tune the clip in cents, hundredths of a semitone (double-click to reset)");
+    centsBox.onValueChange = [this](double v)
+    {
+        if (clipId)
+            edit.setClipCents(*clipId, juce::roundToInt(v));
+    };
+    wrapInGesture(centsBox, "Detune Clip");
+
+    formantsButton.setButtonText("Formants");
+    formantsButton.setClickingTogglesState(true);
+    formantsButton.setTooltip("Preserve formants: keep voices sounding natural when the pitch moves");
+    formantsButton.onClick = [this]
+    {
+        if (clipId)
+            edit.setClipPreserveFormants(*clipId, formantsButton.getToggleState());
+    };
+
+    for (auto* b : {&warpButton, &formantsButton})
+    {
+        styleButton(*b);
+        addAndMakeVisible(*b);
+    }
+    addAndMakeVisible(transposeBox);
+    addAndMakeVisible(centsBox);
+    addChildComponent(keyChip); // shown once the source's key is known
+}
+
+void WarpBox::wrapInGesture(NumberBox& box, const juce::String& name)
+{
+    box.onDragStart = [this, name] { edit.beginGesture(name); };
+    box.onDragEnd = [this] { edit.endGesture(); };
+}
+
+void WarpBox::update(const model::Clip& clip)
+{
+    clipId = clip.id;
+    const auto* source = edit.findSourceOfClip(clip);
+    const auto bpm = source != nullptr ? source->bpm : 0.0;
+
+    warpButton.setToggleState(clip.warp, juce::dontSendNotification);
+    formantsButton.setToggleState(clip.preserveFormants, juce::dontSendNotification);
+    transposeBox.setValue(clip.transposeSemitones, juce::dontSendNotification);
+    centsBox.setValue(clip.cents, juce::dontSendNotification);
+
+    originalTempo = bpm > 0.0 ? juce::String(bpm, 2) + " BPM" : juce::String("tempo unknown");
+    warpButton.setTooltip(bpm > 0.0 ? "Warp: stretch the clip from its original " + juce::String(bpm, 2) +
+                                          " BPM to the project tempo. Off: it plays at its original speed"
+                                    : "Warp: stretch the clip to the project tempo once its file's tempo is "
+                                      "known (set it in the Sample box)");
+
+    // The key it plays in: the detected key moved by the transposition (cents round to the nearest
+    // semitone).
+    if (source != nullptr && source->key)
+        keyChip.setKey(source->key->transposedBy(static_cast<int>(std::lround(clip.getTransposition()))),
+                       source->keyConfidence);
+    else
+        keyChip.setKey(std::nullopt, 0.0);
+    keyChip.setVisible(keyChip.hasKey());
+    resized();
+    repaint();
+}
+
+void WarpBox::paint(juce::Graphics& g)
+{
+    PropertyBox::paint(g);
+
+    g.setColour(theme::textDim);
+    g.setFont(theme::font(11.0f));
+    g.drawText(originalTempo, tempoArea, juce::Justification::centredLeft, true);
+
+    drawCaption(g, transposeCaption, "Transp");
+    drawCaption(g, centsCaption, "Detune");
+    drawCaption(g, keyCaption, "Key");
+    if (!keyChip.hasKey())
+    {
+        g.setColour(theme::textDim);
+        g.setFont(theme::font(11.0f));
+        g.drawText("not detected", keyArea, juce::Justification::centredLeft, true);
+    }
+}
+
+void WarpBox::resized()
+{
+    auto r = getContentArea();
+    constexpr int captionWidth = 44;
+
+    auto warpRow = r.removeFromTop(rowHeight);
+    warpButton.setBounds(warpRow.removeFromLeft(48));
+    warpRow.removeFromLeft(6);
+    tempoArea = warpRow;
+    r.removeFromTop(rowGap);
+
+    auto transposeRow = r.removeFromTop(rowHeight);
+    transposeCaption = transposeRow.removeFromLeft(captionWidth);
+    transposeBox.setBounds(transposeRow.removeFromLeft(64));
+    r.removeFromTop(rowGap);
+
+    auto centsRow = r.removeFromTop(rowHeight);
+    centsCaption = centsRow.removeFromLeft(captionWidth);
+    centsBox.setBounds(centsRow.removeFromLeft(64));
+    r.removeFromTop(rowGap);
+
+    auto formantsRow = r.removeFromTop(rowHeight);
+    formantsButton.setBounds(formantsRow.removeFromLeft(72));
+    r.removeFromTop(rowGap);
+
+    auto keyRow = r.removeFromTop(rowHeight);
+    keyCaption = keyRow.removeFromLeft(captionWidth);
+    keyArea = keyRow;
+    if (keyChip.hasKey())
+    {
+        const auto chipWidth = juce::jmin(keyChip.getPreferredWidth(), keyRow.getWidth());
+        keyChip.setBounds(keyRow.removeFromLeft(chipWidth).withSizeKeepingCentre(chipWidth, theme::keyChipHeight));
+    }
 }
 
 } // namespace gedit::ui

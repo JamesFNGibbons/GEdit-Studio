@@ -47,6 +47,9 @@ struct SourceKey
     int tonic = 0; ///< pitch class, 0 = C ... 11 = B
     bool isMinor = false;
 
+    /** The key moved by `semitones` (a transposed clip's key, issue #33). Any thread. */
+    SourceKey transposedBy(int semitones) const noexcept { return {((tonic + semitones) % 12 + 12) % 12, isMinor}; }
+
     bool operator==(const SourceKey&) const = default;
 };
 
