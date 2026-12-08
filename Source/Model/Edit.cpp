@@ -958,14 +958,18 @@ void Edit::applyProjectGrid(State& s, const BeatGrid& grid, bool relayoutSingle)
     // Unwarped clips play at source speed: they keep their positions in seconds, so nothing overlaps or
     // opens gaps between them. Warped clips follow the tempo: they keep their positions and lengths in
     // beats, so they stay in sync with the grid and each other.
-    bool anyUnwarped = false;
+    bool anyUnwarped = false, anyWarped = false;
     for (auto& t : s.tracks)
         for (auto& c : t.clips)
-            if (!ClipTiming::isWarped(c))
+        {
+            if (ClipTiming::isWarped(c))
             {
-                c.timelineStartBeats *= ratio;
-                anyUnwarped = true;
+                anyWarped = true;
+                continue;
             }
+            c.timelineStartBeats *= ratio;
+            anyUnwarped = true;
+        }
 
     // Where the two kinds share a track they may now run into each other.
     const ClipTiming timing(grid);
@@ -975,8 +979,9 @@ void Edit::applyProjectGrid(State& s, const BeatGrid& grid, bool relayoutSingle)
         trimOverlaps(t.clips, timing);
     }
 
-    // The loop is a stretch of music: in beats, once every clip follows the tempo.
-    if (anyUnwarped)
+    // The loop is a stretch of music: it stays in beats once every clip follows the tempo, and keeps its
+    // place in seconds otherwise (as it always did).
+    if (anyUnwarped || !anyWarped)
     {
         s.loop.range.start *= ratio;
         s.loop.range.end *= ratio;
