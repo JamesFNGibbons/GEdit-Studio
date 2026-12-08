@@ -25,7 +25,9 @@
 #include "Engine/AudioEngine.h"
 #include "UI/Theme.h"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
 
 namespace gedit::ui
 {
