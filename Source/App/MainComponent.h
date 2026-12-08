@@ -305,6 +305,8 @@ private:
     /** Everything between the control bar and the status bar: one panel per section. */
     ui::SectionHost sections;
     static constexpr const char* sectionKey = "view.section";
+    /** The Stems panel's quality: "fast", "balanced" or "ultra" (ai::getStemQualityId()). */
+    static constexpr const char* stemQualityKey = "stems.quality";
 
     /** Drag handles between panels. */
     class Divider;

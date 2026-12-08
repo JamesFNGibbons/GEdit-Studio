@@ -53,7 +53,7 @@ enum MenuIds
     menuFadeOutLinear,
     menuFadeOutEqualPower,
     menuRemoveFades,
-    menuStemsFirst = 50, // to menuStemsFirst + 3 (addStemMenuItems)
+    menuStemsFirst = 50, // to menuStemsFirst + 10 (addStemMenuItems)
     menuColourBase = 100
 };
 } // namespace

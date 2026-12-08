@@ -22,6 +22,7 @@
 
 #include "UI/Stems/StemsPanel.h"
 
+#include "UI/Stems/ModelText.h"
 #include "UI/Theme.h"
 
 #include <initializer_list>
@@ -35,7 +36,7 @@ constexpr int qualityRadioGroup = 4201;
 constexpr int labelGap = 6, groupGap = 18;
 constexpr int titleHeight = 34, subtitleHeight = 20;
 constexpr int labelHeight = 14, hintHeight = 18, statusHeight = 18;
-constexpr int segmentWidth = 110, stemToggleWidth = 140, stemTogglesPerRow = 4;
+constexpr int segmentWidth = 104, stemToggleWidth = 140, stemTogglesPerRow = 4;
 
 juce::String getStemTooltip(ai::Stem stem)
 {
@@ -52,11 +53,7 @@ juce::String getStemTooltip(ai::Stem stem)
     return {};
 }
 
-juce::String qualityHintFor(ai::StemQuality quality)
-{
-    return quality == ai::StemQuality::ultra ? "Cleanest separation: several models combined. Takes longer."
-                                             : "One model, one pass. Quicker, a little less clean.";
-}
+juce::String qualityHintFor(ai::StemQuality quality) { return getQualityDescription(quality) + "."; }
 
 void styleSegment(juce::TextButton& b)
 {
@@ -72,15 +69,26 @@ const std::vector<ai::Stem> StemsPanel::selectableStems{ai::Stem::vocals,      a
 
 StemsPanel::StemsPanel()
 {
-    styleSegment(ultraButton);
-    styleSegment(fastButton);
+    for (auto* b : {&ultraButton, &balancedButton, &fastButton})
+    {
+        styleSegment(*b);
+        b->onClick = [this]
+        {
+            updateControls();
+            repaint();
+            if (onQualityChanged)
+                onQualityChanged(getQuality());
+        };
+    }
     ultraButton.setConnectedEdges(juce::Button::ConnectedOnRight);
+    balancedButton.setConnectedEdges(juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
     fastButton.setConnectedEdges(juce::Button::ConnectedOnLeft);
     ultraButton.setToggleState(true, juce::dontSendNotification);
-    ultraButton.setTooltip("Ultra: the best separation, combining several models. Slower.");
-    fastButton.setTooltip("Fast: one model, one pass. Quicker, with a little more bleed between stems.");
-    ultraButton.onClick = [this] { repaint(); };
-    fastButton.onClick = [this] { repaint(); };
+    ultraButton.setTooltip("Ultra: the cleanest separation, several models combined. Slowest, and the only "
+                           "quality with guitar and piano.");
+    balancedButton.setTooltip("Balanced: one larger model (SCNet XL). Cleaner drums and vocals than Fast, "
+                              "in a fraction of Ultra's time.");
+    fastButton.setTooltip("Fast: a quick 4-stem split with one model (HT Demucs), ready in seconds.");
 
     for (const auto stem : selectableStems)
     {
@@ -118,8 +126,8 @@ StemsPanel::StemsPanel()
             onCancel();
     };
 
-    for (auto* c : std::initializer_list<juce::Component*>{&ultraButton, &fastButton, &separateButton, &progressBar,
-                                                           &cancelButton})
+    for (auto* c : std::initializer_list<juce::Component*>{&ultraButton, &balancedButton, &fastButton, &separateButton,
+                                                           &progressBar, &cancelButton})
         addChildComponent(c);
     addChildComponent(previewList);
     updateControls();
@@ -172,9 +180,11 @@ StemSeparationRequest StemsPanel::getRequest() const
     StemSeparationRequest request;
     if (track)
         request.audioFile = track->file;
-    request.quality = fastButton.getToggleState() ? ai::StemQuality::fast : ai::StemQuality::ultra;
+    request.quality = getQuality();
+    // Stems the quality can't make (guitar and piano below Ultra) stay ticked but aren't asked for.
     for (size_t i = 0; i < selectableStems.size(); ++i)
-        if (stemToggles[static_cast<int>(i)]->getToggleState())
+        if (stemToggles[static_cast<int>(i)]->getToggleState() &&
+            ai::isStemAvailable(request.quality, selectableStems[i]))
             request.stems.push_back(selectableStems[i]);
     return request;
 }
@@ -183,16 +193,23 @@ void StemsPanel::updateControls()
 {
     const bool hasTrack = track.has_value();
     bool anyStem = false;
-    for (auto* c : std::initializer_list<juce::Component*>{&ultraButton, &fastButton})
+    const auto quality = getQuality();
+    for (auto* c : std::initializer_list<juce::Component*>{&ultraButton, &balancedButton, &fastButton})
     {
         c->setVisible(hasTrack);
         c->setEnabled(!busy);
     }
-    for (auto* t : stemToggles)
+    for (size_t i = 0; i < selectableStems.size(); ++i)
     {
+        auto* t = stemToggles[static_cast<int>(i)];
+        const auto stem = selectableStems[i];
+        const auto available = ai::isStemAvailable(quality, stem);
         t->setVisible(hasTrack);
-        t->setEnabled(!busy);
-        anyStem = anyStem || t->getToggleState();
+        t->setEnabled(!busy && available);
+        t->setTooltip(available ? getStemTooltip(stem)
+                                : ai::getStemName(stem) + " needs Ultra quality: Fast and Balanced separate "
+                                                          "vocals, drums, bass and other.");
+        anyStem = anyStem || (available && t->getToggleState());
     }
     separateButton.setVisible(hasTrack && !busy);
     separateButton.setEnabled(anyStem);
@@ -203,8 +220,29 @@ void StemsPanel::updateControls()
 
 void StemsPanel::setQuality(ai::StemQuality quality)
 {
-    (quality == ai::StemQuality::fast ? fastButton : ultraButton).setToggleState(true, juce::dontSendNotification);
+    auto& button = quality == ai::StemQuality::fast       ? fastButton
+                   : quality == ai::StemQuality::balanced ? balancedButton
+                                                          : ultraButton;
+    button.setToggleState(true, juce::dontSendNotification);
+    updateControls();
     repaint();
+}
+
+bool StemsPanel::isStemTicked(ai::Stem stem) const
+{
+    for (size_t i = 0; i < selectableStems.size(); ++i)
+        if (selectableStems[i] == stem)
+            return stemToggles[static_cast<int>(i)]->getToggleState();
+    return false;
+}
+
+ai::StemQuality StemsPanel::getQuality() const
+{
+    if (fastButton.getToggleState())
+        return ai::StemQuality::fast;
+    if (balancedButton.getToggleState())
+        return ai::StemQuality::balanced;
+    return ai::StemQuality::ultra;
 }
 
 void StemsPanel::setOverlay(juce::Component* newOverlay)
@@ -250,6 +288,7 @@ void StemsPanel::resized()
     column.removeFromTop(labelGap);
     auto qualityRow = column.removeFromTop(theme::stemsRowHeight);
     ultraButton.setBounds(qualityRow.removeFromLeft(segmentWidth));
+    balancedButton.setBounds(qualityRow.removeFromLeft(segmentWidth));
     fastButton.setBounds(qualityRow.removeFromLeft(segmentWidth));
     qualityHint = column.removeFromTop(hintHeight).withTrimmedTop(4);
     column.removeFromTop(groupGap);

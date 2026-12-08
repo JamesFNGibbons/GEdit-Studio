@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -37,7 +37,7 @@ namespace gedit::ui
 /** The first-run flow of the Stems section: explains stem separation, lets the user pick a quality
     and downloads that quality's models, then hands over to separating a track.
 
-        Welcome -> Quality (Ultra, recommended, or Fast) -> Download -> Done
+        Welcome -> Quality (Fast, Balanced, or Ultra, recommended) -> Download -> Done
 
     It fills whatever area it's given (normally the whole Stems section) and keeps its content in a
     centred column. It runs nothing itself: the app gives it each quality's models with setModels(),
@@ -104,6 +104,8 @@ private:
     class QualityCard;
 
     const std::vector<ai::ModelInfo>& getModels(ai::StemQuality quality) const;
+    /** The three cards, fast, balanced, ultra (indexed by ai::getStemQualityIndex()). */
+    std::array<QualityCard*, 3> getCards() const;
     float getOverallProgress() const;
     void startInstall();
     void updateControls();
@@ -119,13 +121,13 @@ private:
 
     Step step = Step::welcome;
     ai::StemQuality selectedQuality = ai::StemQuality::ultra;
-    std::array<std::vector<ai::ModelInfo>, 2> models; // indexed by StemQuality
+    std::array<std::vector<ai::ModelInfo>, 3> models; // indexed by ai::getStemQualityIndex()
     std::vector<float> progress;                      // the models being installed
     DownloadState downloadState = DownloadState::running;
     juce::String errorMessage;
 
     juce::TextButton primaryButton, secondaryButton;
-    std::unique_ptr<QualityCard> ultraCard, fastCard;
+    std::unique_ptr<QualityCard> ultraCard, balancedCard, fastCard;
 
     // Layout, worked out in resized().
     juce::Rectangle<int> column, stepperArea, titleArea, subtitleArea, illustrationArea, chipsArea, noteArea,

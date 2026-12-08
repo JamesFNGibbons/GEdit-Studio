@@ -32,6 +32,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <optional>
 #include <vector>
 
 namespace gedit::engine
@@ -92,19 +93,20 @@ struct StemMenuActions
     /** The Stems panel's current choice in words, e.g. "Vocals, Drums, Bass, Other", or empty if no stem is
         ticked there. */
     std::function<juce::String()> describePanelStems;
-    /** The Stems panel's current quality in words ("Ultra" or "Fast"). */
+    /** The Stems panel's current quality in words ("Fast", "Balanced" or "Ultra"). */
     std::function<juce::String()> describePanelQuality;
-    /** Separate the track's audio with the Stems panel's quality and put the stems below it. Empty `stems`:
-        the stems ticked in the Stems panel. */
-    std::function<void(const juce::Uuid& trackId, std::vector<ai::Stem> stems)> separate;
+    /** Separate the track's audio and put the stems below it. Empty `stems`: the stems ticked in the Stems
+        panel. No `quality`: the Stems panel's. */
+    std::function<void(const juce::Uuid& trackId, std::vector<ai::Stem> stems, std::optional<ai::StemQuality> quality)>
+        separate;
     /** Stop the separation that is running. */
     std::function<void()> cancel;
 };
 
-/** Add the "Separate Stems" submenu for `track` to `menu`: the Stems panel's choice, Vocals + Instrumental
-    and All 6 Stems. With a separation running it is a disabled item saying so, plus "Cancel Stem
+/** Add the "Separate Stems" submenu for `track` to `menu`: the Stems panel's choice, then a submenu per
+    quality (Fast, Balanced, Ultra) with Vocals + Instrumental, all its stems and the panel's stems. With a separation running it is a disabled item saying so, plus "Cancel Stem
     Separation"; for a track without clips, a disabled item saying there is nothing to separate. Uses the
-    item ids from `firstId` to firstId + 3; pass a result to handleStemMenuResult. Does nothing without
+    item ids from `firstId` to firstId + 10; pass a result to handleStemMenuResult. Does nothing without
     `actions.separate`. */
 void addStemMenuItems(juce::PopupMenu& menu, const StemMenuActions& actions, const model::Track& track, int firstId);
 /** Act on a menu result if it is one of addStemMenuItems' items (returns true then). */

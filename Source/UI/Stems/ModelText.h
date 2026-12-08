@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -47,10 +47,28 @@ inline juce::String formatByteSize(juce::int64 bytes)
     return (b < 10.0 * gb ? juce::String(b / gb, 1) : juce::String(juce::roundToInt(b / gb))) + " GB";
 }
 
-/** "Ultra" or "Fast". */
+/** "Fast", "Balanced" or "Ultra". */
 inline juce::String getQualityName(ai::StemQuality quality)
 {
-    return quality == ai::StemQuality::ultra ? "Ultra" : "Fast";
+    switch (quality)
+    {
+        case ai::StemQuality::fast: return "Fast";
+        case ai::StemQuality::balanced: return "Balanced";
+        case ai::StemQuality::ultra: return "Ultra";
+    }
+    return "Ultra";
+}
+
+/** What the quality gives, in a few plain words (the wizard's cards and the Stems panel's hint). */
+inline juce::String getQualityDescription(ai::StemQuality quality)
+{
+    switch (quality)
+    {
+        case ai::StemQuality::fast: return "Quick 4-stem split, ready in seconds";
+        case ai::StemQuality::balanced: return "Cleaner drums and vocals";
+        case ai::StemQuality::ultra: return "Cleanest separation, several models combined";
+    }
+    return {};
 }
 
 /** The total download size of `models`. */
