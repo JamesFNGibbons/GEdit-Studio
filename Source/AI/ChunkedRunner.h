@@ -42,7 +42,10 @@ enum class ChunkWindow
         Keeps most of each chunk at full weight. The default, as the MSST models were tuned with it. */
     fade,
     /** A periodic Hann window over the whole chunk: the smoothest cross-fade. */
-    hann
+    hann,
+    /** Demucs' and Unblend's split weight (unblend/apply.py `_split_weight`, transition power 1): rising
+        1, 2 .. chunkLength / 2, then falling back to 1, divided by its peak. Never zero. */
+    triangular
 };
 
 /** How ChunkedRunner splits audio into chunks. */
@@ -56,6 +59,10 @@ struct ChunkSettings
     /** Outputs the model makes per chunk (e.g. 4 for bass / drums / other / vocals). */
     int numStems = 1;
     ChunkWindow window = ChunkWindow::fade;
+    /** Samples from one chunk's start to the next. 0 (the default) uses chunkLength / numOverlap;
+        Unblend's split_overlap of 0.25 is int(chunkLength * 0.75), which no whole numOverlap gives.
+        Clamped to 1..chunkLength. */
+    int stepLength = 0;
     /** Fade length for ChunkWindow::fade; 0 uses chunkLength / 10, as MSST does. */
     int fadeLength = 0;
 };
@@ -102,7 +109,8 @@ public:
     /** Any thread. */
     explicit ChunkedRunner(const ChunkSettings& settings);
 
-    /** chunkLength / numOverlap (at least 1). Any thread. */
+    /** Samples between chunk starts: stepLength if set, else chunkLength / numOverlap (at least 1). Any
+        thread. */
     int getStep() const noexcept { return step; }
 
     /** Padding at each end for an input of `length` samples: chunkLength - step, or 0 when the

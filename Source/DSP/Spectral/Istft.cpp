@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -33,13 +33,13 @@ namespace
 constexpr double minEnvelope = 1.0e-11;
 } // namespace
 
-Istft::Istft(int fftSizeToUse, int hopSizeToUse)
+Istft::Istft(int fftSizeToUse, int hopSizeToUse, StftWindow windowType)
     : fftSize(fftSizeToUse),
       hopSize(hopSizeToUse),
       fft(Stft::getFftOrder(fftSizeToUse))
 {
     jassert(hopSize > 0 && hopSize <= fftSize);
-    for (auto w : Stft::makePeriodicHann(fftSize))
+    for (auto w : Stft::makeWindow(windowType, fftSize))
         window.push_back(static_cast<float>(w));
     scratch.resize(static_cast<size_t>(fftSize) * 2);
 }

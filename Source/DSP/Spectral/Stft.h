@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -70,6 +70,16 @@ struct Spectrogram
     float imag(int channel, int bin, int frame) const noexcept { return data[indexOf(channel, bin, frame) + 1]; }
 };
 
+/** The analysis (and synthesis) window of Stft and Istft. */
+enum class StftWindow
+{
+    /** Periodic Hann, torch.hann_window(n_fft): the default, and what RoFormer, HT Demucs and masked
+        SCNet use. */
+    hann,
+    /** All ones, torch.ones(n_fft) (what torch uses for window=None): plain SCNet (SCNet XL). */
+    rectangular
+};
+
 /** Short-time Fourier transform matching `torch.stft` as the MSST RoFormer and SCNet models call it:
 
         torch.stft(x, n_fft, hop_length=hop, win_length=n_fft, window=torch.hann_window(n_fft),
@@ -78,7 +88,8 @@ struct Spectrogram
 
     Conventions, exactly:
     - Window: periodic Hann of length n_fft, w[n] = 0.5 - 0.5 cos(2 pi n / n_fft) (torch.hann_window's
-      default periodic=True; it is NOT symmetric, w[n_fft - n] = w[n] and w[0] = 0).
+      default periodic=True; it is NOT symmetric, w[n_fft - n] = w[n] and w[0] = 0), or all ones with
+      StftWindow::rectangular.
     - center=True: the signal is padded by n_fft / 2 samples on each side by reflection without
       repeating the edge sample (numpy/torch "reflect": x[-k] = x[k], x[L-1+k] = x[L-1-k]), so frame t
       is centred on input sample t * hop.
@@ -102,7 +113,7 @@ class Stft
 {
 public:
     /** Any thread. */
-    Stft(int fftSize, int hopSize);
+    Stft(int fftSize, int hopSize, StftWindow windowType = StftWindow::hann);
 
     int getFftSize() const noexcept { return fftSize; }
     int getHopSize() const noexcept { return hopSize; }
@@ -115,6 +126,9 @@ public:
 
     /** The periodic Hann window torch.hann_window(size) returns (in double precision). Any thread. */
     static std::vector<double> makePeriodicHann(int size);
+
+    /** The window `windowType` stands for, `size` samples long (in double precision). Any thread. */
+    static std::vector<double> makeWindow(StftWindow windowType, int size);
 
     /** log2(fftSize), the order juce::dsp::FFT takes; fftSize must be a power of two >= 2. Any
         thread. */
