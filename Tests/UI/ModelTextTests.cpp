@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -49,6 +49,12 @@ public:
         {
             expectEquals(getQualityName(ai::StemQuality::ultra), juce::String("Ultra"));
             expectEquals(getQualityName(ai::StemQuality::fast), juce::String("Fast"));
+            expectEquals(getQualityName(ai::StemQuality::balanced), juce::String("Balanced"));
+            expectEquals(getQualityDescription(ai::StemQuality::fast),
+                         juce::String("Quick 4-stem split, ready in seconds"));
+            expectEquals(getQualityDescription(ai::StemQuality::balanced), juce::String("Cleaner drums and vocals"));
+            expectEquals(getQualityDescription(ai::StemQuality::ultra),
+                         juce::String("Cleanest separation, several models combined"));
             std::vector<ai::ModelInfo> models(2);
             models[0].sizeBytes = 100;
             models[1].sizeBytes = 250;

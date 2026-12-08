@@ -320,11 +320,12 @@ public:
             expect(separator == nullptr);
         }
 
-        beginTest("The catalogue: SW for fast; SW, anvuew and Kim for ultra; pinned Unblend files");
+        beginTest("The catalogue: SW, anvuew and Kim for ultra; pinned Unblend files");
         {
+            // Fast and balanced (HT Demucs, SCNet XL) are covered by SpectrogramSeparatorTests.
             const auto fast = ModelCatalogue::getModelsFor(StemQuality::fast);
             expectEquals(static_cast<int>(fast.size()), 1);
-            expectEquals(fast[0].id, ModelCatalogue::getSixStemModel().id);
+            expectEquals(fast[0].id, ModelCatalogue::getHtDemucs().id);
 
             const auto ultra = ModelCatalogue::getModelsFor(StemQuality::ultra);
             expectEquals(static_cast<int>(ultra.size()), 3);
