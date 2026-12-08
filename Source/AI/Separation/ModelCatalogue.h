@@ -22,12 +22,17 @@
 
 #pragma once
 
+#include "AI/InferenceSession.h"
 #include "AI/Separation/MdxSeparator.h"
+#include "AI/Separation/RoFormerSeparator.h"
+#include "AI/Separation/Separator.h"
 #include "AI/Stems.h"
 
 #include <juce_core/juce_core.h>
 
+#include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace gedit::io
@@ -38,13 +43,29 @@ class ModelStore;
 namespace gedit::ai
 {
 
+/** One model of an ensemble and how much its output counts (the weights of one ensemble sum to 1). */
+struct EnsembleMember
+{
+    ModelInfo model;
+    float weight = 1.0f;
+};
+
 /** The separation models the app knows about: where to download them, how to check them and which
     settings they run with. Static data; every function may be called from any thread. */
 struct ModelCatalogue
 {
-    /** The models a separation at `quality` needs, in the order they run. Today fast and ultra both use
-        UVR's Kim_Vocal_2 MDX-Net model (vocals, with the instrumental as mix minus vocals). */
+    /** The models a separation at `quality` needs, in the order they run.
+        - ultra: BS-RoFormer SW (six stems), then BS-RoFormer anvuew and Mel-Band RoFormer Kim (the
+          vocal ensemble, getUltraVocalMembers()).
+        - fast: BS-RoFormer SW alone.
+        UVR's MDX-Net Kim_Vocal_2 stays available (getKimVocal2(), getAllModels()) but is in neither. */
     static std::vector<ModelInfo> getModelsFor(StemQuality quality);
+
+    /** Every model the catalogue knows, for the model manager. */
+    static std::vector<ModelInfo> getAllModels();
+
+    /** The model with id `modelId`, or nullopt. */
+    static std::optional<ModelInfo> findModel(const juce::String& modelId);
 
     /** True if `model` is in `store` with the expected size. (The hash is checked when it is
         downloaded, not on every call.) Any thread except the audio thread. */
@@ -53,8 +74,50 @@ struct ModelCatalogue
     /** The MDX-Net settings of the model with id `modelId`, or nullopt if it isn't an MDX-Net model. */
     static std::optional<MdxParameters> getMdxParameters(const juce::String& modelId);
 
+    /** The RoFormer settings of the model with id `modelId`, or nullopt if it isn't a RoFormer. These
+        are fallbacks: the model's own metadata overrides them when it is loaded. */
+    static std::optional<RoFormerParameters> getRoFormerParameters(const juce::String& modelId);
+
+    /** Creates the separator for `model` from its file's bytes (MDX-Net or RoFormer, by id). Returns
+        nullptr and sets `*error` (if given) when the model can't be loaded or isn't one the catalogue
+        knows how to run. Worker thread. */
+    static std::unique_ptr<Separator> createSeparator(const ModelInfo& model, const juce::MemoryBlock& bytes,
+                                                      const InferenceOptions& options = {},
+                                                      juce::Result* error = nullptr);
+
+    /** createSeparator() reading the model's file from `store`. Worker thread. */
+    static std::unique_ptr<Separator> createSeparator(const ModelInfo& model, const io::ModelStore& store,
+                                                      const InferenceOptions& options = {},
+                                                      juce::Result* error = nullptr);
+
+    /** BS-RoFormer SW: bass, drums, other, vocals, guitar, piano (Unblend ONNX, fp16, 351 MB). */
+    static ModelInfo getSixStemModel();
+
+    /** The ultra vocal ensemble: BS-RoFormer anvuew and Mel-Band RoFormer Kim, weighted equally. */
+    static std::vector<EnsembleMember> getUltraVocalMembers();
+
+    /** BS-RoFormer anvuew: vocals (Unblend ONNX, fp16, 104 MB). */
+    static ModelInfo getBsRoFormerAnvuew();
+
+    /** Mel-Band RoFormer Kim: vocals (Unblend ONNX, fp16, 474 MB). */
+    static ModelInfo getMelBandRoFormerKim();
+
     /** UVR MDX-Net Kim_Vocal_2 (ONNX, 66.8 MB). */
     static ModelInfo getKimVocal2();
+
+    /** One model of the ai::StemPipeline that StemQuality::ultra runs: which model, whether it runs with
+        test-time augmentation, and its per-stem ensemble weights (unlisted stems weigh 1). */
+    struct PipelineMember
+    {
+        ModelInfo model;
+        bool testTimeAugmentation = false;
+        std::vector<std::pair<Stem, float>> weights;
+    };
+
+    /** The members of the pipeline for `quality`, in the order they run. To add a model to ultra, add it
+        here (and to getModelsFor(), so it is downloaded). Today ultra is Kim_Vocal_2 with TTA, and fast
+        is Kim_Vocal_2 once (fast doesn't use a pipeline; this returns the same single member, TTA off). */
+    static std::vector<PipelineMember> getPipelineFor(StemQuality quality);
 };
 
 } // namespace gedit::ai

@@ -105,6 +105,54 @@ public:
             expect(!dir.getChild("escape.onnx").exists());
             expect(ModelStore::isValidFileName("scnet-xl-ihf.onnx"));
         }
+
+        beginTest("Sizes count a model and its siblings, and the whole folder");
+        {
+            TestDirectory dir;
+            const ModelStore store(dir.get());
+            expect(store.write("a.onnx", makeBytes(1000)).wasOk());
+            expect(store.write("a.onnx.data", makeBytes(500)).wasOk());
+            expect(store.write("a.json", makeBytes(20)).wasOk());
+            expect(store.write("b.onnx", makeBytes(300)).wasOk());
+            expect(store.write("c.onnx.part", makeBytes(40)).wasOk());
+
+            expectEquals(store.getSizeOnDisk("a.onnx"), juce::int64{1520});
+            expectEquals(store.getSizeOnDisk("b.onnx"), juce::int64{300});
+            expectEquals(store.getSizeOnDisk("c.onnx"), juce::int64{40});
+            expectEquals(store.getSizeOnDisk("missing.onnx"), juce::int64{0});
+            expectEquals(store.getSizeOnDisk("../a.onnx"), juce::int64{0});
+            expectEquals(store.getTotalSize(), juce::int64{1860});
+            expectEquals(ModelStore(dir.getChild("Nowhere")).getTotalSize(), juce::int64{0});
+
+            expect(store.hasPartialDownload("c.onnx"));
+            expect(!store.hasPartialDownload("a.onnx"));
+            expectEquals(store.getModelFileNames().joinIntoString(","), juce::String("a.onnx,b.onnx,c.onnx"));
+        }
+
+        beginTest("Removing a model deletes it and its siblings only");
+        {
+            TestDirectory dir;
+            const ModelStore store(dir.get());
+            for (const auto* name : {"a.onnx", "a.onnx.data", "a.onnx.part", "a.json", "b.onnx", "ab.onnx"})
+                expect(store.write(name, makeBytes(10)).wasOk());
+
+            expect(store.remove("a.onnx").wasOk());
+            for (const auto* name : {"a.onnx", "a.onnx.data", "a.onnx.part", "a.json"})
+                expect(!dir.getChild(name).exists(), name);
+            expect(store.contains("b.onnx"));
+            expect(store.contains("ab.onnx"));
+            expectEquals(store.getTotalSize(), juce::int64{20});
+
+            // Removing what isn't there is fine; a bad name isn't.
+            expect(store.remove("a.onnx").wasOk());
+            expect(store.remove("../b.onnx").failed());
+            expect(store.contains("b.onnx"));
+
+            // A partial download alone is removed too.
+            expect(store.write("c.onnx.part", makeBytes(10)).wasOk());
+            expect(store.remove("c.onnx").wasOk());
+            expect(!store.hasPartialDownload("c.onnx"));
+        }
     }
 };
 

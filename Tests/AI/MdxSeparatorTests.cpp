@@ -174,17 +174,14 @@ public:
             expect(core::Job::isCancelledResult(result));
         }
 
-        beginTest("The catalogue maps both qualities to an installable MDX-Net model");
+        beginTest("The catalogue keeps MDX-Net Kim_Vocal_2 available and checks installs by size");
         {
-            for (const auto quality : {StemQuality::fast, StemQuality::ultra})
-            {
-                const auto models = ModelCatalogue::getModelsFor(quality);
-                expectEquals(static_cast<int>(models.size()), 1);
-                expect(models[0].url.startsWith("https://"));
-                expectEquals(models[0].sha256.length(), 64);
-                expect(models[0].sizeBytes > 0);
-                expect(ModelCatalogue::getMdxParameters(models[0].id).has_value());
-            }
+            const auto kim = ModelCatalogue::getKimVocal2();
+            expect(kim.url.startsWith("https://"));
+            expectEquals(kim.sha256.length(), 64);
+            expect(kim.sizeBytes > 0);
+            expect(ModelCatalogue::getMdxParameters(kim.id).has_value());
+            expect(ModelCatalogue::findModel(kim.id).has_value());
 
             io::TestDirectory folder;
             const io::ModelStore store(folder.get());

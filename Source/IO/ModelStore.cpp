@@ -65,6 +65,97 @@ juce::Result ModelStore::write(const juce::String& fileName, const juce::MemoryB
     return AtomicFileWriter::writeBinary(getFile(fileName), data);
 }
 
+juce::File ModelStore::getPartFile(const juce::String& fileName) const
+{
+    return isValidFileName(fileName) ? folder.getChildFile(fileName + ".part") : juce::File();
+}
+
+bool ModelStore::hasPartialDownload(const juce::String& fileName) const { return getPartFile(fileName).existsAsFile(); }
+
+juce::Array<juce::File> ModelStore::getFilesFor(const juce::String& fileName) const
+{
+    if (!isValidFileName(fileName))
+        return {};
+
+    const auto model = folder.getChildFile(fileName);
+    juce::Array<juce::File> files{model, folder.getChildFile(fileName + ".part"),
+                                  folder.getChildFile(fileName + ".data")};
+    if (const auto spec = folder.getChildFile(model.getFileNameWithoutExtension() + ".json"); spec != model)
+        files.add(spec);
+    return files;
+}
+
+juce::Result ModelStore::remove(const juce::String& fileName) const
+{
+    if (!isValidFileName(fileName))
+        return juce::Result::fail("\"" + fileName + "\" isn't a valid model file name.");
+
+    for (const auto& file : getFilesFor(fileName))
+        if (file.exists() && !file.deleteRecursively())
+            return juce::Result::fail("Couldn't delete " + file.getFullPathName() + ".");
+    return juce::Result::ok();
+}
+
+juce::int64 ModelStore::getSizeOnDisk(const juce::String& fileName) const
+{
+    juce::int64 total = 0;
+    for (const auto& file : getFilesFor(fileName))
+        if (file.existsAsFile())
+            total += file.getSize();
+    return total;
+}
+
+juce::int64 ModelStore::getTotalSize() const
+{
+    juce::int64 total = 0;
+    for (const auto& entry : juce::RangedDirectoryIterator(folder, true, "*", juce::File::findFiles))
+        total += entry.getFileSize();
+    return total;
+}
+
+juce::int64 ModelStore::getFreeSpace() const
+{
+    auto existing = folder;
+    while (!existing.isDirectory() && existing.getParentDirectory() != existing)
+        existing = existing.getParentDirectory();
+    return existing.getBytesFreeOnVolume();
+}
+
+juce::StringArray ModelStore::getModelFileNames() const
+{
+    juce::StringArray all;
+    for (const auto& entry : juce::RangedDirectoryIterator(folder, false, "*", juce::File::findFiles))
+        if (!entry.isHidden())
+            all.add(entry.getFile().getFileName());
+
+    // A sibling of a model that is here (or partly downloaded) isn't a model of its own.
+    auto isSibling = [this, &all](const juce::String& name)
+    {
+        for (const auto suffix : {".part", ".data"})
+            if (name.endsWith(suffix) && name.length() > juce::String(suffix).length())
+                return true;
+        if (name.endsWithIgnoreCase(".json"))
+        {
+            const auto stem = name.dropLastCharacters(5);
+            for (const auto& other : all)
+                if (other != name && folder.getChildFile(other).getFileNameWithoutExtension() == stem)
+                    return true;
+        }
+        return false;
+    };
+
+    juce::StringArray models;
+    for (const auto& name : all)
+    {
+        if (!isSibling(name))
+            models.addIfNotAlreadyThere(name);
+        else if (name.endsWith(".part"))
+            models.addIfNotAlreadyThere(name.dropLastCharacters(5));
+    }
+    models.sortNatural();
+    return models;
+}
+
 juce::Result ModelStore::readFile(const juce::File& file, juce::MemoryBlock& data)
 {
     data.reset();

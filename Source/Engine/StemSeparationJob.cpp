@@ -24,6 +24,7 @@
 
 #include "AI/Separation/MdxSeparator.h"
 #include "AI/Separation/ModelCatalogue.h"
+#include "AI/Separation/StemPipeline.h"
 #include "DSP/Resampling/SincResampler.h"
 #include "IO/AppSettings.h"
 #include "IO/AudioFormats.h"
@@ -42,30 +43,46 @@
 namespace gedit::engine
 {
 
-juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
-                                                       std::unique_ptr<ai::Separator>& separator)
+namespace
 {
-    const auto models = ai::ModelCatalogue::getModelsFor(quality);
-    if (models.empty())
-        return juce::Result::fail("No separation model is available for this quality.");
-
-    const auto& model = models.front();
-    const io::ModelStore store;
+/** Loads one catalogue model from `store` as a separator. */
+juce::Result loadCatalogueModel(const ai::ModelInfo& model, const io::ModelStore& store,
+                                std::unique_ptr<ai::Separator>& separator)
+{
     if (!ai::ModelCatalogue::isInstalled(model, store))
         return juce::Result::fail("The " + model.displayName + " model isn't installed yet.");
 
-    const auto parameters = ai::ModelCatalogue::getMdxParameters(model.id);
-    if (!parameters.has_value())
-        return juce::Result::fail("The " + model.displayName + " model can't be run yet.");
+    auto error = juce::Result::ok();
+    separator = ai::ModelCatalogue::createSeparator(model, store, {}, &error);
+    if (separator == nullptr)
+        return error.failed() ? error : juce::Result::fail("The " + model.displayName + " model couldn't be loaded.");
+    return juce::Result::ok();
+}
+} // namespace
 
-    juce::MemoryBlock bytes;
-    if (const auto read = store.read(model.fileName, bytes); read.failed())
-        return read;
+juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
+                                                       std::unique_ptr<ai::Separator>& separator)
+{
+    const auto pipeline = ai::ModelCatalogue::getPipelineFor(quality);
+    if (pipeline.empty())
+        return juce::Result::fail("No separation model is available for this quality.");
 
-    std::unique_ptr<ai::MdxSeparator> mdx;
-    if (const auto created = ai::MdxSeparator::create(bytes, *parameters, {}, mdx); created.failed())
-        return created;
-    separator = std::move(mdx);
+    const io::ModelStore store;
+    if (quality == ai::StemQuality::fast)
+        return loadCatalogueModel(pipeline.front().model, store, separator);
+
+    // Ultra: every catalogue member, with its TTA and weights, in an ai::StemPipeline.
+    std::vector<ai::StemPipeline::Member> members;
+    for (const auto& spec : pipeline)
+    {
+        ai::StemPipeline::Member member;
+        if (const auto loaded = loadCatalogueModel(spec.model, store, member.separator); loaded.failed())
+            return loaded;
+        member.testTimeAugmentation = spec.testTimeAugmentation;
+        member.weights = spec.weights;
+        members.push_back(std::move(member));
+    }
+    separator = std::make_unique<ai::StemPipeline>(std::move(members));
     return juce::Result::ok();
 }
 

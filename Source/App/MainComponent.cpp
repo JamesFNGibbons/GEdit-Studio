@@ -22,10 +22,14 @@
 
 #include "MainComponent.h"
 
+#include "AI/Separation/ModelCatalogue.h"
 #include "Core/TimeFormat.h"
+#include "Engine/ModelInstallJob.h"
 #include "Engine/StemSeparationJob.h"
+#include "IO/ModelStore.h"
 #include "UI/Settings/AudioSettingsPage.h"
 #include "UI/Settings/GeneralSettingsPage.h"
+#include "UI/Settings/ModelsSettingsPage.h"
 #include "UI/Theme.h"
 
 namespace gedit::app
@@ -175,6 +179,28 @@ MainComponent::MainComponent()
         stemImporter.cancelAll();
     };
     updateStemsPanel();
+
+    // The stems setup wizard covers the panel on first run, and whenever Separate is pressed for a
+    // quality whose models aren't downloaded.
+    for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
+        stemsWizard.setModels(quality, ai::ModelCatalogue::getModelsFor(quality));
+    stemsWizard.onInstallRequested = [this](ai::StemQuality quality) { installStemModels(quality); };
+    stemsWizard.onCancel = [this]
+    {
+        if (modelInstallJob != 0)
+            jobQueue.cancel(modelInstallJob);
+        else
+            stemsWizard.setInstallResult(core::Job::cancelledResult());
+    };
+    stemsWizard.onDismissed = [this] { stemsPanel.setOverlay(nullptr); };
+    stemsWizard.onFinished = [this]
+    {
+        stemsPanel.setQuality(stemsWizard.getSelectedQuality());
+        stemsPanel.setOverlay(nullptr);
+    };
+    if (!areStemModelsInstalled(ai::StemQuality::ultra) && !areStemModelsInstalled(ai::StemQuality::fast))
+        showStemsWizard(ui::StemsSetupWizard::Step::welcome);
+
     sections.onSectionRequested = [this](ui::Section s) { showSection(s); };
     controlBar.onSectionChosen = [this](ui::Section s) { showSection(s); };
     {
@@ -490,11 +516,59 @@ void MainComponent::updateStemsPanel()
     stemsPanel.setTrack(ui::StemsPanel::TrackInfo{track->id, track->name, source->file, track->colour});
 }
 
+bool MainComponent::areStemModelsInstalled(ai::StemQuality quality) const
+{
+    return engine::areModelsInstalled(ai::ModelCatalogue::getModelsFor(quality), modelStore);
+}
+
+void MainComponent::showStemsWizard(ui::StemsSetupWizard::Step step, std::optional<ai::StemQuality> quality)
+{
+    if (modelInstallJob == 0)
+    {
+        if (quality)
+            stemsWizard.setSelectedQuality(*quality);
+        stemsWizard.showStep(step);
+    }
+    stemsPanel.setOverlay(&stemsWizard);
+}
+
+void MainComponent::installStemModels(ai::StemQuality quality)
+{
+    if (modelInstallJob != 0)
+        return;
+
+    auto job = std::make_unique<engine::ModelInstallJob>(ai::ModelCatalogue::getModelsFor(quality), modelStore);
+    const auto safe = juce::Component::SafePointer<MainComponent>(this);
+    job->onProgress = [safe](int index, float progress, double, const juce::String&)
+    {
+        if (safe != nullptr)
+            safe->stemsWizard.setDownloadProgress(index, progress);
+    };
+    job->onFinished = [safe](juce::Result result)
+    {
+        if (safe == nullptr)
+            return;
+        safe->modelInstallJob = 0;
+        safe->stemsWizard.setInstallResult(result);
+        if (safe->settingsWindow != nullptr)
+            if (auto* page = dynamic_cast<ui::ModelsSettingsPage*>(
+                    safe->settingsWindow->findPage(ui::ModelsSettingsPage::pageId)))
+                page->refresh();
+    };
+    modelInstallJob = engine::ModelInstallJob::start(jobQueue, std::move(job));
+}
+
 void MainComponent::separateStems(const ui::StemSeparationRequest& request)
 {
     const auto& track = stemsPanel.getTrack();
     if (!track || request.stems.empty() || stemsPanel.isBusy())
         return;
+
+    if (!areStemModelsInstalled(request.quality))
+    {
+        showStemsWizard(ui::StemsSetupWizard::Step::quality, request.quality);
+        return;
+    }
     stemTrack = track->id;
     stemsPanel.setBusy(true);
     stemsPanel.setStatus("Separating " + track->file.getFileName() + "...");
@@ -935,13 +1009,45 @@ void MainComponent::showSettings(const juce::String& pageId)
 {
     if (settingsWindow == nullptr)
     {
-        // Every page, in sidebar order. Later releases add theirs here (e.g. v1.2's "models").
+        // Every page, in sidebar order.
         settingsWindow = std::make_unique<ui::SettingsWindow>();
 
         auto general = std::make_unique<ui::GeneralSettingsPage>(settings);
         general->onAutosaveChanged = [this](int seconds) { setAutosaveInterval(seconds); };
         settingsWindow->addPage(std::move(general));
         settingsWindow->addPage(std::make_unique<ui::AudioSettingsPage>(engine.getDeviceManager()));
+
+        auto models = std::make_unique<ui::ModelsSettingsPage>(modelStore.getFolder());
+        for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
+            models->setCatalogue(quality, ai::ModelCatalogue::getModelsFor(quality));
+        models->onOpenWizard = [this]
+        {
+            showSection(ui::Section::stems);
+            showStemsWizard(ui::StemsSetupWizard::Step::welcome);
+        };
+        models->onDownloadRequested = [this, page = juce::Component::SafePointer<ui::ModelsSettingsPage>(models.get())](
+                                          const ai::ModelInfo& model)
+        {
+            auto job = std::make_unique<engine::ModelInstallJob>(std::vector<ai::ModelInfo>{model}, modelStore);
+            const auto fileName = model.fileName;
+            job->onProgress = [page, fileName](int, float progress, double, const juce::String&)
+            {
+                if (page != nullptr)
+                    page->setDownloadProgress(fileName, progress);
+            };
+            job->onFinished = [page, fileName](juce::Result result)
+            {
+                if (page == nullptr)
+                    return;
+                page->setDownloadProgress(fileName, -1.0f);
+                page->refresh();
+                if (result.failed() && !core::Job::isCancelledResult(result))
+                    page->showError(result.getErrorMessage());
+            };
+            page->setDownloadProgress(fileName, 0.0f);
+            engine::ModelInstallJob::start(jobQueue, std::move(job));
+        };
+        settingsWindow->addPage(std::move(models));
     }
     settingsWindow->showPage(pageId, this);
 }

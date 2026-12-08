@@ -35,7 +35,22 @@ constexpr int qualityRadioGroup = 4201;
 constexpr int labelGap = 6, groupGap = 18;
 constexpr int titleHeight = 34, subtitleHeight = 20;
 constexpr int labelHeight = 14, hintHeight = 18, statusHeight = 18;
-constexpr int segmentWidth = 110, vocalsWidth = 110, instrumentalWidth = 140;
+constexpr int segmentWidth = 110, stemToggleWidth = 140, stemTogglesPerRow = 4;
+
+juce::String getStemTooltip(ai::Stem stem)
+{
+    switch (stem)
+    {
+        case ai::Stem::vocals: return "Vocals: the singing and spoken parts, on a track of their own.";
+        case ai::Stem::drums: return "Drums: kick, snare, hats and percussion, on a track of their own.";
+        case ai::Stem::bass: return "Bass: the bass line, on a track of its own.";
+        case ai::Stem::guitar: return "Guitar: guitars, on a track of their own.";
+        case ai::Stem::piano: return "Piano: piano and keys, on a track of their own.";
+        case ai::Stem::other: return "Other: everything the other stems don't cover (synths, pads, effects).";
+        case ai::Stem::instrumental: return "Instrumental: everything but the vocals, on one track.";
+    }
+    return {};
+}
 
 juce::String qualityHintFor(ai::StemQuality quality)
 {
@@ -51,6 +66,10 @@ void styleSegment(juce::TextButton& b)
 }
 } // namespace
 
+const std::vector<ai::Stem> StemsPanel::selectableStems{ai::Stem::vocals,      ai::Stem::drums,  ai::Stem::bass,
+                                                        ai::Stem::other,       ai::Stem::guitar, ai::Stem::piano,
+                                                        ai::Stem::instrumental};
+
 StemsPanel::StemsPanel()
 {
     styleSegment(ultraButton);
@@ -63,14 +82,18 @@ StemsPanel::StemsPanel()
     ultraButton.onClick = [this] { repaint(); };
     fastButton.onClick = [this] { repaint(); };
 
-    for (auto* t : {&vocalsToggle, &instrumentalToggle})
+    for (const auto stem : selectableStems)
     {
-        t->setToggleState(true, juce::dontSendNotification);
+        auto* t = stemToggles.add(new juce::ToggleButton(ai::getStemName(stem)));
+        // The four core stems are ticked by default; guitar, piano and the instrumental are extras.
+        t->setToggleState(stem == ai::Stem::vocals || stem == ai::Stem::drums || stem == ai::Stem::bass ||
+                              stem == ai::Stem::other,
+                          juce::dontSendNotification);
         t->setWantsKeyboardFocus(false);
         t->onClick = [this] { updateControls(); };
+        t->setTooltip(getStemTooltip(stem));
+        addChildComponent(t);
     }
-    vocalsToggle.setTooltip("Vocals: the singing and spoken parts, on a track of their own.");
-    instrumentalToggle.setTooltip("Instrumental: everything but the vocals, on a track of its own.");
 
     separateButton.setColour(juce::TextButton::buttonColourId, theme::accent);
     separateButton.setColour(juce::TextButton::textColourOffId, theme::textOnAccent);
@@ -95,9 +118,8 @@ StemsPanel::StemsPanel()
             onCancel();
     };
 
-    for (auto* c :
-         std::initializer_list<juce::Component*>{&ultraButton, &fastButton, &vocalsToggle, &instrumentalToggle,
-                                                 &separateButton, &progressBar, &cancelButton})
+    for (auto* c : std::initializer_list<juce::Component*>{&ultraButton, &fastButton, &separateButton, &progressBar,
+                                                           &cancelButton})
         addChildComponent(c);
     updateControls();
 }
@@ -140,37 +162,67 @@ StemSeparationRequest StemsPanel::getRequest() const
     if (track)
         request.audioFile = track->file;
     request.quality = fastButton.getToggleState() ? ai::StemQuality::fast : ai::StemQuality::ultra;
-    if (vocalsToggle.getToggleState())
-        request.stems.push_back(ai::Stem::vocals);
-    if (instrumentalToggle.getToggleState())
-        request.stems.push_back(ai::Stem::instrumental);
+    for (size_t i = 0; i < selectableStems.size(); ++i)
+        if (stemToggles[static_cast<int>(i)]->getToggleState())
+            request.stems.push_back(selectableStems[i]);
     return request;
 }
 
 void StemsPanel::updateControls()
 {
     const bool hasTrack = track.has_value();
-    for (auto* c :
-         std::initializer_list<juce::Component*>{&ultraButton, &fastButton, &vocalsToggle, &instrumentalToggle})
+    bool anyStem = false;
+    for (auto* c : std::initializer_list<juce::Component*>{&ultraButton, &fastButton})
     {
         c->setVisible(hasTrack);
         c->setEnabled(!busy);
     }
+    for (auto* t : stemToggles)
+    {
+        t->setVisible(hasTrack);
+        t->setEnabled(!busy);
+        anyStem = anyStem || t->getToggleState();
+    }
     separateButton.setVisible(hasTrack && !busy);
-    separateButton.setEnabled(vocalsToggle.getToggleState() || instrumentalToggle.getToggleState());
+    separateButton.setEnabled(anyStem);
     progressBar.setVisible(hasTrack && busy);
     cancelButton.setVisible(hasTrack && busy);
 }
 
+void StemsPanel::setQuality(ai::StemQuality quality)
+{
+    (quality == ai::StemQuality::fast ? fastButton : ultraButton).setToggleState(true, juce::dontSendNotification);
+    repaint();
+}
+
+void StemsPanel::setOverlay(juce::Component* newOverlay)
+{
+    if (overlay == newOverlay)
+        return;
+    if (overlay != nullptr)
+        removeChildComponent(overlay);
+    overlay = newOverlay;
+    if (overlay != nullptr)
+    {
+        addAndMakeVisible(*overlay);
+        overlay->setBounds(getLocalBounds());
+    }
+    repaint();
+}
+
 void StemsPanel::resized()
 {
+    if (overlay != nullptr)
+        overlay->setBounds(getLocalBounds());
+
     const auto bounds = getLocalBounds();
     emptyArea = bounds.withSizeKeepingCentre(juce::jmin(theme::stemsPanelWidth, bounds.getWidth() - 40), 80);
 
     const auto width = juce::jmin(theme::stemsPanelWidth, bounds.getWidth() - 2 * theme::stemsPadding);
     constexpr int height = titleHeight + subtitleHeight + groupGap + theme::stemsSourceCardHeight + groupGap +
                            labelHeight + labelGap + theme::stemsRowHeight + hintHeight + groupGap + labelHeight +
-                           labelGap + theme::stemsRowHeight + groupGap + theme::stemsSeparateHeight + 10 + statusHeight;
+                           labelGap + 2 * theme::stemsRowHeight + groupGap + theme::stemsSeparateHeight + 10 +
+                           statusHeight;
     auto column = bounds.withSizeKeepingCentre(width, juce::jmin(height, bounds.getHeight()));
 
     titleArea = column.removeFromTop(titleHeight);
@@ -189,9 +241,12 @@ void StemsPanel::resized()
 
     stemsLabel = column.removeFromTop(labelHeight);
     column.removeFromTop(labelGap);
-    auto stemsRow = column.removeFromTop(theme::stemsRowHeight);
-    vocalsToggle.setBounds(stemsRow.removeFromLeft(vocalsWidth));
-    instrumentalToggle.setBounds(stemsRow.removeFromLeft(instrumentalWidth));
+    for (int i = 0; i < stemToggles.size(); i += stemTogglesPerRow)
+    {
+        auto stemsRow = column.removeFromTop(theme::stemsRowHeight);
+        for (int j = i; j < juce::jmin(i + stemTogglesPerRow, stemToggles.size()); ++j)
+            stemToggles[j]->setBounds(stemsRow.removeFromLeft(stemToggleWidth));
+    }
     column.removeFromTop(groupGap);
 
     auto actionRow = column.removeFromTop(theme::stemsSeparateHeight);
@@ -215,7 +270,7 @@ void StemsPanel::paint(juce::Graphics& g)
         g.drawText("Stems", area.removeFromTop(titleHeight), juce::Justification::centred, true);
         g.setColour(theme::textDim);
         g.setFont(theme::font(theme::stemsTextHeight));
-        g.drawFittedText("Add a track in Studio, then come back here to split it into vocals and instrumental.", area,
+        g.drawFittedText("Add a track in Studio, then come back here to split it into stems.", area,
                          juce::Justification::centredTop, 2, 1.0f);
         return;
     }
