@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -26,6 +26,7 @@
 #include "Engine/ExportJob.h"
 #include "IO/AudioExportSettings.h"
 #include "Model/Edit.h"
+#include "UI/Widgets/NumberBox.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -88,7 +89,7 @@ public:
 
     /** Size the dialog asks for. */
     static constexpr int preferredWidth = 460;
-    static constexpr int preferredHeight = 390;
+    static constexpr int preferredHeight = 420;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -140,6 +141,10 @@ private:
     juce::TextEditor titleEditor, artistEditor; // MP3 ID3 tags
     bool titleEdited = false;                   // else the title follows the file name
     juce::ToggleButton normaliseButton;
+    /** Loudness normalisation: measure the export, turn it to the target LUFS and limit it to the
+        true-peak ceiling (excludes the peak normalisation above). */
+    juce::ToggleButton loudnessButton;
+    NumberBox loudnessTarget, truePeakCeiling;
     juce::Label targetLabel;
     juce::TextButton chooseButton{"Choose..."};
 

@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -55,6 +55,9 @@ const juce::String keyMp3Mode = "export.mp3Mode";
 const juce::String keyArtist = "export.artist";
 const juce::String keyRange = "export.range";
 const juce::String keyNormalise = "export.normalise";
+const juce::String keyLoudness = "export.loudnessNormalise";
+const juce::String keyLoudnessTarget = "export.loudnessTargetLufs";
+const juce::String keyTruePeakCeiling = "export.truePeakCeilingDb";
 const juce::String keyFolder = "export.folder";
 
 constexpr std::array<Format, 4> formatChoices{Format::wav, Format::aiff, Format::flac, Format::mp3};
@@ -146,6 +149,36 @@ ExportDialog::ExportDialog(const model::Edit& e, const model::EditorState& es, i
                                   " dBFS");
     normaliseButton.setTooltip("Turn the whole export up or down so its loudest sample sits just below full scale. "
                                "Doesn't change the dynamics.");
+    normaliseButton.onClick = [this]
+    {
+        if (normaliseButton.getToggleState())
+            loudnessButton.setToggleState(false, juce::dontSendNotification);
+    };
+
+    loudnessButton.setButtonText("Normalise loudness to");
+    loudnessButton.setTooltip("Measure the export's integrated loudness (EBU R128), turn it to the target and keep "
+                              "true peaks under the ceiling with the limiter. Streaming services play at about "
+                              "-14 LUFS; club masters sit nearer -8.");
+    loudnessButton.onClick = [this]
+    {
+        if (loudnessButton.getToggleState())
+            normaliseButton.setToggleState(false, juce::dontSendNotification);
+        refreshState();
+    };
+    loudnessTarget.setRange(-30.0, -4.0, 0.1);
+    loudnessTarget.setNumDecimalPlaces(1);
+    loudnessTarget.setDragSensitivity(0.05);
+    loudnessTarget.setDefaultValue(-14.0);
+    loudnessTarget.setDoubleClickResets(true);
+    loudnessTarget.setSuffix(" LUFS");
+    loudnessTarget.setTooltip("Target integrated loudness of the export. Double-click for -14 LUFS.");
+    truePeakCeiling.setRange(-6.0, 0.0, 0.1);
+    truePeakCeiling.setNumDecimalPlaces(1);
+    truePeakCeiling.setDragSensitivity(0.02);
+    truePeakCeiling.setDefaultValue(-1.0);
+    truePeakCeiling.setDoubleClickResets(true);
+    truePeakCeiling.setSuffix(" dBTP");
+    truePeakCeiling.setTooltip("True-peak ceiling: no inter-sample peak goes above this. Double-click for -1 dBTP.");
 
     targetLabel.setFont(theme::font(12.0f));
     targetLabel.setColour(juce::Label::textColourId, theme::text);
@@ -172,10 +205,11 @@ ExportDialog::ExportDialog(const model::Edit& e, const model::EditorState& es, i
     exportButton.setColour(juce::TextButton::textColourOffId, theme::textOnAccent);
 
     for (auto* c : std::initializer_list<juce::Component*>{
-             &rangeLabel,    &formatLabel, &bitDepthLabel, &sampleRateLabel, &titleLabel,  &artistLabel,
-             &fileLabel,     &rangeBox,    &formatBox,     &bitDepthBox,     &bitrateBox,  &bitrateModeBox,
-             &sampleRateBox, &titleEditor, &artistEditor,  &normaliseButton, &targetLabel, &chooseButton,
-             &progressBar,   &statusLabel, &messageLabel,  &cancelButton,    &exportButton})
+             &rangeLabel,     &formatLabel,    &bitDepthLabel, &sampleRateLabel, &titleLabel,   &artistLabel,
+             &fileLabel,      &rangeBox,       &formatBox,     &bitDepthBox,     &bitrateBox,   &bitrateModeBox,
+             &sampleRateBox,  &titleEditor,    &artistEditor,  &normaliseButton, &targetLabel,  &chooseButton,
+             &progressBar,    &statusLabel,    &messageLabel,  &cancelButton,    &exportButton, &loudnessButton,
+             &loudnessTarget, &truePeakCeiling})
         addAndMakeVisible(c);
 
     refreshRanges();
@@ -243,6 +277,10 @@ void ExportDialog::loadSettings()
         rangeBox.setSelectedId(rangeId, juce::dontSendNotification);
 
     normaliseButton.setToggleState(appSettings.getBool(keyNormalise, false), juce::dontSendNotification);
+    loudnessButton.setToggleState(appSettings.getBool(keyLoudness, false) && !normaliseButton.getToggleState(),
+                                  juce::dontSendNotification);
+    loudnessTarget.setValue(appSettings.getDouble(keyLoudnessTarget, -14.0), juce::dontSendNotification);
+    truePeakCeiling.setValue(appSettings.getDouble(keyTruePeakCeiling, -1.0), juce::dontSendNotification);
 
     auto folder = juce::File(appSettings.getString(keyFolder));
     if (!folder.isDirectory())
@@ -268,6 +306,9 @@ void ExportDialog::saveSettings()
                                              : 0.0);
     appSettings.setString(keyRange, rangeKey(rangeBox.getSelectedId()));
     appSettings.setBool(keyNormalise, normaliseButton.getToggleState());
+    appSettings.setBool(keyLoudness, loudnessButton.getToggleState());
+    appSettings.setDouble(keyLoudnessTarget, loudnessTarget.getValue());
+    appSettings.setDouble(keyTruePeakCeiling, truePeakCeiling.getValue());
     appSettings.setString(keyFolder, targetFile.getParentDirectory().getFullPathName());
 }
 
@@ -367,8 +408,10 @@ void ExportDialog::refreshState()
 
     for (auto* c :
          std::initializer_list<juce::Component*>{&rangeBox, &formatBox, &bitDepthBox, &bitrateBox, &bitrateModeBox,
-                                                 &sampleRateBox, &normaliseButton, &chooseButton})
+                                                 &sampleRateBox, &normaliseButton, &chooseButton, &loudnessButton})
         c->setEnabled(!exporting);
+    loudnessTarget.setEnabled(!exporting && loudnessButton.getToggleState());
+    truePeakCeiling.setEnabled(!exporting && loudnessButton.getToggleState());
 
     // Only MP3 stores tags so far.
     const auto tagsUsed = !exporting && getFormat() == Format::mp3;
@@ -505,7 +548,10 @@ void ExportDialog::startExport()
     request.sourceFile = edit.hasSource() ? edit.getPrimarySource()->file : juce::File();
     request.range = *range;
     request.settings = getExportSettings();
-    request.normalise = normaliseButton.getToggleState();
+    request.normalise = normaliseButton.getToggleState() && !loudnessButton.getToggleState();
+    request.loudnessNormalise = loudnessButton.getToggleState();
+    request.targetLufs = static_cast<float>(loudnessTarget.getValue());
+    request.truePeakCeilingDb = static_cast<float>(truePeakCeiling.getValue());
     request.target = targetFile;
 
     auto job = std::make_unique<engine::ExportJob>(formats, std::move(request));
@@ -618,6 +664,14 @@ void ExportDialog::resized()
         auto r = row();
         r.removeFromLeft(labelWidth);
         normaliseButton.setBounds(r);
+    }
+    {
+        auto r = row();
+        r.removeFromLeft(labelWidth);
+        truePeakCeiling.setBounds(r.removeFromRight(buttonWidth));
+        r.removeFromRight(rowGap / 2);
+        loudnessTarget.setBounds(r.removeFromRight(buttonWidth));
+        loudnessButton.setBounds(r);
     }
     {
         auto r = row();
