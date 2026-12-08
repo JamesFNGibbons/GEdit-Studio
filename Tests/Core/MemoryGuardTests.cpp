@@ -35,7 +35,7 @@ public:
 
     void runTest() override
     {
-        constexpr std::int64_t gigabyte = std::int64_t{1024} * 1024 * 1024;
+        static constexpr std::int64_t gigabyte = std::int64_t{1024} * 1024 * 1024;
 
         beginTest("A low-memory probe fails the check with the user-facing message");
         {
