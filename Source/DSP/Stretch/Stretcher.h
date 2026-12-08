@@ -129,6 +129,9 @@ public:
     static double pitchScaleFor(double semitones, double cents = 0.0) noexcept;
 
 private:
+    /** Runs a little silence through the new stretcher (prepare() only). */
+    void warmUp();
+
     std::unique_ptr<RubberBand::RubberBandStretcher> stretcher;
     juce::AudioBuffer<float> inputBuffer;   ///< input pulled from the source, maxInput samples
     juce::AudioBuffer<float> discardBuffer; ///< where the start delay is retrieved to
