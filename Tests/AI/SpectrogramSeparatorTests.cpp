@@ -170,7 +170,7 @@ public:
             // unblend/scnet.py stft_padding: an odd number of hops.
             expectEquals(SpectrogramModelParameters::getScnetPadding(485100, 1024), 1300);
             expectEquals(SpectrogramModelParameters::getScnetPadding(100, 4), 8);
-            expectEquals(SpectrogramModelParameters::getScnetPadding(101, 4), 3);
+            expectEquals(SpectrogramModelParameters::getScnetPadding(101, 4), 7);
 
             const auto small = smallParameters(SpectrogramFamily::htDemucs);
             expectEquals(small.getNumFrames(), 25);
