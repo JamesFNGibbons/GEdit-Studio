@@ -231,6 +231,8 @@ MainComponent::MainComponent()
                      [this](ai::StemQuality quality) { return areStemModelsInstalled(quality); }))
         showStemsWizard(ui::StemsSetupWizard::Step::welcome);
 
+    setUpRestore();
+
     sections.onSectionRequested = [this](ui::Section s) { showSection(s); };
     controlBar.onSectionChosen = [this](ui::Section s) { showSection(s); };
     {
@@ -383,8 +385,15 @@ void MainComponent::layoutStudio()
         // Never squeeze the arrangement below its minimum.
         const auto height = juce::jmax(
             0, juce::jmin(wanted, area.getHeight() - ui::ArrangementView::minimumHeight - ui::theme::panelGap * 2));
-        panel.setBounds(area.removeFromBottom(height));
+        const auto bottom = area.removeFromBottom(height);
+        if (mixerVisible)
+            panel.setBounds(bottom);
+        layoutBottomPanel(mixerVisible ? juce::Rectangle<int>() : bottom); // tabs: Clip | Restore
         detailDivider->setBounds(area.removeFromBottom(ui::theme::panelGap * 2));
+    }
+    else
+    {
+        layoutBottomPanel({});
     }
 
     arrangement.setBounds(area);
@@ -1615,12 +1624,14 @@ void MainComponent::editChanged()
     commandManager.commandStatusChanged();
     updateTitle();
     updateStemsPanel();
+    updateRestoreView();
 }
 
 void MainComponent::changeListenerCallback(juce::ChangeBroadcaster*)
 {
     commandManager.commandStatusChanged();
     updateStemsPanel();
+    updateRestoreView();
 }
 
 // --- commands -------------------------------------------------------------------------------

@@ -97,6 +97,9 @@ public:
     /** Offer "Separate Stems" in the track header, track and clip right-click menus (nullptr: don't).
         Not owned; must outlive the view. */
     void setStemMenuActions(const StemMenuActions* actions);
+    /** Mark the restoration analysis's problem regions on the clips (nullptr: none); see
+        ClipLane::setRestoreRegions. Not owned; must outlive the view. Repaints. */
+    void setRestoreRegions(const RestoreRegions* regions) { lane.setRestoreRegions(regions); }
 
     /** Audio files dropped from the browser or the OS: where the first new track goes (track index),
         the empty track it was dropped onto (which the first file should fill instead) if any, and the

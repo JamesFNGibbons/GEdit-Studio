@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -66,6 +66,11 @@ public:
         `destStart`, and moves on. Samples past the end of the file are zeros. Fails if the reader
         isn't open, `dest` is too small or the file can't be decoded. */
     juce::Result read(juce::AudioBuffer<float>& dest, int destStart, int numSamples);
+
+    /** Moves to `newPosition` (clamped to 0..getLength()), so the next read() starts there: for jobs
+        that read parts of a file out of order (restoration's assessment and previews). Does nothing
+        when closed. */
+    void seek(juce::int64 newPosition) noexcept;
 
 private:
     AudioFormats& formats;

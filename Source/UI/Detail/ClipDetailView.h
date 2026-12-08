@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -58,6 +58,10 @@ public:
     static constexpr int preferredHeight = 150;
     /** Below this height the property boxes start clipping. */
     static constexpr int minimumHeight = 132;
+
+    /** Mark the restoration analysis's problem regions in the sample editor (nullptr: none). Not
+        owned; must outlive the view. */
+    void setRestoreRegions(const RestoreRegions* regions) { sampleEditor.setRestoreRegions(regions); }
 
     void paint(juce::Graphics&) override;
     void resized() override;

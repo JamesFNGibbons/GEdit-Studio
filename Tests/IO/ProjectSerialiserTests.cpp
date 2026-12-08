@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -345,6 +345,60 @@ public:
             edit.setSourceGrid(edit.getSources()[0].id, 125.0, 0.4); // the project still follows its first file
             expectWithinAbsoluteError(edit.getBeatGrid().getBpm(), 125.0, 1e-9);
             expectWithinAbsoluteError(edit.getClips().front().sourceStartSeconds, clipBefore.sourceStartSeconds, 1e-9);
+        }
+
+        beginTest("Original and restored versions round-trip; a missing restored file falls back to the original");
+        {
+            TestDirectory dir;
+            const auto audio = dir.getChild("a.wav");
+            const auto restoredFile = dir.getChild("Restored/a-restored.wav");
+            expect(audio.replaceWithText("x"));
+            expect(restoredFile.getParentDirectory().createDirectory().wasOk());
+            expect(restoredFile.replaceWithText("y"));
+
+            model::Edit edit;
+            edit.addTrackWithFile(audio, 60.0);
+            const auto originalId = edit.getSources()[0].id;
+            juce::ValueTree settings("Restoration");
+            settings.setProperty("outputTrimDb", -1.5, nullptr);
+            settings.setProperty("preserveTransients", true, nullptr);
+            juce::ValueTree module("declick");
+            module.setProperty("enabled", true, nullptr);
+            module.setProperty("strength", 0.75, nullptr);
+            module.setProperty("count", 3, nullptr);
+            settings.appendChild(module, nullptr);
+            const auto restoredId = edit.useRestoredAudio(originalId, restoredFile, 60.0, settings);
+            const auto project = edit.getProjectState();
+            const auto file = dir.getChild("restored.gedit");
+
+            expect(ProjectSerialiser::save(project, file).wasOk());
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            expect(ProjectSerialiser::load(file, loaded, report).wasOk());
+            expect(loaded == project);
+            expectEquals(loaded.sources.size(), static_cast<size_t>(2));
+            expect(loaded.sources[1].id == restoredId && loaded.sources[1].restoredFrom == originalId);
+            expect(loaded.sources[1].restoration.tree.isEquivalentTo(settings));
+            expect(loaded.tracks[0].clips.front().sourceId == restoredId);
+            expect(!loaded.sources[0].isRestored());
+            expectEquals(report.restoredVersionsDropped, 0);
+
+            // A project saved before restoration existed has neither field: nothing is restored.
+            auto json = ProjectSerialiser::toJson(project, file);
+            auto* restoredJson = json["sources"][1].getDynamicObject();
+            expect(restoredJson->hasProperty("restoredFrom") && restoredJson->hasProperty("restoration"));
+            expect(!json["sources"][0].getDynamicObject()->hasProperty("restoredFrom"));
+
+            // The restored file is gone (the cache was cleared): the clips play the original again.
+            expect(restoredFile.deleteFile());
+            model::Edit::ProjectState fallback;
+            ProjectLoadReport fallbackReport;
+            expect(ProjectSerialiser::load(file, fallback, fallbackReport).wasOk());
+            expectEquals(fallback.sources.size(), static_cast<size_t>(1));
+            expect(fallback.sources[0].id == originalId);
+            expect(fallback.tracks[0].clips.front().sourceId == originalId);
+            expect(fallbackReport.missingSources.isEmpty());
+            expectEquals(fallbackReport.restoredVersionsDropped, 1);
         }
     }
 };

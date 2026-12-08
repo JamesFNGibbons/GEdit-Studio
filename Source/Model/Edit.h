@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -175,6 +175,32 @@ public:
     /** Set a source's detected key and how sure the detection is (0..1); nullopt clears it. Undoable
         ("Detect Key"); nothing else changes. */
     void setSourceKey(const juce::Uuid& sourceId, std::optional<SourceKey> key, double confidence);
+
+    // --- original and restored versions (issue #90) -------------------------------------------
+    /** Put a restored version of a source's audio in its place, as one undo step ("Restore Audio"):
+        a new Source for `file` (`lengthSeconds` long; the restored render of the original, sample for
+        sample) with the tempo, bar 1, sound start and key of the version the clips play now,
+        Source::restoredFrom set to the original and `settings` (dsp::RestorationSettings as a tree)
+        kept with it. Every clip playing the original or an earlier restored version of it plays the
+        new one instead, at the same positions (a clip past the end of a shorter file is cut to it).
+        An earlier restored version is replaced. The original stays in the edit, unused, so
+        useSourceVersion() can switch back. `sourceId` may be the original or a restored version.
+        Returns the new source's id, or a null id if the source doesn't exist or `lengthSeconds` is
+        not positive. */
+    juce::Uuid useRestoredAudio(const juce::Uuid& sourceId, const juce::File& file, double lengthSeconds,
+                                const juce::ValueTree& settings);
+    /** Switch every clip playing either version of `sourceId`'s audio (the original or its restored
+        version) to the original (`restored` false, "Use Original") or to the restored version ("Use
+        Restored"), as one undo step. The tempo, bar 1 and key go with the clips, so a grid set on one
+        version carries over. Returns true if any clip changed. */
+    bool useSourceVersion(const juce::Uuid& sourceId, bool restored);
+    /** The original of `sourceId`: itself for an ordinary file, the source it was restored from for a
+        restored version (itself if that is gone). nullptr if `sourceId` doesn't exist. */
+    const Source* findOriginalSource(const juce::Uuid& sourceId) const;
+    /** The restored version of `sourceId`'s original, or nullptr if there is none. */
+    const Source* findRestoredSource(const juce::Uuid& sourceId) const;
+    /** True if any clip plays the restored version of `sourceId`'s audio. */
+    bool isUsingRestored(const juce::Uuid& sourceId) const;
 
     // --- tracks -------------------------------------------------------------------------------
     const std::vector<Track>& getTracks() const noexcept { return state.tracks; }
@@ -386,7 +412,11 @@ private:
     static Clip* findClipIn(State&, const juce::Uuid& id, int* trackIndex = nullptr);
     static juce::Array<juce::Uuid> placeClips(State&, const juce::Array<juce::Uuid>& ids, double deltaBeats,
                                               int trackDelta, bool keepOriginals, PlaceMode mode);
+    /** Removes sources no clip plays, except the other version of a source a clip plays (an
+        original kept for "Use Original", or a restored version kept for "Use Restored"). */
     static void removeUnusedSources(State&);
+    /** The original of a source in `s` (see findOriginalSource); a null id if it doesn't exist. */
+    static juce::Uuid originalIdIn(const State&, const juce::Uuid& sourceId);
     static BeatGrid sourceGridIn(const State&, const Source&);
     /** True if the edit is one track holding its primary source's untouched first clip. */
     static bool isSingleUntouched(const State&);

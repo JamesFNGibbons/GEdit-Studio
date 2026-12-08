@@ -278,6 +278,61 @@ constexpr int modelsStatusWidth = 92;
 constexpr int modelsRetestWidth = 70;            // "Re-test", left of a row's Delete
 constexpr int modelsAccelerationHintHeight = 34; // the two-line hint under the Acceleration row
 
+// --- Bottom panel tabs ---------------------------------------------------------------------------
+// The bar over the Studio's bottom panel that switches its view ("Clip | Restore"; UI/Detail/DetailTabBar).
+constexpr int detailTabHeight = 20;
+constexpr int detailTabWidth = 70;
+constexpr float detailTabFontHeight = 11.0f;
+
+// --- Restore -------------------------------------------------------------------------------------
+// The Restore view in the Studio's bottom panel (UI/Restore/RestoreView): a row of compact cards in
+// the spirit of Ableton's devices (assessment, mode, one per module, A/B preview, apply); the
+// problem-region markers on clip waveforms; the "R" badge on clips playing restored audio; and the
+// Restore section's overview of every track (UI/Restore/RestoreOverviewPanel).
+inline const juce::Colour restoreBackground{0xff1d2024};
+inline const juce::Colour restoreCard{0xff262a30};
+inline const juce::Colour restoreCardHeader{0xff2e3238};
+inline const juce::Colour restoreCardOutline{0xff363b42};
+inline const juce::Colour restoreCardOff{0xff212429}; // a module card that is switched off
+inline const juce::Colour restoreScoreGood{0xff6fdc8c};
+inline const juce::Colour restoreScoreFair{0xfff2d35e};
+inline const juce::Colour restoreScorePoor{0xffff6b5e};
+inline const juce::Colour restoreSeverityInfo{0xff6b7079};
+inline const juce::Colour restoreRingTrack{0x1effffff};
+inline const juce::Colour restoreBadge{0x2bffa53d};     // a module's "found" badge
+inline const juce::Colour restoreBadgeText{0xffffc27a}; // and its text
+inline const juce::Colour restoreKnobTrack{0xff3a3f46};
+inline const juce::Colour restoreMarker{0xd0ff7a5e};        // a problem region's tick on a waveform
+inline const juce::Colour restoreMarkerFill{0x16ff7a5e};    // its faint band over the waveform
+inline const juce::Colour restoreRestoredBadge{0xff6fdc8c}; // the "R" on clips playing restored audio
+constexpr int restoreCardGap = 6;
+constexpr int restoreCardPadding = 7;
+constexpr int restoreCardHeaderHeight = 18;
+constexpr int restoreAssessmentWidth = 256;
+constexpr int restoreModeWidth = 190;
+constexpr int restoreModuleWidth = 96;
+constexpr int restorePreviewWidth = 214;
+constexpr int restoreApplyWidth = 176;
+constexpr int restoreKnobSize = 42;
+constexpr int restoreChipHeight = 18;
+constexpr int restoreChipGap = 4;
+constexpr int restoreButtonHeight = 22;
+constexpr int restoreBadgeHeight = 15;
+constexpr int restoreFindingHeight = 13;
+constexpr float restoreRingSize = 52.0f;
+constexpr float restoreRingThickness = 5.0f;
+constexpr float restoreSeverityDotSize = 6.0f;
+constexpr float restoreLabelHeight = 10.0f; // small capitals in card headers
+constexpr float restoreTextHeight = 11.5f;
+constexpr float restoreSmallHeight = 10.0f;
+constexpr float restoreScoreHeight = 16.0f;
+constexpr int restoreMarkerHeight = 3;       // the tick strip along the bottom of a clip's waveform
+constexpr int restoreMarkerHitPx = 9;        // how near the bottom of the waveform a click picks a marker
+constexpr int restoreRestoredBadgeSize = 11; // the "R" badge in a clip's title
+constexpr int restoreOverviewWidth = 760;    // the Restore section's column
+constexpr int restoreOverviewRowHeight = 42;
+constexpr float restoreOverviewTitleHeight = 24.0f;
+
 // --- Musical key ---------------------------------------------------------------------------------
 // The key chip (UI/Widgets/KeyChip) in the clip detail and the track headers. Each Camelot number
 // has its own hue going round the wheel, as on DJ software, so compatible keys look alike.

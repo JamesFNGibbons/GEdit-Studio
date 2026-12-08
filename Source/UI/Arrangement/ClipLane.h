@@ -37,6 +37,7 @@ namespace gedit::ui
 
 class SourceThumbnails;
 struct StemMenuActions;
+class RestoreRegions;
 
 /** The stacked audio track lanes: per track the grid and its clips (painted directly, no child
     components, each with its own source's waveform), the time selection, insert marker /
@@ -94,6 +95,14 @@ public:
     std::function<void(const juce::Uuid&)> onRenameTrack;
     /** Offer "Separate Stems" in the track and clip menus (nullptr: don't). Not owned; must outlive the lane. */
     void setStemMenuActions(const StemMenuActions* actions) noexcept { stemActions = actions; }
+    /** Mark the problem regions the restoration analysis found on clips playing an analysed file
+        (nullptr: none). Clicking a marker moves the playhead there. Not owned; must outlive the lane;
+        repaint the lane when it changes. */
+    void setRestoreRegions(const RestoreRegions* regions) noexcept
+    {
+        restoreRegions = regions;
+        repaint();
+    }
 
     void paint(juce::Graphics&) override;
     void mouseMove(const juce::MouseEvent&) override;
@@ -152,6 +161,9 @@ private:
     void paintGhost(juce::Graphics&, const model::Clip&, juce::Rectangle<int> trackArea) const;
     void paintTimeSelection(juce::Graphics&) const;
     double clipSourceLength(const model::Clip&) const;
+    /** The timeline beat where the problem-region marker under `p` starts (a click near the bottom of
+        a clip's waveform, over a region), or nullopt. */
+    std::optional<double> problemMarkerAt(juce::Point<float> p) const;
 
     void showClipMenu(const model::Clip&, double beat);
     void showRenameDialog(const juce::Uuid& id);
@@ -190,6 +202,7 @@ private:
 
     std::unique_ptr<juce::AlertWindow> renameWindow;
     const StemMenuActions* stemActions = nullptr;
+    const RestoreRegions* restoreRegions = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ClipLane)
 };

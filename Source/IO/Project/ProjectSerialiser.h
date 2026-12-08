@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -42,6 +42,9 @@ struct ProjectLoadReport
     /** Source files that couldn't be found at their saved path or next to the project, so the app
         can offer to relink them. */
     juce::Array<MissingSource> missingSources;
+    /** Restored versions whose files couldn't be found while their originals could: their clips play
+        the original again, and they aren't in missingSources. */
+    int restoredVersionsDropped = 0;
 };
 
 /** Saves and loads `.gedit` project files.
@@ -57,6 +60,10 @@ struct ProjectLoadReport
       it existed load at 0 dB, so adding it didn't need a new version.
     - A source's detected `key` ({`tonic` 0..11, `minor`, `confidence`}) is optional too: files saved
       before keys were detected load with no key.
+    - A restored version of a source (issue #90) has `restoredFrom` (the original's id) and
+      `restoration` (the settings tree as {`type`, `properties`, `children`}). Both are optional;
+      files saved before restoration load as before. A restored file that is missing while its
+      original is found is dropped on load and its clips play the original.
     - Everything is stored as plain numbers and strings, so the files diff well in version control.
 
     Version history: 1 = one source and one list of clips; 2 = sources and tracks.

@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -38,6 +38,7 @@ namespace gedit::ui
 {
 
 class SourceThumbnails;
+class RestoreRegions;
 
 /** The Clip View's sample editor: the focused clip's whole source waveform, zoomable and scrollable, with
 
@@ -63,6 +64,14 @@ public:
     void refresh();
 
     void zoomToFit();
+
+    /** Mark the restoration analysis's problem regions on the waveform (nullptr: none); clicking
+        one moves the playhead there (on the clip). Not owned; must outlive the editor. */
+    void setRestoreRegions(const RestoreRegions* regions)
+    {
+        restoreRegions = regions;
+        repaint();
+    }
 
     void paint(juce::Graphics&) override;
     void mouseMove(const juce::MouseEvent&) override;
@@ -136,6 +145,12 @@ private:
     double dragViewStart = 0.0, dragViewEnd = 0.0;
 
     std::optional<double> playheadSeconds;
+    const RestoreRegions* restoreRegions = nullptr;
+
+    /** Source seconds of the problem-region marker under `p` (near the bottom of the waveform), or
+        nullopt. */
+    std::optional<double> problemMarkerAt(juce::Point<float> p) const;
+    void paintProblemRegions(juce::Graphics&) const;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleEditor)
 };

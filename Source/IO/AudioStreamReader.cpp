@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -87,6 +87,13 @@ juce::Result AudioStreamReader::read(juce::AudioBuffer<float>& dest, int destSta
 
     position += available;
     return juce::Result::ok();
+}
+
+void AudioStreamReader::seek(juce::int64 newPosition) noexcept
+{
+    if (reader != nullptr)
+        position =
+            static_cast<int>(juce::jlimit(static_cast<juce::int64>(0), static_cast<juce::int64>(length), newPosition));
 }
 
 } // namespace gedit::io
