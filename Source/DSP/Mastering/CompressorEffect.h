@@ -76,7 +76,7 @@ public:
 
     /** The deepest gain reduction during the last processed block, in dB as a positive number (0 = none), for
         metering. Lock-free. Any thread. */
-    float getGainReductionDb() const noexcept { return gainReductionDb.load(std::memory_order_relaxed); }
+    float getGainReductionDb() const noexcept override { return gainReductionDb.load(std::memory_order_relaxed); }
 
     /** Longest lookahead in milliseconds. */
     static constexpr float maximumLookaheadMs = 10.0f;

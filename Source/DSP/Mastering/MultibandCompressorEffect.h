@@ -27,6 +27,7 @@
 
 #include <juce_dsp/juce_dsp.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <vector>
@@ -75,6 +76,12 @@ public:
     /** Deepest gain reduction of band `band` (0 low, 1 mid, 2 high) during the last block, in dB as a positive number
         (0 = none). Lock-free. Any thread. */
     float getGainReductionDb(int band) const noexcept;
+
+    /** The deepest gain reduction of the three bands, in dB as a positive number. Lock-free. Any thread. */
+    float getGainReductionDb() const noexcept override
+    {
+        return std::max({getGainReductionDb(0), getGainReductionDb(1), getGainReductionDb(2)});
+    }
 
     /** The parameter-id prefix of band `band`: "low_", "mid_" or "high_". Any thread. */
     static const char* bandPrefix(int band) noexcept;

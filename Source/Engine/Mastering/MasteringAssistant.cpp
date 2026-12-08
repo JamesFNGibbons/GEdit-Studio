@@ -184,7 +184,7 @@ MasteringPlan MasteringAssistant::suggest(const dsp::MasteringAnalysis::Report& 
     const auto loudness = usable(report.integratedLufs) ? report.integratedLufs : -20.0f;
 
     // --- tone: towards the style's reference tilt, gently and in broad strokes -----------------
-    if (style != MasteringStyle::preserveDynamics && report.spectrum.size() == static_cast<size_t>(numBands))
+    if (style != MasteringStyle::preserveDynamics && report.spectrumDb.size() == static_cast<size_t>(numBands))
     {
         const auto reference = getReferenceTilt(style);
         const auto& centres = getBandCentres();
@@ -194,7 +194,7 @@ MasteringPlan MasteringAssistant::suggest(const dsp::MasteringAnalysis::Report& 
         int counted = 0;
         for (size_t i = 4; i <= 28; ++i)
         {
-            meanDifference += report.spectrum[i] - reference[i];
+            meanDifference += report.spectrumDb[i] - reference[i];
             ++counted;
         }
         meanDifference /= static_cast<float>(counted);
@@ -209,7 +209,7 @@ MasteringPlan MasteringAssistant::suggest(const dsp::MasteringAnalysis::Report& 
             {
                 if (centres[i] < region.lowHz || centres[i] > region.highHz)
                     continue;
-                correction += -((report.spectrum[i] - reference[i]) - meanDifference);
+                correction += -((report.spectrumDb[i] - reference[i]) - meanDifference);
                 ++bands;
             }
             if (bands == 0)
@@ -222,8 +222,8 @@ MasteringPlan MasteringAssistant::suggest(const dsp::MasteringAnalysis::Report& 
     }
 
     // --- dynamics: from the crest factor and peak-to-loudness ratio ------------------------------
-    const auto plr = std::isfinite(report.plr) ? report.plr : 10.0f;
-    const auto crest = std::isfinite(report.crestFactor) ? report.crestFactor : 10.0f;
+    const auto plr = std::isfinite(report.plrDb) ? report.plrDb : 10.0f;
+    const auto crest = std::isfinite(report.crestFactorDb) ? report.crestFactorDb : 10.0f;
     if (style == MasteringStyle::transparent)
     {
         if (plr > 15.0f)

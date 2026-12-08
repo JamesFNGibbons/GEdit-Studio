@@ -481,7 +481,7 @@ void MasterSection::paintReadouts(juce::Graphics& g, juce::Rectangle<int> area) 
         auto valueRow = cell.removeFromTop(juce::roundToInt(height) + 6);
         g.setColour(r.colour);
         g.setFont(theme::monoFont(height));
-        const auto valueWidth = juce::roundToInt(g.getCurrentFont().getStringWidthFloat(text)) + 4;
+        const auto valueWidth = juce::roundToInt(juce::GlyphArrangement::getStringWidth(g.getCurrentFont(), text)) + 4;
         g.drawText(text, valueRow.removeFromLeft(valueWidth), juce::Justification::bottomLeft, false);
         g.setColour(theme::loudnessUnit);
         g.setFont(theme::font(theme::loudnessSmallFontHeight));

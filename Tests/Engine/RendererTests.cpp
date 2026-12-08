@@ -29,6 +29,17 @@
 namespace gedit::engine
 {
 
+namespace
+{
+/** A master with volume `volumeDb` and no devices. */
+model::MasterMix masterAt(float volumeDb)
+{
+    model::MasterMix master;
+    master.volumeDb = volumeDb;
+    return master;
+}
+} // namespace
+
 class RendererTests : public juce::UnitTest
 {
 public:
@@ -552,7 +563,7 @@ public:
             const auto tracks = std::vector<model::Track>{track({clip(0.0, 10.0, 0.0, 0.0f, 0)}, -6.0f),
                                                           track({clip(0.0, 10.0, 0.0, 0.0f, 1)})};
             const auto master = [&](float db)
-            { return ArrangementSnapshot::create(sourcesModel(), tracks, model::BeatGrid(120.0), {}, {db}); };
+            { return ArrangementSnapshot::create(sourcesModel(), tracks, model::BeatGrid(120.0), {}, masterAt(db)); };
 
             const auto unity = snapTracks(tracks);
             expectEquals(unity->masterGain, 1.0f);
@@ -600,7 +611,7 @@ public:
             const auto tracks = std::vector<model::Track>{track({clip(0.0, 10.0, 0.0)})};
             const auto loud = snapTracks(tracks);
             const auto off = ArrangementSnapshot::create(sourcesModel(), tracks, model::BeatGrid(120.0), {},
-                                                         {model::TrackMix::minVolumeDb});
+                                                         masterAt(model::TrackMix::minVolumeDb));
             RenderScratch scratch;
             scratch.prepare(n, 1);
 

@@ -183,8 +183,8 @@ juce::Result ExportJob::run(core::JobContext& context)
     {
         // Pass 1: measure. Pass 2: gain, and the limiter only if the gain would pass the ceiling.
         context.setStatus("Measuring loudness...");
-        const auto rate = renderSettings.sampleRate;
-        const auto before = LoudnessNormalisation::measure(rendered, rate, &context.getCancelFlag());
+        const auto exportRate = renderSettings.sampleRate;
+        const auto before = LoudnessNormalisation::measure(rendered, exportRate, &context.getCancelFlag());
         if (context.isCancelled())
             return cancelledResult();
         const auto plan = LoudnessNormalisation::plan(before.integratedLufs, before.truePeakDb, request.targetLufs,
@@ -193,11 +193,11 @@ juce::Result ExportJob::run(core::JobContext& context)
         if (plan.needsLimiter)
         {
             context.setStatus("Limiting...");
-            report->limited = LoudnessNormalisation::limit(rendered, rate, request.truePeakCeilingDb);
+            report->limited = LoudnessNormalisation::limit(rendered, exportRate, request.truePeakCeilingDb);
             report->limiterMissing = !report->limited;
         }
 
-        auto after = LoudnessNormalisation::measure(rendered, rate, &context.getCancelFlag());
+        auto after = LoudnessNormalisation::measure(rendered, exportRate, &context.getCancelFlag());
         if (context.isCancelled())
             return cancelledResult();
         // Whatever is still over the ceiling (no limiter, or one that isn't true-peak) is trimmed.

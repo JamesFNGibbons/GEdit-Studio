@@ -24,6 +24,7 @@
 #include "Engine/Mastering/LoudnessNormalisation.h"
 #include "Engine/Mastering/MasteringAssistant.h"
 
+#include <algorithm>
 #include <cmath>
 #include <vector>
 
@@ -46,18 +47,18 @@ public:
         report.integratedLufs = lufs;
         report.loudnessRange = 6.0f;
         report.truePeakDb = lufs + plr;
-        report.crestFactor = crest;
-        report.plr = plr;
+        report.crestFactorDb = crest;
+        report.plrDb = plr;
         report.correlation = 0.5f;
         report.width = 0.5f;
         report.lowEndCorrelation = 0.95f;
-        report.clippedSamples = 0;
+        report.clipCount = 0;
         const auto tilt = MasteringAssistant::getReferenceTilt(style);
-        report.spectrum.assign(tilt.begin(), tilt.end());
-        for (auto& v : report.spectrum)
+        std::copy_n(tilt.begin(), std::min(tilt.size(), report.spectrumDb.size()), report.spectrumDb.begin());
+        for (auto& v : report.spectrumDb)
             v -= 20.0f; // levels don't matter, only the shape
         for (const auto& [index, db] : extra)
-            report.spectrum[index] += db;
+            report.spectrumDb[index] += db;
         return report;
     }
 
