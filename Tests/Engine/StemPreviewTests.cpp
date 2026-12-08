@@ -298,6 +298,129 @@ public:
                 expectEquals(audition->getNextReadPosition(), static_cast<juce::int64>(((length + 999) / 1000) * 1000));
             }
         }
+
+        testRanges();
+    }
+
+private:
+    using Range = StemPreview::Range;
+
+    void testRanges()
+    {
+        beginTest("Ranges: added stretches merge when they touch or overlap, and gaps are what's left");
+        {
+            std::vector<Range> ranges;
+            StemPreview::addRange(ranges, {100, 200});
+            StemPreview::addRange(ranges, {300, 400});
+            StemPreview::addRange(ranges, {0, 50});
+            expect(ranges == std::vector<Range>{{0, 50}, {100, 200}, {300, 400}});
+            StemPreview::addRange(ranges, {200, 250}); // touches
+            expect(ranges == std::vector<Range>{{0, 50}, {100, 250}, {300, 400}});
+            StemPreview::addRange(ranges, {40, 320}); // spans three
+            expect(ranges == std::vector<Range>{{0, 400}});
+            StemPreview::addRange(ranges, {10, 10}); // empty: nothing
+            expect(ranges == std::vector<Range>{{0, 400}});
+
+            const std::vector<Range> some{{100, 200}, {300, 400}};
+            expect(StemPreview::getUncovered(some, {0, 500}) == std::vector<Range>{{0, 100}, {200, 300}, {400, 500}});
+            expect(StemPreview::getUncovered(some, {150, 350}) == std::vector<Range>{{200, 300}});
+            expect(StemPreview::getUncovered(some, {120, 180}).empty());
+            expect(StemPreview::findRange(some, 300).has_value());
+            expect(!StemPreview::findRange(some, 200).has_value());
+            expect(StemPreview::isPeakCovered({{0, 1024}}, 1, 1024));
+            expect(!StemPreview::isPeakCovered({{0, 1000}}, 1, 1024));
+            expect(StemPreview::isPeakCovered({{512, 600}}, 1, 600)); // a short last peak
+        }
+
+        beginTest("Out of order: chunks from the playhead first, then the start, give the in-order peaks and audio");
+        {
+            io::TestDirectory folder;
+            const int length = 37 * StemPreview::samplesPerPeak + 123;
+            const auto audio = makeAudio(length, 9);
+            const auto expected = referencePeaks(audio, length);
+            const std::vector<ai::Stem> wanted{ai::Stem::vocals};
+
+            StemPreview preview(wanted, folder.getChild("Spools"));
+            preview.separationStarted(wanted, length, 44100.0);
+
+            // From 40% to the end in awkward blocks, then from the start up to there.
+            const int playhead = length * 2 / 5 + 7;
+            const auto writeSpan = [&](int from, int to, juce::int64 seed)
+            {
+                juce::Random random(seed);
+                for (int start = from; start < to;)
+                {
+                    const auto count = std::min(to - start, 1 + random.nextInt(3000));
+                    preview.stemRangeWritten(0, audio, start, start, count);
+                    start += count;
+                }
+            };
+            writeSpan(playhead, length, 1);
+
+            // The playhead's stretch is ready, the start isn't.
+            expect(preview.getReadyRanges(0) == std::vector<Range>{{playhead, length}});
+            expectEquals(preview.getNumSamplesReady(0), juce::int64{0});
+            expectEquals(preview.getNumPeaksReady(0), 0);
+            expectEquals(preview.getNumSamplesAudible(0), static_cast<juce::int64>(length - playhead));
+            expectEquals(preview.getLastWrittenEnd(0), static_cast<juce::int64>(length));
+            expect(preview.createAudition(0, 0) == nullptr);
+            expect(preview.createAudition(0, playhead + 10) != nullptr);
+            const auto audible = preview.getAudibleRange(0, 0);
+            expect(audible.has_value() && audible->start == playhead); // the next ready stretch
+            for (int p = 0; p < preview.getNumPeaks(); ++p)
+                if (StemPreview::isPeakCovered(preview.getReadyRanges(0), p, length))
+                    expect(samePeak(preview.getPeak(0, p), expected[static_cast<size_t>(p)]));
+
+            writeSpan(0, playhead, 2);
+            expect(preview.getReadyRanges(0) == std::vector<Range>{{0, length}});
+            expect(preview.isComplete());
+            expectEquals(preview.getNumPeaksReady(0), static_cast<int>(expected.size()));
+            int wrong = 0;
+            for (int p = 0; p < preview.getNumPeaksReady(0); ++p)
+                if (!samePeak(preview.getPeak(0, p), expected[static_cast<size_t>(p)]))
+                    ++wrong;
+            expectEquals(wrong, 0);
+
+            // The audition plays the whole stem now, exactly.
+            auto audition = preview.createAudition(0, 0);
+            expect(audition != nullptr);
+            if (audition != nullptr)
+            {
+                expectEquals(audition->getTotalLength(), static_cast<juce::int64>(length));
+                juce::AudioBuffer<float> block(2, length);
+                audition->getNextAudioBlock(juce::AudioSourceChannelInfo(&block, 0, length));
+                int wrongSamples = 0;
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < length; ++i)
+                        if (!juce::exactlyEqual(block.getSample(c, i), audio.getSample(c, i)))
+                            ++wrongSamples;
+                expectEquals(wrongSamples, 0);
+            }
+        }
+
+        beginTest("A restarted separation never rewrites what is already shown");
+        {
+            const int length = 8 * StemPreview::samplesPerPeak;
+            const auto first = makeAudio(length, 3);
+            const auto second = makeAudio(length, 4);
+            const std::vector<ai::Stem> wanted{ai::Stem::drums};
+            StemPreview preview(wanted, {});
+            preview.separationStarted(wanted, length, 44100.0);
+            preview.phaseChanged(ai::SeparationPhase::checking, true);
+            expect(preview.getPhase() == ai::SeparationPhase::checking);
+            expect(preview.isOnGpu());
+
+            preview.stemWritten(0, first, 0, 3 * StemPreview::samplesPerPeak);
+            const auto shown = preview.getPeak(0, 1);
+            preview.separationRestarted();
+            preview.phaseChanged(ai::SeparationPhase::separating, false);
+            expect(!preview.isOnGpu());
+            preview.stemWritten(0, second, 0, length);
+            expect(preview.isComplete());
+            expect(samePeak(preview.getPeak(0, 1), shown));
+            const auto expected = referencePeaks(second, length);
+            expect(samePeak(preview.getPeak(0, 5), expected[5]));
+        }
     }
 };
 
