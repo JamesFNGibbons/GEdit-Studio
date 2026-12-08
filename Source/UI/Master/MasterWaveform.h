@@ -72,6 +72,10 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void visibilityChanged() override;
+
+    /** Call when the section holding this waveform is shown or hidden: a component is not told when an
+        ancestor's visibility changes, and a render waits until the waveform is on screen. */
+    void showingChanged() { updateTimer(); }
     void parentHierarchyChanged() override;
 
     void mouseDown(const juce::MouseEvent&) override;
@@ -159,6 +163,7 @@ private:
     model::Edit::ProjectState renderedState;
     bool bypassed = false;
     bool renderPending = true;
+    juce::String renderError; // why the last render failed, shown in place of the waveform
 
     core::JobQueue::JobId renderJob = 0;
     juce::uint32 generation = 0;

@@ -176,6 +176,7 @@ void MasterSection::editChanged() { updateButtons(); }
 void MasterSection::visibilityChanged()
 {
     controls.setActive(isShowing());
+    waveform.showingChanged();
     if (isShowing())
         startTimerHz(theme::loudnessRefreshHz);
     else

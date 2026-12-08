@@ -163,7 +163,12 @@ void MasterWaveform::startRender()
     // playback plays.
     auto playback = engine.getPlaybackAudio();
     if (playback.snapshot == nullptr)
+    {
+        // The engine may not have published the arrangement yet: try again shortly while there is one.
+        if (!edit.getTracks().empty())
+            debounce.startTimer(theme::masterWaveDebounceMs);
         return;
+    }
     engine::MasterPreviewRequest request;
     request.snapshot = std::move(playback.snapshot);
     request.audio = std::move(playback.audio);
@@ -177,6 +182,7 @@ void MasterWaveform::startRender()
                              if (thisGeneration != generation)
                                  return; // superseded by a newer render
                              renderJob = 0;
+                             renderError = outcome.wasOk() ? juce::String() : outcome.getErrorMessage();
                              if (outcome.wasOk())
                                  setPreview(result);
                              repaint();
@@ -559,7 +565,10 @@ void MasterWaveform::paintWave(juce::Graphics& g, juce::Rectangle<int> area) con
         g.setFont(theme::font(theme::loudnessSmallFontHeight));
         g.drawText(renderJob != 0 || debounce.isTimerRunning()
                        ? juce::String::fromUTF8("Rendering the master preview\xe2\x80\xa6")
-                       : juce::String("Add a track to see the master's waveform."),
+                   : renderError.isNotEmpty() ? "Couldn't render the master preview: " + renderError
+                   : engine.getPlaybackAudio().snapshot == nullptr
+                       ? juce::String("Add a track in Studio to see the master's waveform.")
+                       : juce::String::fromUTF8("Preparing the master preview\xe2\x80\xa6"),
                    area, juce::Justification::centred, false);
         return;
     }
