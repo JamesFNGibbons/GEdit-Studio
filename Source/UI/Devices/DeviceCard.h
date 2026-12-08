@@ -35,10 +35,12 @@
 namespace gedit::ui
 {
 
+class EqEditor;
+
 /** One device in the device view, like an Ableton device: a title bar (drag it to reorder, the power
     switch, the name, a remove button) over generic controls built from the effect's ParameterSet (see
-    ParameterControl). An EQ also shows its frequency response, computed from its band parameters with
-    the biquad maths in engine::mastering.
+    ParameterControl). GEdit's EQ shows an EqEditor (drag its bands); another EQ shows its frequency
+    response, computed from its band parameters with the biquad maths in engine::mastering.
 
     The card keeps its own copy of the effect, never processed, for the parameter list, ranges and text.
     A control change sets that copy, then stores its state through model::Edit::setDeviceState (a knob
@@ -84,6 +86,7 @@ private:
     std::unique_ptr<dsp::Effect> effect; // the card's own copy; null if the type isn't in this build
     std::vector<std::unique_ptr<ParameterControl>> controls;
     std::unique_ptr<EqCurve> eqCurve;
+    std::unique_ptr<EqEditor> eqEditor; // GEdit's own EQ, instead of the read-only curve
     ToggleTextButton power;
     juce::TextButton removeButton;
     int preferredWidth = 0;
