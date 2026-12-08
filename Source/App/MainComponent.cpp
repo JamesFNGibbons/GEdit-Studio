@@ -192,6 +192,12 @@ MainComponent::MainComponent()
     // The last section shown comes back on the next launch.
     sections.setPanel(ui::Section::studio, *studioPanel);
     sections.setPanel(ui::Section::stems, stemsPanel);
+    sections.setPanel(ui::Section::master, masterSection);
+    masterSection.onShowDevices = [this]
+    {
+        editorState.selectMaster();
+        showDevices();
+    };
     stemsPanel.onSeparate = [this](const ui::StemSeparationRequest& r) { separateStems(r); };
     stemsPanel.onCancel = [this] { cancelStemSeparation(); };
     // The quality is remembered (ultra, the default, until the user picks another). Older versions

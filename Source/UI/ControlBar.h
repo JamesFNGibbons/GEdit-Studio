@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -25,6 +25,7 @@
 #include "Engine/AudioEngine.h"
 #include "Model/Edit.h"
 #include "Model/EditorState.h"
+#include "UI/Master/LoudnessWidgets.h"
 #include "UI/Sections/SectionSwitcher.h"
 #include "UI/Widgets/IconButton.h"
 #include "UI/Widgets/LevelMeter.h"
@@ -111,6 +112,8 @@ private:
     juce::TextButton followButton{"Follow"};
     juce::Label cpuLabel;
     LevelMeter meter;
+    /** The master's integrated loudness and true peak (after the master devices). */
+    LoudnessReadout loudness{engine, LoudnessReadout::Layout::compact};
 
     // Group bounds, remembered for painting the subtle dividers between groups.
     juce::Array<int> dividerXs;
