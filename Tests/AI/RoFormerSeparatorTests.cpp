@@ -415,6 +415,71 @@ public:
             expect(ModelCatalogue::describeModel(unknown, rate, stems).failed());
         }
 
+        beginTest("Ultra runs only the models the wanted stems need, none with TTA");
+        {
+            const auto sw = ModelCatalogue::getSixStemModel().id;
+            const auto anvuew = ModelCatalogue::getBsRoFormerAnvuew().id;
+            const auto kim = ModelCatalogue::getMelBandRoFormerKim().id;
+            const auto idsFor = [](const std::vector<Stem>& wanted)
+            {
+                juce::StringArray ids;
+                for (const auto& member : ModelCatalogue::getPipelineFor(StemQuality::ultra, wanted))
+                    ids.add(member.model.id);
+                return ids;
+            };
+            const auto stemsFor = [this](const std::vector<Stem>& wanted)
+            {
+                std::vector<Stem> stems;
+                const auto described =
+                    ModelCatalogue::describePipeline(ModelCatalogue::getPipelineFor(StemQuality::ultra, wanted), stems);
+                expect(described.wasOk(), described.getErrorMessage());
+                return stems;
+            };
+
+            // Everything (or nothing said): all three, SW first.
+            const juce::StringArray all{sw, anvuew, kim};
+            expect(idsFor({}) == all);
+            expect(idsFor({Stem::vocals, Stem::drums, Stem::bass, Stem::other, Stem::guitar, Stem::piano,
+                           Stem::instrumental}) == all);
+            expect(idsFor({Stem::instrumental, Stem::piano}) == all);
+            expect(stemsFor({}) == std::vector<Stem>{Stem::bass, Stem::drums, Stem::other, Stem::guitar, Stem::piano,
+                                                     Stem::vocals, Stem::instrumental});
+
+            // Vocals and instrumental: the vocal ensemble alone (SW's vocals weigh 0).
+            const juce::StringArray vocalsOnly{anvuew, kim};
+            expect(idsFor({Stem::vocals, Stem::instrumental}) == vocalsOnly);
+            expect(idsFor({Stem::vocals}) == vocalsOnly);
+            expect(idsFor({Stem::instrumental}) == vocalsOnly);
+            expect(stemsFor({Stem::vocals, Stem::instrumental}) == std::vector<Stem>{Stem::vocals, Stem::instrumental});
+
+            // Drums, bass and other: SW alone, and its vocals aren't among the outputs.
+            const juce::StringArray sixStemOnly{sw};
+            expect(idsFor({Stem::drums, Stem::bass, Stem::other}) == sixStemOnly);
+            expect(idsFor({Stem::drums}) == sixStemOnly);
+            expect(idsFor({Stem::guitar, Stem::piano}) == sixStemOnly);
+            expect(stemsFor({Stem::drums, Stem::bass, Stem::other}) ==
+                   std::vector<Stem>{Stem::bass, Stem::drums, Stem::other, Stem::guitar, Stem::piano});
+
+            // Both: all three.
+            expect(idsFor({Stem::vocals, Stem::drums}) == all);
+
+            // No test-time augmentation anywhere; SW never contributes vocals.
+            for (const auto quality : {StemQuality::fast, StemQuality::balanced, StemQuality::ultra})
+                for (const auto& member : ModelCatalogue::getPipelineFor(quality))
+                {
+                    expect(!member.testTimeAugmentation, member.model.id);
+                    if (member.model.id == sw)
+                        for (const auto& [stem, weight] : member.weights)
+                            if (stem == Stem::vocals)
+                                expectWithinAbsoluteError(weight, 0.0f, 0.0f);
+                }
+
+            // Fast and balanced ignore the wanted stems: one model each.
+            expectEquals(static_cast<int>(ModelCatalogue::getPipelineFor(StemQuality::fast, {Stem::drums}).size()), 1);
+            expectEquals(static_cast<int>(ModelCatalogue::getPipelineFor(StemQuality::balanced, {Stem::vocals}).size()),
+                         1);
+        }
+
         beginTest("The catalogue chunks every RoFormer as Unblend does: a quarter overlap, triangular weight");
         {
             for (const auto& model : {ModelCatalogue::getSixStemModel(), ModelCatalogue::getBsRoFormerAnvuew(),

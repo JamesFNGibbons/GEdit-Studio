@@ -24,6 +24,8 @@
 
 #include "IO/ModelStore.h"
 
+#include <algorithm>
+
 namespace gedit::ai
 {
 
@@ -349,6 +351,52 @@ std::vector<ModelCatalogue::PipelineMember> ModelCatalogue::getPipelineFor(StemQ
         }
     }
     return {};
+}
+
+std::vector<ModelCatalogue::PipelineMember> ModelCatalogue::getPipelineFor(StemQuality quality,
+                                                                           const std::vector<Stem>& wanted)
+{
+    auto members = getPipelineFor(quality);
+    if (quality != StemQuality::ultra || wanted.empty())
+        return members;
+
+    const auto wants = [&wanted](Stem stem) { return std::find(wanted.begin(), wanted.end(), stem) != wanted.end(); };
+    const bool needsSixStem =
+        wants(Stem::drums) || wants(Stem::bass) || wants(Stem::other) || wants(Stem::guitar) || wants(Stem::piano);
+    const bool needsVocals = wants(Stem::vocals) || wants(Stem::instrumental);
+    if (!needsSixStem && !needsVocals)
+        return members; // nothing this pipeline knows: let it fail on what it can't make
+
+    members.erase(std::remove_if(members.begin(), members.end(),
+                                 [needsSixStem, needsVocals](const PipelineMember& member)
+                                 { return member.model.id == bsRoFormerSwId ? !needsSixStem : !needsVocals; }),
+                  members.end());
+    return members;
+}
+
+juce::Result ModelCatalogue::describePipeline(const std::vector<PipelineMember>& members, std::vector<Stem>& stems)
+{
+    stems.clear();
+    const auto has = [&stems](Stem stem) { return std::find(stems.begin(), stems.end(), stem) != stems.end(); };
+    for (const auto& member : members)
+    {
+        double rate = 0.0;
+        std::vector<Stem> made;
+        if (const auto described = describeModel(member.model, rate, made); described.failed())
+            return described;
+        for (const auto stem : made)
+        {
+            float weight = 1.0f;
+            for (const auto& [weighted, value] : member.weights)
+                if (weighted == stem)
+                    weight = value;
+            if (weight > 0.0f && !has(stem))
+                stems.push_back(stem);
+        }
+    }
+    if (has(Stem::vocals) && !has(Stem::instrumental))
+        stems.push_back(Stem::instrumental);
+    return juce::Result::ok();
 }
 
 bool ModelCatalogue::isInstalled(const ModelInfo& model, const io::ModelStore& store)

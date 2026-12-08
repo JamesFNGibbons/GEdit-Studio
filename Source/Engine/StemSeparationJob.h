@@ -199,6 +199,10 @@ public:
         /** Providers that failed during this job, by model id, so a separation that starts again
             skips them even if their failure couldn't be stored. Optional. */
         std::shared_ptr<std::map<juce::String, std::vector<ai::ExecutionProvider>>> failed;
+
+        /** The stems the job writes (empty: every stem). Ultra runs only the models they need
+            (ai::ModelCatalogue::getPipelineFor(quality, wanted)), and only those must be installed. */
+        std::vector<ai::Stem> wanted;
     };
 
     /** makeCatalogueSeparator() running the models as `run` says. Worker thread. */

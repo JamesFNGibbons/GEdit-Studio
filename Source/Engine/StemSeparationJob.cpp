@@ -188,7 +188,7 @@ juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
 {
     separator.reset();
 
-    const auto pipeline = ai::ModelCatalogue::getPipelineFor(quality);
+    const auto pipeline = ai::ModelCatalogue::getPipelineFor(quality, run.wanted);
     if (pipeline.empty())
         return juce::Result::fail("No separation model is available for this quality.");
 
@@ -203,9 +203,12 @@ juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
     if (quality != ai::StemQuality::ultra)
         return makeModelSeparator(pipeline.front().model, run, separator);
 
-    // Ultra: every catalogue member, with its TTA and weights, in an ai::StemPipeline. Each member is
-    // a factory, so its model is loaded just before its passes and released before the next one is
-    // loaded: one large model in memory at a time.
+    // Ultra: the catalogue members the wanted stems need, with their TTA and weights, in an
+    // ai::StemPipeline. Each member is a factory, so its model is loaded just before its passes and
+    // released before the next one is loaded: one large model in memory at a time.
+    std::vector<ai::Stem> outputs;
+    if (const auto described = ai::ModelCatalogue::describePipeline(pipeline, outputs); described.failed())
+        return described;
     std::vector<ai::StemPipeline::Member> members;
     for (const auto& spec : pipeline)
     {
@@ -225,7 +228,7 @@ juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
         };
         members.push_back(std::move(member));
     }
-    separator = std::make_unique<ai::StemPipeline>(std::move(members));
+    separator = std::make_unique<ai::StemPipeline>(std::move(members), std::move(outputs));
     return juce::Result::ok();
 }
 
@@ -907,6 +910,7 @@ StemSeparationResult StemSeparationJob::separate(const StemSeparationRequest& re
     catalogueRun.phaseChanged = [&status](ai::SeparationPhase phase, ai::ExecutionProvider provider)
     { status.setPhase(phase, provider); };
     catalogueRun.failed = std::make_shared<std::map<juce::String, std::vector<ai::ExecutionProvider>>>();
+    catalogueRun.wanted = wanted;
 
     bool observerStarted = false;
     auto split = juce::Result::ok();
