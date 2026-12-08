@@ -103,7 +103,7 @@ std::optional<Stem> stemFromSourceName(const juce::String& name);
        bins, laid out planar as spec_real / spec_imag [1, C, F, T].
     2. The network: out_spec_real / out_spec_imag [1, S, C, F, T].
     3. dsp::Istft (torch.istft, length = segmentSamples) of each stem.
-    The complement stem, if any, is mix - stem 0 over the whole track.
+    The complement stem, if any, is mix - stem 0, block by block as the stems are finished.
 
     The network is a function so tests can run the pipeline without a model; create() wraps an
     ai::InferenceSession. Worker thread, one separate() at a time. */
@@ -131,8 +131,14 @@ public:
     double getSampleRate() const override { return 44100.0; }
     std::vector<Stem> getStems() const override;
     juce::String getProviderDescription() const override { return provider; }
+    /** separateStream() over a buffer. */
     juce::Result separate(const juce::AudioBuffer<float>& mix, std::vector<juce::AudioBuffer<float>>& stems,
                           const std::atomic<bool>* cancel, const Progress& progress) override;
+
+    /** Streams through ChunkedRunner::runStream: besides the network's tensors it holds about one
+        segment of the mix and one of each stem, however long the track. */
+    juce::Result separateStream(int length, const MixReader& readMix, const StemWriter& writeStems,
+                                const std::atomic<bool>* cancel, const Progress& progress) override;
 
 private:
     RoFormerParameters params;
