@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -254,5 +254,197 @@ public:
 };
 
 static ProjectGridTests projectGridTests;
+
+/** Warped clips (issue #32): time-stretched to the project tempo, through a warp map. */
+class WarpTests : public juce::UnitTest
+{
+public:
+    WarpTests() : juce::UnitTest("ClipWarp", "GEdit") {}
+
+    void expectNear(double actual, double expected) { expectWithinAbsoluteError(actual, expected, 1e-9); }
+
+    static juce::File tempFile(const juce::String& name)
+    {
+        return juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile(name);
+    }
+
+    // Source 10..30 s from beat 8.
+    static Clip makeClip(bool warp, double sourceBpm)
+    {
+        Clip c;
+        c.sourceStartSeconds = 10.0;
+        c.sourceEndSeconds = 30.0;
+        c.timelineStartBeats = 8.0;
+        c.warp = warp;
+        c.sourceBpm = sourceBpm;
+        return c;
+    }
+
+    void runTest() override
+    {
+        beginTest("A warped clip plays one beat of its source per timeline beat");
+        {
+            const ClipTiming timing(BeatGrid(120.0));
+            const auto c = makeClip(true, 100.0); // 0.6 s per source beat
+            expect(ClipTiming::isWarped(c));
+            expectNear(timing.sourceSecondsPerBeat(c), 0.6);
+            expectNear(timing.playbackRate(c), 1.2); // 120 / 100
+            expectNear(timing.lengthBeats(c), 20.0 / 0.6);
+            expectNear(timing.beatToSourceSeconds(c, 18.0), 16.0);
+            expectNear(timing.sourceSecondsToBeat(c, 16.0), 18.0);
+            for (const auto beat : {-3.0, 8.0, 17.25, 48.0})
+                expectNear(timing.sourceSecondsToBeat(c, timing.beatToSourceSeconds(c, beat)), beat);
+
+            // The same clip at another tempo has the same length in beats, at another rate.
+            const ClipTiming fast(BeatGrid(150.0));
+            expectNear(fast.lengthBeats(c), 20.0 / 0.6);
+            expectNear(fast.playbackRate(c), 1.5);
+
+            // Unwarped, or warped with no known tempo: source speed, as before.
+            expectNear(timing.lengthBeats(makeClip(false, 100.0)), 40.0);
+            expect(!ClipTiming::isWarped(makeClip(true, 0.0)));
+            expectNear(timing.lengthBeats(makeClip(true, 0.0)), 40.0);
+            expectNear(timing.playbackRate(makeClip(true, 0.0)), 1.0);
+        }
+
+        beginTest("Warp markers make the mapping piecewise linear");
+        {
+            const ClipTiming timing(BeatGrid(120.0));
+            auto c = makeClip(true, 120.0);
+            c.sourceEndSeconds = 20.0;
+            // 10 beats over 4 s (0.4 s a beat), then 10 beats over 6 s (0.6 s a beat).
+            c.warpMarkers = {{10.0, 20.0}, {14.0, 30.0}, {20.0, 40.0}};
+
+            expectNear(timing.lengthBeats(c), 20.0);
+            expectNear(timing.endBeats(c), 28.0);
+            expectNear(timing.beatToSourceSeconds(c, 18.0), 14.0);
+            expectNear(timing.sourceSecondsToBeat(c, 12.0), 13.0);
+            expectNear(timing.beatToSourceSeconds(c, 23.0), 17.0);
+            // Past the last anchor the source's own tempo carries on (0.5 s a beat).
+            expectNear(timing.sourceSecondsToBeat(c, 22.0), 32.0);
+            expectNear(timing.beatToSourceSeconds(c, 6.0), 9.0); // before the first anchor
+            for (const auto beat : {2.0, 8.0, 12.5, 18.0, 27.0, 40.0})
+                expectNear(timing.sourceSecondsToBeat(c, timing.beatToSourceSeconds(c, beat)), beat);
+
+            expectNear(timing.playbackRateAt(c, 10.0), 0.8); // 0.4 s a beat at 0.5 s a beat
+            expectNear(timing.playbackRateAt(c, 20.0), 1.2);
+
+            std::vector<ClipTiming::Segment> segments;
+            timing.forEachSegment(c, [&](const ClipTiming::Segment& s) { segments.push_back(s); });
+            expectEquals(segments.size(), static_cast<size_t>(2));
+            expectNear(segments[0].sourceStartSeconds, 10.0);
+            expectNear(segments[0].sourceEndSeconds, 14.0);
+            expectNear(segments[0].timelineStartBeats, 8.0);
+            expectNear(segments[0].sourceSecondsPerBeat, 0.4);
+            expectNear(segments[1].timelineStartBeats, 18.0);
+            expectNear(segments[1].sourceSecondsPerBeat, 0.6);
+
+            // Trimming keeps the audio where it is: the markers belong to the source, not the clip.
+            const auto trimmed = timing.withStartTrimmed(c, 13.0);
+            expectNear(trimmed.sourceStartSeconds, 12.0);
+            expectNear(timing.endBeats(trimmed), 28.0);
+
+            // Unwarped, the markers are ignored.
+            c.warp = false;
+            expectNear(timing.lengthBeats(c), 20.0);
+            expectNear(timing.beatToSourceSeconds(c, 18.0), 15.0);
+        }
+
+        beginTest("Changing the project tempo keeps warped clips in sync, in beats");
+        {
+            Edit e;
+            e.addTrackWithFile(tempFile("a.wav"), 60.0, BeatGrid(120.0, 0.0, 4));
+            const auto second = e.addTrackWithFile(tempFile("b.wav"), 30.0, BeatGrid(90.0, 0.0, 4), 8.0);
+            e.splitAt(16.0);
+            const auto warpedId = e.findTrack(second)->clips.back().id;
+            e.setClipWarp(warpedId, true);
+            const auto* warped = e.findClip(warpedId);
+            expect(warped->warp);
+            expectNear(warped->sourceBpm, 90.0);
+            expectNear(e.getClipLengthBeats(*warped), warped->getSourceLengthSeconds() / (60.0 / 90.0));
+
+            const auto before = e.getProjectState();
+            const auto start = warped->timelineStartBeats;
+            const auto length = e.getClipLengthBeats(*warped);
+            const auto unwarpedStart = e.getTracks()[0].clips[1].timelineStartBeats;
+
+            e.setBpm(140.0);
+            warped = e.findClip(warpedId);
+            expectNear(warped->timelineStartBeats, start);
+            expectNear(e.getClipLengthBeats(*warped), length);
+            expectNear(e.getClipTiming().playbackRate(*warped), 140.0 / 90.0);
+            // Unwarped clips keep their place in seconds.
+            expectNear(e.getTracks()[0].clips[1].timelineStartBeats, unwarpedStart * 140.0 / 120.0);
+
+            e.undo();
+            expect(e.getProjectState() == before);
+            e.undo();
+            expect(!e.findClip(warpedId)->warp);
+        }
+
+        beginTest("A warped clip follows its source's tempo when that is corrected");
+        {
+            Edit e;
+            e.addTrackWithFile(tempFile("a.wav"), 60.0, BeatGrid(120.0, 0.0, 4));
+            const auto second = e.addTrackWithFile(tempFile("b.wav"), 30.0, BeatGrid(90.0, 0.0, 4), 8.0);
+            e.splitAt(12.0, {second}); // edited, so it isn't laid out again
+            const auto id = e.findTrack(second)->clips.back().id;
+            e.setClipWarp(id, true);
+            e.setSourceGrid(e.getSources()[1].id, 180.0, 0.0); // a doubled detection
+            const auto* c = e.findClip(id);
+            expectNear(c->sourceBpm, 180.0);
+            expectNear(e.getClipLengthBeats(*c), c->getSourceLengthSeconds() / (60.0 / 180.0));
+        }
+
+        beginTest("Warping a clip that grows cuts it back at the next clip");
+        {
+            Edit e;
+            e.addTrackWithFile(tempFile("a.wav"), 60.0, BeatGrid(120.0, 0.0, 4));
+            const auto second = e.addTrackWithFile(tempFile("b.wav"), 30.0, BeatGrid(150.0, 0.0, 4), 8.0);
+            const auto right = e.splitAt(16.0, {second}).getFirst();
+            const auto left = e.findTrack(second)->clips.front().id;
+            e.setClipWarp(left, true); // 150 BPM source: longer in beats at 120 BPM
+            expectNear(e.getClipEndBeats(*e.findClip(left)), 16.0);
+            expectNear(e.findClip(right)->timelineStartBeats, 16.0);
+        }
+
+        beginTest("Transpose, cents and formants are limited and undoable");
+        {
+            Edit e;
+            e.addTrackWithFile(tempFile("a.wav"), 60.0, BeatGrid(120.0, 0.0, 4));
+            const auto id = e.getClips().front().id;
+            e.setClipTranspose(id, 30);
+            expectEquals(e.findClip(id)->transposeSemitones, Clip::maxTransposeSemitones);
+            e.setClipTranspose(id, -7);
+            e.setClipCents(id, -80);
+            e.setClipPreserveFormants(id, true);
+            const auto* c = e.findClip(id);
+            expectEquals(c->transposeSemitones, -7);
+            expectEquals(c->cents, -Clip::maxCents);
+            expect(c->preserveFormants);
+            expect(c->isTransposed());
+            expectNear(c->getTransposition(), -7.5);
+            // A minor (8A) down 7 semitones is D minor; up 15 is C minor.
+            expect(SourceKey{9, true}.transposedBy(-7) == SourceKey{2, true});
+            expect(SourceKey{9, true}.transposedBy(15) == SourceKey{0, true});
+            // Pitch doesn't change timing.
+            expectNear(e.getClipLengthBeats(*c), 120.0);
+            e.undo();
+            e.undo();
+            expectEquals(e.findClip(id)->cents, 0);
+        }
+
+        beginTest("Clips start unwarped and keep the source's tempo");
+        {
+            Edit e;
+            e.addTrackWithFile(tempFile("a.wav"), 60.0, BeatGrid(124.0, 0.4, 4));
+            const auto& c = e.getClips().front();
+            expect(!c.warp);
+            expectNear(c.sourceBpm, 124.0);
+        }
+    }
+};
+
+static WarpTests warpTests;
 
 } // namespace gedit::model

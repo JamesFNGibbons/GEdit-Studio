@@ -67,11 +67,13 @@ constexpr double pickupToleranceSeconds = 0.03;
     A downbeat slightly before the file starts (tempo detection can put it a few ms early) keeps the
     audio from 0 and places it just after the bar line, rather than skipping the first beat. */
 Clip makeInitialClip(const Source& source, const FileBeats& file, const BeatGrid& grid,
-                     std::optional<double> downbeatAt = std::nullopt)
+                     std::optional<double> downbeatAt = std::nullopt, bool warp = false)
 {
     const ClipTiming timing(grid);
     Clip c;
     c.sourceId = source.id;
+    c.sourceBpm = source.bpm;
+    c.warp = warp;
     c.name = source.file.getFileNameWithoutExtension();
 
     const auto fileSpb = file.secondsPerBeat;
@@ -85,7 +87,8 @@ Clip makeInitialClip(const Source& source, const FileBeats& file, const BeatGrid
 
     auto sourceStart = juce::jmax(0.0, firstBeat - beatsBeforeDownbeat * fileSpb);
 
-    // Timeline beats from the clip's start to the file's bar 1 (the file plays at its own speed).
+    // Timeline beats from the clip's start to the file's bar 1 (through the clip's timing: at the file's own
+    // speed, or stretched to the project tempo when warped).
     const auto toDownbeat = timing.sourceSecondsToBeats(c, firstBeat - sourceStart);
     const auto bpb = static_cast<double>(grid.getBeatsPerBar());
     const auto downbeat = downbeatAt ? *downbeatAt : bpb * std::ceil(toDownbeat / bpb - eps);
@@ -119,14 +122,44 @@ void relayout(Track& track, const Source& source, const FileBeats& file, const B
               std::optional<double> downbeatAt = {})
 {
     auto& old = track.clips.front();
-    auto clip = makeInitialClip(source, file, grid, downbeatAt);
+    auto clip = makeInitialClip(source, file, grid, downbeatAt, old.warp);
     clip.id = old.id;
+    clip.warpMarkers = old.warpMarkers;
+    clip.transposeSemitones = old.transposeSemitones;
+    clip.cents = old.cents;
+    clip.preserveFormants = old.preserveFormants;
     clip.name = old.name;
     clip.colour = old.colour;
     clip.gainDb = old.gainDb;
     clip.fadeIn = old.fadeIn;
     clip.fadeOut = old.fadeOut;
     old = clip;
+}
+
+/** Copies every source's tempo into the clips playing it (Clip::sourceBpm), which their timing needs
+    when they are warped. */
+void syncClipTempos(const std::vector<Source>& sources, std::vector<Track>& tracks)
+{
+    for (auto& t : tracks)
+        for (auto& c : t.clips)
+        {
+            const auto it =
+                std::find_if(sources.begin(), sources.end(), [&](const Source& src) { return src.id == c.sourceId; });
+            c.sourceBpm = it != sources.end() ? it->bpm : 0.0;
+        }
+}
+
+/** Where the project tempo or a clip's warp changed clip lengths, a clip running into the next one on
+    its track (sorted) is cut back to where that one starts, so clips never overlap. */
+void trimOverlaps(std::vector<Clip>& clips, const ClipTiming& timing)
+{
+    for (size_t i = 1; i < clips.size(); ++i)
+    {
+        auto& prev = clips[i - 1];
+        const auto next = clips[i].timelineStartBeats;
+        if (timing.endBeats(prev) > next + eps)
+            prev = timing.withEndTrimmed(prev, next, prev.sourceEndSeconds);
+    }
 }
 } // namespace
 
@@ -183,6 +216,8 @@ void Edit::modify(const juce::String& actionName, const std::function<void(State
 {
     State next = state;
     change(next);
+    // A warped clip's timing needs its source's tempo, which may just have changed.
+    syncClipTempos(next.sources, next.tracks);
     for (auto& t : next.tracks)
     {
         sortClips(t.clips);
@@ -239,6 +274,7 @@ void Edit::setSource(const juce::File& file, double lengthSeconds, double soundS
 void Edit::loadProjectState(const ProjectState& project)
 {
     state = project;
+    syncClipTempos(state.sources, state.tracks);
     for (auto& t : state.tracks)
     {
         sortClips(t.clips);
@@ -919,12 +955,37 @@ void Edit::applyProjectGrid(State& s, const BeatGrid& grid, bool relayoutSingle)
         return;
     }
 
-    // Keep clips at the same positions in seconds so nothing overlaps or opens gaps.
+    // Unwarped clips play at source speed: they keep their positions in seconds, so nothing overlaps or
+    // opens gaps between them. Warped clips follow the tempo: they keep their positions and lengths in
+    // beats, so they stay in sync with the grid and each other.
+    bool anyUnwarped = false, anyWarped = false;
     for (auto& t : s.tracks)
         for (auto& c : t.clips)
+        {
+            if (ClipTiming::isWarped(c))
+            {
+                anyWarped = true;
+                continue;
+            }
             c.timelineStartBeats *= ratio;
-    s.loop.range.start *= ratio;
-    s.loop.range.end *= ratio;
+            anyUnwarped = true;
+        }
+
+    // Where the two kinds share a track they may now run into each other.
+    const ClipTiming timing(grid);
+    for (auto& t : s.tracks)
+    {
+        sortClips(t.clips);
+        trimOverlaps(t.clips, timing);
+    }
+
+    // The loop is a stretch of music: it stays in beats once every clip follows the tempo, and keeps its
+    // place in seconds otherwise (as it always did).
+    if (anyUnwarped || !anyWarped)
+    {
+        s.loop.range.start *= ratio;
+        s.loop.range.end *= ratio;
+    }
 }
 
 void Edit::setBeatGrid(const BeatGrid& grid)
@@ -1591,6 +1652,81 @@ const std::vector<Clip>& Edit::getClips() const noexcept
 {
     static const std::vector<Clip> none;
     return state.tracks.empty() ? none : state.tracks.front().clips;
+}
+
+// --- warp and pitch ---------------------------------------------------------------------------
+void Edit::setClipWarp(const juce::Uuid& id, bool warp)
+{
+    modify(warp ? "Warp Clip" : "Unwarp Clip",
+           [&](State& s)
+           {
+               int trackIndex = -1;
+               auto* c = findClipIn(s, id, &trackIndex);
+               if (c == nullptr || c->warp == warp)
+                   return;
+               c->warp = warp;
+               // The clip keeps its start; a longer clip is cut back at the next clip rather than
+               // overwriting it.
+               auto& clips = s.tracks[static_cast<size_t>(trackIndex)].clips;
+               sortClips(clips);
+               trimOverlaps(clips, ClipTiming(s.grid));
+           });
+}
+
+void Edit::setClipWarpMarkers(const juce::Uuid& id, std::vector<WarpMarker> markers)
+{
+    // Sorted, and only anchors that move forward in both source time and beats.
+    std::sort(markers.begin(), markers.end(),
+              [](const WarpMarker& a, const WarpMarker& b) { return a.sourceSeconds < b.sourceSeconds; });
+    std::vector<WarpMarker> valid;
+    for (const auto& m : markers)
+        if (valid.empty() || (m.sourceSeconds > valid.back().sourceSeconds + eps && m.beat > valid.back().beat + eps))
+            valid.push_back(m);
+
+    modify("Warp Markers",
+           [&](State& s)
+           {
+               int trackIndex = -1;
+               auto* c = findClipIn(s, id, &trackIndex);
+               if (c == nullptr)
+                   return;
+               c->warpMarkers = valid;
+               auto& clips = s.tracks[static_cast<size_t>(trackIndex)].clips;
+               sortClips(clips);
+               trimOverlaps(clips, ClipTiming(s.grid));
+           });
+}
+
+void Edit::setClipTranspose(const juce::Uuid& id, int semitones)
+{
+    const auto value = juce::jlimit(-Clip::maxTransposeSemitones, Clip::maxTransposeSemitones, semitones);
+    modify("Transpose Clip",
+           [&](State& s)
+           {
+               if (auto* c = findClipIn(s, id))
+                   c->transposeSemitones = value;
+           });
+}
+
+void Edit::setClipCents(const juce::Uuid& id, int cents)
+{
+    const auto value = juce::jlimit(-Clip::maxCents, Clip::maxCents, cents);
+    modify("Detune Clip",
+           [&](State& s)
+           {
+               if (auto* c = findClipIn(s, id))
+                   c->cents = value;
+           });
+}
+
+void Edit::setClipPreserveFormants(const juce::Uuid& id, bool preserve)
+{
+    modify(preserve ? "Preserve Formants" : "Shift Formants",
+           [&](State& s)
+           {
+               if (auto* c = findClipIn(s, id))
+                   c->preserveFormants = preserve;
+           });
 }
 
 } // namespace gedit::model

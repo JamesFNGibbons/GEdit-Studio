@@ -112,8 +112,9 @@ struct LoopRegion
     each Source keeps only its own detected or set tempo and bar 1 (see getSourceGrid). A first file's
     tempo becomes the project's in explicit steps (adding the first file with a known grid, or setting
     the grid of a first file the project still follows), never by sharing storage. Timeline positions
-    are in beats; how a clip's audio maps onto them is ClipTiming's job (clips play at their source's
-    own speed: no time-stretching yet).
+    are in beats; how a clip's audio maps onto them is ClipTiming's job (an unwarped clip plays at its
+    source's own speed, a warped one is time-stretched to the project tempo; every clip keeps its
+    source's tempo in Clip::sourceBpm, copied on every change).
 
     By default each operation is its own undo step. Wrap a mouse drag in beginGesture()/endGesture()
     to fold every change made during it into one undo step. Message thread only. */
@@ -281,8 +282,10 @@ public:
     // --- grid ---------------------------------------------------------------------------------
     const BeatGrid& getBeatGrid() const noexcept { return state.grid; }
     /** Set the project tempo, time signature and bar 1. Sources keep their own tempo and bar 1. A single
-        untouched clip is laid out again (from its source's grid, see getSourceGrid); otherwise clips keep
-        their positions in seconds. */
+        untouched clip is laid out again (from its source's grid, see getSourceGrid). Otherwise warped
+        clips keep their positions and lengths in beats (they follow the tempo) and unwarped clips keep
+        their positions in seconds; where that makes a clip run into the next on its track it is cut
+        back. The loop keeps its place in beats if every clip is warped, in seconds otherwise. */
     void setBeatGrid(const BeatGrid& grid);
     void setBpm(double bpm);
     void setFirstBeatSeconds(double seconds);
@@ -379,6 +382,22 @@ public:
     void setClipGain(const juce::Uuid& id, float gainDb);
     void setClipName(const juce::Uuid& id, const juce::String& name);
     void setClipColour(const juce::Uuid& id, juce::Colour colour);
+
+    // --- warp and pitch (issues #32 and #33) --------------------------------------------------
+    /** Warp a clip to the project tempo or let it play at its source's speed (see ClipTiming). The
+        clip keeps its start and source range, so its length in beats changes; if it then runs into
+        the next clip on its track it is cut back there. A clip of a source with no known tempo can
+        be warped, but plays at source speed until the tempo is known. Undoable. */
+    void setClipWarp(const juce::Uuid& id, bool warp);
+    /** Replace a clip's warp markers (issue #34). They are sorted, and anchors that don't move forward
+        in both source time and beats are dropped. Undoable. */
+    void setClipWarpMarkers(const juce::Uuid& id, std::vector<WarpMarker> markers);
+    /** Transpose a clip by whole semitones, limited to +/- Clip::maxTransposeSemitones. Undoable. */
+    void setClipTranspose(const juce::Uuid& id, int semitones);
+    /** Fine-tune a clip's pitch in cents, limited to +/- Clip::maxCents. Undoable. */
+    void setClipCents(const juce::Uuid& id, int cents);
+    /** Keep (or shift) the formants of a transposed clip. Undoable. */
+    void setClipPreserveFormants(const juce::Uuid& id, bool preserve);
 
     // --- clipboard ----------------------------------------------------------------------------
     /** The material inside `range` on every track (clips are cut at its edges). */

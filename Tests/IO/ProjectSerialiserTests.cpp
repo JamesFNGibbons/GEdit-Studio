@@ -400,6 +400,81 @@ public:
             expect(fallbackReport.missingSources.isEmpty());
             expectEquals(fallbackReport.restoredVersionsDropped, 1);
         }
+
+        beginTest("Clip warp and pitch round-trip");
+        {
+            TestDirectory dir;
+            model::Edit edit;
+            edit.addTrackWithFile(dir.getChild("a.wav"), 40.0, model::BeatGrid(120.0, 0.0, 4));
+            const auto vox = edit.addTrackWithFile(dir.getChild("vox.wav"), 20.0, model::BeatGrid(96.0, 0.25, 4), 4.0);
+            const auto id = edit.findTrack(vox)->clips.front().id;
+            edit.setClipWarp(id, true);
+            edit.setClipWarpMarkers(id, {{2.0, 3.2}, {0.5, 0.8}}); // sorted on the way in
+            edit.setClipTranspose(id, -5);
+            edit.setClipCents(id, 23);
+            edit.setClipPreserveFormants(id, true);
+            const auto project = edit.getProjectState();
+
+            const auto file = dir.getChild("warp.gedit");
+            expect(ProjectSerialiser::save(project, file).wasOk());
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            const auto result = ProjectSerialiser::load(file, loaded, report);
+            expect(result.wasOk(), result.getErrorMessage());
+            expect(loaded == project);
+
+            const auto& clip = loaded.tracks[1].clips.front();
+            expect(clip.warp);
+            expectWithinAbsoluteError(clip.sourceBpm, 96.0, 1e-9); // from the source, not the file
+            expectEquals(clip.warpMarkers.size(), static_cast<size_t>(2));
+            expectWithinAbsoluteError(clip.warpMarkers[0].sourceSeconds, 0.5, 1e-12);
+            expectEquals(clip.transposeSemitones, -5);
+            expectEquals(clip.cents, 23);
+            expect(clip.preserveFormants);
+            expect(!loaded.tracks[0].clips.front().warp);
+            expect(file.loadFileAsString().contains("\"version\": 3"));
+        }
+
+        beginTest("A version 2 project opens with every clip unwarped, as it sounded");
+        {
+            TestDirectory dir;
+            model::Edit edit;
+            edit.addTrackWithFile(dir.getChild("a.wav"), 40.0, model::BeatGrid(120.0, 0.0, 4));
+            const auto vox = edit.addTrackWithFile(dir.getChild("vox.wav"), 20.0, model::BeatGrid(96.0, 0.25, 4), 4.0);
+            edit.setClipWarp(edit.findTrack(vox)->clips.front().id, true);
+
+            // As version 2 files were: no warp or pitch fields (and, here, a warp flag the migration
+            // must override).
+            const auto file = dir.getChild("v2.gedit");
+            auto json = ProjectSerialiser::toJson(edit.getProjectState(), file);
+            json.getDynamicObject()->setProperty("version", 2);
+            for (const auto& track : *json["tracks"].getArray())
+                for (const auto& clip : *track["clips"].getArray())
+                {
+                    auto* o = clip.getDynamicObject();
+                    o->removeProperty("warpMarkers");
+                    o->removeProperty("transposeSemitones");
+                    o->removeProperty("cents");
+                    o->removeProperty("preserveFormants");
+                }
+
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            const auto result = ProjectSerialiser::fromJson(json, file, loaded, report);
+            expect(result.wasOk(), result.getErrorMessage());
+            expectEquals(loaded.tracks.size(), static_cast<size_t>(2));
+            for (const auto& track : loaded.tracks)
+                for (const auto& clip : track.clips)
+                {
+                    expect(!clip.warp);
+                    expect(clip.warpMarkers.empty());
+                    expectEquals(clip.transposeSemitones, 0);
+                    expectEquals(clip.cents, 0);
+                    expect(!clip.preserveFormants);
+                }
+            // The caller's JSON is left alone.
+            expect(static_cast<bool>(json["tracks"][1]["clips"][0]["warp"]));
+        }
     }
 };
 

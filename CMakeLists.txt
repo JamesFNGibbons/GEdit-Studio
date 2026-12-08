@@ -50,6 +50,9 @@ include(cmake/Lame.cmake)
 # ONNX Runtime, for the ai layer's neural models (see cmake/OnnxRuntime.cmake and THIRD_PARTY_NOTICES.md).
 include(cmake/OnnxRuntime.cmake)
 
+# Rubber Band, for time-stretching and pitch-shifting clips (see cmake/RubberBand.cmake and THIRD_PARTY_NOTICES.md).
+include(cmake/RubberBand.cmake)
+
 # ---------------------------------------------------------------------------
 # Layers, lowest first. Each may only use the layers listed in its DEPENDS.
 # See docs/CODING_STANDARDS.md for what belongs in each.
@@ -61,6 +64,7 @@ gedit_add_layer(core   DIR Core
 gedit_add_layer(model  DIR Model  DEPENDS core)
 gedit_add_layer(dsp    DIR DSP    DEPENDS core
     JUCE_MODULES juce::juce_audio_basics juce::juce_dsp)
+target_link_libraries(gedit_dsp INTERFACE gedit_rubberband)
 gedit_add_layer(io     DIR IO     DEPENDS core model dsp
     JUCE_MODULES juce::juce_audio_formats juce::juce_cryptography)
 target_link_libraries(gedit_io INTERFACE gedit_lame)

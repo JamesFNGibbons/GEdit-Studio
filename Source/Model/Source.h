@@ -47,6 +47,9 @@ struct SourceKey
     int tonic = 0; ///< pitch class, 0 = C ... 11 = B
     bool isMinor = false;
 
+    /** The key moved by `semitones` (a transposed clip's key, issue #33). Any thread. */
+    SourceKey transposedBy(int semitones) const noexcept { return {((tonic + semitones) % 12 + 12) % 12, isMinor}; }
+
     bool operator==(const SourceKey&) const = default;
 };
 
@@ -55,8 +58,8 @@ struct SourceKey
     `bpm` and `firstBeatSeconds` describe the file itself (its own tempo and where its bar 1 is), as
     detected or set by the user. They are stored apart from the project grid, which never overwrites
     them (see Edit::getSourceGrid for the grid a file of unknown tempo uses). They place the file's
-    clips on the grid. Until clips are time-stretched, a source whose bpm differs from the project tempo
-    plays at its own speed (see ClipTiming). */
+    clips on the grid. An unwarped clip of a source whose bpm differs from the project tempo plays at
+    its own speed; a warped one is time-stretched to the project tempo from this bpm (see ClipTiming). */
 struct Source
 {
     juce::Uuid id;

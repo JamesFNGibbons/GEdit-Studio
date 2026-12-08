@@ -78,6 +78,19 @@ juce::var clipToJson(const model::Clip& c)
     set(clip, "fadeInCurve", curveName(c.fadeIn.curve));
     set(clip, "fadeOutSeconds", c.fadeOut.seconds);
     set(clip, "fadeOutCurve", curveName(c.fadeOut.curve));
+    set(clip, "warp", c.warp);
+    juce::Array<juce::var> markers;
+    for (const auto& m : c.warpMarkers)
+    {
+        auto marker = makeObject();
+        set(marker, "sourceSeconds", m.sourceSeconds);
+        set(marker, "beat", m.beat);
+        markers.add(marker);
+    }
+    set(clip, "warpMarkers", markers);
+    set(clip, "transposeSemitones", c.transposeSemitones);
+    set(clip, "cents", c.cents);
+    set(clip, "preserveFormants", c.preserveFormants);
     return clip;
 }
 
@@ -319,6 +332,18 @@ juce::Result ProjectSerialiser::migrate(juce::DynamicObject& root, int fromVersi
         root.setProperty("tracks", tracks);
     }
 
+    if (fromVersion < 3)
+    {
+        // Version 2 had no time-stretching: every clip played at its source's speed. Saying so
+        // explicitly keeps older projects sounding the same whatever the default for new clips.
+        if (const auto* tracks = root.getProperty("tracks").getArray())
+            for (const auto& track : *tracks)
+                if (const auto* clips = track["clips"].getArray())
+                    for (const auto& clip : *clips)
+                        if (auto* o = clip.getDynamicObject())
+                            o->setProperty("warp", false);
+    }
+
     // Each future version adds a step here.
     return juce::Result::ok();
 }
@@ -459,6 +484,20 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
             clip.gainDb = static_cast<float>(number(c, "gainDb").value_or(0.0));
             clip.fadeIn = fadeFromJson(c, "fadeInSeconds", "fadeInCurve");
             clip.fadeOut = fadeFromJson(c, "fadeOutSeconds", "fadeOutCurve");
+            clip.warp = static_cast<bool>(c["warp"]);
+            if (const auto* markers = c["warpMarkers"].getArray())
+                for (const auto& m : *markers)
+                    if (const auto seconds = number(m, "sourceSeconds"), beat = number(m, "beat"); seconds && beat)
+                        clip.warpMarkers.push_back({*seconds, *beat});
+            std::sort(clip.warpMarkers.begin(), clip.warpMarkers.end(),
+                      [](const model::WarpMarker& a, const model::WarpMarker& b)
+                      { return a.sourceSeconds < b.sourceSeconds; });
+            clip.transposeSemitones =
+                juce::jlimit(-model::Clip::maxTransposeSemitones, model::Clip::maxTransposeSemitones,
+                             static_cast<int>(std::lround(number(c, "transposeSemitones").value_or(0.0))));
+            clip.cents = juce::jlimit(-model::Clip::maxCents, model::Clip::maxCents,
+                                      static_cast<int>(std::lround(number(c, "cents").value_or(0.0))));
+            clip.preserveFormants = static_cast<bool>(c["preserveFormants"]);
             clip.clampFades();
             track.clips.push_back(clip);
         }
@@ -492,6 +531,13 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
         found.missingSources.removeIf([&](const MissingSource& m) { return m.sourceId == id; });
     }
     found.restoredVersionsDropped = static_cast<int>(dropped.size());
+
+    // Each clip's copy of its source's tempo (not saved: it comes from the source).
+    for (auto& track : project.tracks)
+        for (auto& clip : track.clips)
+            for (const auto& source : project.sources)
+                if (source.id == clip.sourceId)
+                    clip.sourceBpm = source.bpm;
 
     out = std::move(project);
     report = std::move(found);

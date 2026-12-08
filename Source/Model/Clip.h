@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -25,6 +25,7 @@
 #include <juce_graphics/juce_graphics.h>
 
 #include <algorithm>
+#include <vector>
 
 namespace gedit::model
 {
@@ -41,7 +42,7 @@ enum class FadeCurve
     anti-click fade at a hard cut). */
 struct ClipFade
 {
-    double seconds = 0.0; ///< seconds of the clip's audio (clips play at source speed), so tempo changes keep it
+    double seconds = 0.0; ///< seconds of the clip's source audio, so tempo changes keep it
     FadeCurve curve = FadeCurve::linear;
 
     bool isActive() const noexcept { return seconds > 0.0; }
@@ -58,12 +59,28 @@ enum class FadeEdge
     out ///< at the clip's end
 };
 
+/** A warp anchor (issue #34 adds user warp markers): a position in a clip's source, in seconds, and the
+    beat of the clip's warped beat line it lands on. The beat line is fixed to the source, not to the
+    clip, so trimming or splitting a clip doesn't move its markers. With no markers it is the source's
+    own beats counted from the start of the file (sourceSeconds * Source::bpm / 60). See ClipTiming. */
+struct WarpMarker
+{
+    double sourceSeconds = 0.0;
+    double beat = 0.0;
+
+    JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // exact compare is intended (change detection)
+    bool operator==(const WarpMarker&) const = default;
+    JUCE_END_IGNORE_WARNINGS_GCC_LIKE
+};
+
 /** A region of a source file placed on a track's timeline.
 
     Source times are seconds into the source file. The timeline position is in beats
-    (beat 0 = bar 1, beat 1) so clips stay on the grid. Playback is at the source's own
-    tempo, so a clip's length in beats is its source length divided by seconds-per-beat. That
-    mapping lives in ClipTiming only.
+    (beat 0 = bar 1, beat 1) so clips stay on the grid. An unwarped clip plays at its source's own
+    speed, so its length in beats is its source length divided by the project's seconds-per-beat; a
+    warped clip (issue #32) is time-stretched so each of its source's beats takes one timeline beat,
+    following the project tempo. That mapping lives in ClipTiming only. A clip can also be transposed
+    (issue #33), with or without keeping its formants.
 
     Each clip has a fade-in and a fade-out that together never exceed the clip's length (Edit
     keeps this with clampFades() after every change). Where a clip starts exactly where the
@@ -81,6 +98,30 @@ struct Clip
     float gainDb = 0.0f;
     ClipFade fadeIn;
     ClipFade fadeOut;
+
+    /** Time-stretch the clip to the project tempo (its source's beats land on timeline beats). Off,
+        it plays at its source's own speed. */
+    bool warp = false;
+    /** The source's own tempo (Source::bpm), copied by Edit whenever it changes; 0 = unknown, and then
+        the clip plays at source speed even with warp on. Not saved: it comes from the source. */
+    double sourceBpm = 0.0;
+    /** Warp anchors, sorted by sourceSeconds (and so by beat). Empty: a constant stretch from
+        sourceBpm. Only used while the clip is warped. */
+    std::vector<WarpMarker> warpMarkers;
+    /** Pitch shift, in semitones (-maxTransposeSemitones..maxTransposeSemitones) and cents
+        (-maxCents..maxCents). */
+    int transposeSemitones = 0;
+    int cents = 0;
+    /** Keep the timbre of voices when the pitch moves. */
+    bool preserveFormants = false;
+
+    static constexpr int maxTransposeSemitones = 24;
+    static constexpr int maxCents = 50;
+
+    /** True if the clip's pitch is shifted. */
+    bool isTransposed() const noexcept { return transposeSemitones != 0 || cents != 0; }
+    /** The pitch shift in semitones, cents included. */
+    double getTransposition() const noexcept { return transposeSemitones + cents / 100.0; }
 
     double getSourceLengthSeconds() const noexcept { return sourceEndSeconds - sourceStartSeconds; }
 

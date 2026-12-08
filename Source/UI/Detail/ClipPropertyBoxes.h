@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -125,6 +125,38 @@ private:
     juce::TextButton halveButton, doubleButton, setFirstBeatButton, nudgeLeftButton, nudgeRightButton;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SampleBox)
+};
+
+//==============================================================================================
+/** "Warp / Pitch" box (issues #32 and #33): the clip's Warp switch with its source's original tempo,
+    its transposition in semitones and cents, formant preservation, and the key it plays in (the
+    source's detected key moved by the transposition, with its Camelot code). Every change goes through
+    Edit, so it is undoable; a drag on a number is one undo step. */
+class WarpBox : public PropertyBox
+{
+public:
+    static constexpr int preferredWidth = 170;
+
+    explicit WarpBox(model::Edit&);
+    /** Show this clip's values (call on every edit/selection change; safe mid-drag). */
+    void update(const model::Clip&);
+
+    void paint(juce::Graphics&) override;
+    void resized() override;
+
+private:
+    void wrapInGesture(NumberBox&, const juce::String& name);
+
+    model::Edit& edit;
+    std::optional<juce::Uuid> clipId;
+
+    juce::TextButton warpButton, formantsButton;
+    NumberBox transposeBox, centsBox;
+    KeyChip keyChip;
+    juce::String originalTempo;
+    juce::Rectangle<int> tempoArea, transposeCaption, centsCaption, keyCaption, keyArea;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(WarpBox)
 };
 
 } // namespace gedit::ui
