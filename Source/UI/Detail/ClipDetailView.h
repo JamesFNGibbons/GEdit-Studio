@@ -59,6 +59,10 @@ public:
     /** Below this height the property boxes start clipping. */
     static constexpr int minimumHeight = 132;
 
+    /** Mark the restoration analysis's problem regions in the sample editor (nullptr: none). Not
+        owned; must outlive the view. */
+    void setRestoreRegions(const RestoreRegions* regions) { sampleEditor.setRestoreRegions(regions); }
+
     void paint(juce::Graphics&) override;
     void resized() override;
 

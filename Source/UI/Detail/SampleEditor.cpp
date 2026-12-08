@@ -22,6 +22,7 @@
 
 #include "SampleEditor.h"
 #include "Engine/AudioEngine.h"
+#include "UI/Restore/RestoreRegions.h"
 #include "UI/SourceThumbnails.h"
 #include "UI/Theme.h"
 
@@ -192,6 +193,8 @@ void SampleEditor::paint(juce::Graphics& g)
 
     if (clip != nullptr)
         paintRegion(g, *clip);
+
+    paintProblemRegions(g);
 
     paintFirstBeatMarker(g);
 
@@ -388,8 +391,57 @@ void SampleEditor::updateCursor(Target t)
 
 void SampleEditor::mouseMove(const juce::MouseEvent& e) { updateCursor(hitTestTarget(e.position)); }
 
+void SampleEditor::paintProblemRegions(juce::Graphics& g) const
+{
+    const auto* regions = restoreRegions != nullptr ? restoreRegions->find(getSourceFile()) : nullptr;
+    if (regions == nullptr)
+        return;
+    const auto wave = getWaveArea().withTrimmedBottom(scrollIndicatorHeight).toFloat();
+    const auto markerHeight = static_cast<float>(theme::restoreMarkerHeight);
+    for (const auto& [from, to] : *regions)
+    {
+        const auto x1 = juce::jmax(wave.getX(), secondsToX(static_cast<double>(from)));
+        const auto x2 = juce::jmin(wave.getRight(), secondsToX(static_cast<double>(to)));
+        if (x2 < wave.getX() || x1 > wave.getRight())
+            continue;
+        const auto width = juce::jmax(2.0f, x2 - x1);
+        g.setColour(theme::restoreMarkerFill);
+        g.fillRect(juce::Rectangle<float>(x1, wave.getY(), width, wave.getHeight()));
+        g.setColour(theme::restoreMarker);
+        g.fillRect(juce::Rectangle<float>(x1, wave.getBottom() - markerHeight, width, markerHeight));
+    }
+}
+
+std::optional<double> SampleEditor::problemMarkerAt(juce::Point<float> p) const
+{
+    if (restoreRegions == nullptr)
+        return std::nullopt;
+    const auto wave = getWaveArea().withTrimmedBottom(scrollIndicatorHeight).toFloat();
+    if (p.y < wave.getBottom() - static_cast<float>(theme::restoreMarkerHitPx) || p.y > wave.getBottom() + 2.0f)
+        return std::nullopt;
+    const auto seconds = xToSeconds(p.x);
+    const auto tolerance = std::abs(xToSeconds(p.x + 3.0f) - seconds);
+    if (const auto region = restoreRegions->regionAt(getSourceFile(), seconds, tolerance))
+        return static_cast<double>(region->first);
+    return std::nullopt;
+}
+
 void SampleEditor::mouseDown(const juce::MouseEvent& e)
 {
+    // A problem-region marker: the playhead goes there, on the focused clip (if it plays that part).
+    if (const auto marker = problemMarkerAt(e.position))
+    {
+        if (const auto* clip = getClip();
+            clip != nullptr && *marker < clip->sourceEndSeconds && *marker >= clip->sourceStartSeconds - 1.0)
+        {
+            const auto beat = edit.sourceSecondsToClipBeat(*clip, juce::jmax(*marker, clip->sourceStartSeconds));
+            editorState.setInsertMarkerBeats(beat);
+            engine.setPositionBeats(beat);
+            dragTarget = Target::none;
+            return;
+        }
+    }
+
     dragTarget = hitTestTarget(e.position);
     dragStartSeconds = xToSeconds(e.position.x);
     dragViewStart = viewStart;
