@@ -398,6 +398,72 @@ constexpr float deviceTitleFontHeight = 11.5f;
 constexpr float deviceLabelFontHeight = 10.0f;
 constexpr float deviceDropMarkerWidth = 3.0f;
 
+// --- The EQ editor and the Master tab's device controls ------------------------------------------
+// UI/Master/EqEditor: a Pro-Q-style EQ with a live spectrum behind it. UI/Master/MasteringControls
+// and MasterKnob: the compact device sections in the Mastering Assistant column.
+inline const juce::Colour eqEditorBackground{0xff0e1013};
+inline const juce::Colour eqEditorGrid{0x10ffffff};
+inline const juce::Colour eqEditorGridStrong{0x22ffffff}; // 100 Hz, 1 kHz, 10 kHz and 0 dB
+inline const juce::Colour eqEditorLabel{0xff5d636c};
+inline const juce::Colour eqEditorCurve{0xffffa53d}; // the summed response
+inline const juce::Colour eqEditorCurveOff{0x66ffa53d};
+inline const juce::Colour eqEditorReadout{0xe0181b20}; // the hover readout's box
+inline const juce::Colour eqEditorReadoutText{0xffeef1f5};
+inline const juce::Colour eqSpectrumPre{0x168fb8d6}; // the mix into the chain, dim
+inline const juce::Colour eqSpectrumPreLine{0x3a8fb8d6};
+inline const juce::Colour eqSpectrumPost{0x2a5ec8f2}; // the chain's output, bright
+inline const juce::Colour eqSpectrumPostLine{0xa05ec8f2};
+inline const juce::Colour eqNodeText{0xff111214};
+inline const juce::Colour eqNodeOutline{0xffeef1f5};
+/** Band colours, band 1 to 8. */
+inline juce::Colour eqBandColour(int band)
+{
+    static const juce::Colour colours[] = {juce::Colour(0xffff6b6b), juce::Colour(0xffffa53d), juce::Colour(0xfff2d35e),
+                                           juce::Colour(0xff6fdc8c), juce::Colour(0xff5ec8f2), juce::Colour(0xff7f8cff),
+                                           juce::Colour(0xffc38bff), juce::Colour(0xffff7ac6)};
+    return colours[static_cast<size_t>(juce::jlimit(0, 7, band))];
+}
+constexpr float eqBandFillAlpha = 0.16f;
+constexpr float eqBandLineAlpha = 0.5f;
+constexpr float eqNodeRadius = 7.0f;
+constexpr float eqNodeHitRadius = 11.0f;
+constexpr float eqCurveThickness = 2.0f;
+constexpr float eqEditorLabelFontHeight = 9.5f;
+constexpr float eqNodeFontHeight = 9.5f;
+constexpr float eqEditorRangeDb = 18.0f;
+constexpr int eqEditorHeight = 180;
+constexpr int spectrumRefreshHz = 30;
+
+inline const juce::Colour masterControlsBackground{0xff1b1e22}; // a device section's body
+inline const juce::Colour masterControlsHeader{0xff262a30};
+inline const juce::Colour masterControlsOutline{0xff30353c};
+inline const juce::Colour masterControlsMissing{0xff16181b}; // a device not in the chain
+inline const juce::Colour masterKnobTrack{0xff0f1114};
+inline const juce::Colour masterKnobBody{0xff2c3138};
+inline const juce::Colour masterKnobBodyEdge{0xff3a4048};
+inline const juce::Colour masterKnobArc{0xffffa53d};
+inline const juce::Colour masterKnobPointer{0xffeef1f5};
+inline const juce::Colour masterKnobValue{0xffd9dde3};
+inline const juce::Colour masterKnobLabel{0xff8b929c};
+inline const juce::Colour multibandLow{0xffff8a5c};
+inline const juce::Colour multibandMid{0xfff2d35e};
+inline const juce::Colour multibandHigh{0xff5ec8f2};
+constexpr float masterControlsDisabledAlpha = 0.38f;
+constexpr float masterKnobLabelFontHeight = 9.5f;
+constexpr float masterKnobValueFontHeight = 10.0f;
+constexpr float masterControlsTitleFontHeight = 11.5f;
+constexpr float masterLimiterGrFontHeight = 20.0f;
+constexpr int masterKnobSize = 38;
+constexpr int masterKnobLabelHeight = 12;
+constexpr int masterKnobColumnWidth = 56;
+constexpr int masterControlsHeaderHeight = 24;
+constexpr int masterControlsPadding = 8;
+constexpr int masterControlsGap = 6;
+constexpr int masterControlsToggleHeight = 18;
+constexpr int masterControlsGrMeterWidth = 56;
+constexpr int masterControlsAddButtonWidth = 54;
+constexpr int masterControlsMinHeight = 180; // the controls' share of the assistant column, at least
+
 // --- Loudness and the Master section ------------------------------------------------------------
 // UI/Master: LUFS readouts, the loudness history, the gain-reduction meter, the A/B switch and the
 // mastering assistant's workspace.
