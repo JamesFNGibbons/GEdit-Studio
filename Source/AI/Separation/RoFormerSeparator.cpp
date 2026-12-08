@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -353,6 +353,13 @@ juce::Result RoFormerSeparator::separateStream(int numSamples, const MixReader& 
     dsp::Istft istft(params.fftSize, params.hopSize);
     dsp::Spectrogram spectrum;
 
+    // Memory (checked for the GPU work): every buffer here is made once per run and reused for every
+    // chunk, never per chunk. The STFT of one chunk (`spectrum`, about 19 MB for BS-RoFormer SW) is
+    // the only spectrogram that exists: it is overwritten by the next chunk, and no chunk's spectrum
+    // outlives its own process() call. The network's outputs are written in place (the session gets
+    // `outReal` / `outImag` already sized and fills them without a copy, see create()), and the
+    // inputs are passed without copying (TensorView). The tensors are float32: the fp16 models take
+    // and return float32 (only their weights are fp16), so there is no conversion to avoid.
     // Planar [C, F, T] per real / imaginary part, as the graph takes it; outputs [S, C, F, T].
     const auto plane = static_cast<size_t>(numChannels) * static_cast<size_t>(numBins) * static_cast<size_t>(numFrames);
     std::vector<float> real(plane), imag(plane), outReal(numStems * plane), outImag(numStems * plane),
