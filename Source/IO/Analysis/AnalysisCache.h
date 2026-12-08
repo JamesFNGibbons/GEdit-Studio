@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -45,6 +45,8 @@ namespace gedit::io
       - `bpm`, `tempoConfidence`, `tempoCandidates` ([[bpm, score], ...]), `firstBeatSeconds`,
         `downbeatFromAccents`, `downbeatConfidence`, `audioStartSeconds`
       - `beatTimes`: the beat times as base64 of little-endian float64s (compact, exact)
+      - `trackedBeatTimes` and `transientTimes` (analyser version 2): the drift-following beats and the
+        transients, encoded the same way
       - `key` ({`tonic` 0..11, `minor`}) and `keyConfidence`, when a key was found
     An entry with another format, version, hash or options, a missing field or a bad value is rejected (and deleted),
     and the track is analysed again.

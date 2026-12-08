@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -188,6 +188,8 @@ juce::String AnalysisCache::serialise(const ContentHash& hash, const dsp::analys
     w.raw("]");
     w.field("firstBeatSeconds").number(a.firstBeatSeconds);
     w.field("beatTimes").string(encodeTimes(a.beatTimes));
+    w.field("trackedBeatTimes").string(encodeTimes(a.trackedBeatTimes));
+    w.field("transientTimes").string(encodeTimes(a.transientTimes));
     w.field("downbeatFromAccents").boolean(a.downbeatFromAccents);
     w.field("downbeatConfidence").number(a.downbeatConfidence);
     w.field("audioStartSeconds").number(a.audioStartSeconds);
@@ -218,15 +220,21 @@ std::optional<dsp::analysis::TrackAnalysis> AnalysisCache::deserialise(const juc
     const auto audioStart = number(json, "audioStartSeconds");
     const auto keyConfidence = number(json, "keyConfidence");
     const auto beatTimes = json["beatTimes"].isString() ? decodeTimes(json["beatTimes"].toString()) : std::nullopt;
+    const auto trackedBeatTimes =
+        json["trackedBeatTimes"].isString() ? decodeTimes(json["trackedBeatTimes"].toString()) : std::nullopt;
+    const auto transientTimes =
+        json["transientTimes"].isString() ? decodeTimes(json["transientTimes"].toString()) : std::nullopt;
     const auto* candidates = json["tempoCandidates"].getArray();
     if (!bpm || *bpm < 0.0 || !tempoConfidence || !firstBeat || !downbeatFromAccents || !downbeatConfidence ||
-        !audioStart || !keyConfidence || !beatTimes || candidates == nullptr)
+        !audioStart || !keyConfidence || !beatTimes || !trackedBeatTimes || !transientTimes || candidates == nullptr)
         return std::nullopt;
 
     a.bpm = *bpm;
     a.tempoConfidence = *tempoConfidence;
     a.firstBeatSeconds = *firstBeat;
     a.beatTimes = std::move(*beatTimes);
+    a.trackedBeatTimes = std::move(*trackedBeatTimes);
+    a.transientTimes = std::move(*transientTimes);
     a.downbeatFromAccents = *downbeatFromAccents;
     a.downbeatConfidence = *downbeatConfidence;
     a.audioStartSeconds = *audioStart;
