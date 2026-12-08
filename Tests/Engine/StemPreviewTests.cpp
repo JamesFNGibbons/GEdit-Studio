@@ -23,6 +23,7 @@
 #include "Engine/StemPreview.h"
 
 #include "AI/Separation/Separator.h"
+#include "AI/Separation/StemPipeline.h"
 #include "Engine/StemSeparationJob.h"
 #include "IO/AudioDecoder.h"
 #include "IO/AudioExportSettings.h"
@@ -33,7 +34,10 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <memory>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace gedit::engine
@@ -60,6 +64,109 @@ public:
         stems[1].makeCopyOf(mix);
         stems[1].applyGain(0.7f);
         return juce::Result::ok();
+    }
+};
+
+/** Each stem is the mix times its gain, at 44.1 kHz: a stand-in for one model of Ultra's pipeline. */
+class GainSeparator final : public ai::Separator
+{
+public:
+    GainSeparator(juce::String idToUse, std::vector<std::pair<ai::Stem, float>> gainsToUse)
+        : id(std::move(idToUse)),
+          gains(std::move(gainsToUse))
+    {
+    }
+
+    juce::String getModelId() const override { return id; }
+    double getSampleRate() const override { return 44100.0; }
+    std::vector<ai::Stem> getStems() const override
+    {
+        std::vector<ai::Stem> made;
+        for (const auto& entry : gains)
+            made.push_back(entry.first);
+        return made;
+    }
+    juce::String getProviderDescription() const override { return "Test"; }
+
+    juce::Result separate(const juce::AudioBuffer<float>& mix, std::vector<juce::AudioBuffer<float>>& stems,
+                          const std::atomic<bool>*, const Progress&) override
+    {
+        stems.assign(gains.size(), {});
+        for (size_t s = 0; s < gains.size(); ++s)
+        {
+            stems[s].makeCopyOf(mix);
+            stems[s].applyGain(gains[s].second);
+        }
+        return juce::Result::ok();
+    }
+
+private:
+    juce::String id;
+    std::vector<std::pair<ai::Stem, float>> gains;
+};
+
+/** Passes everything on to a StemPreview, noting the order of events (repeats collapsed) and keeping
+    a copy of every draft. */
+class RecordingObserver final : public StemSeparationObserver
+{
+public:
+    explicit RecordingObserver(std::shared_ptr<StemPreview> previewToUse) : preview(std::move(previewToUse)) {}
+
+    void separationStarted(const std::vector<ai::Stem>& started, int length, double sampleRate) override
+    {
+        note("started");
+        drafts.assign(started.size(), juce::AudioBuffer<float>(2, length));
+        for (auto& draft : drafts)
+            draft.clear();
+        draftSamples.assign(started.size(), 0);
+        preview->separationStarted(started, length, sampleRate);
+    }
+    void stemWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, int numSamples) override
+    {
+        note("final");
+        preview->stemWritten(index, audio, startSample, numSamples);
+    }
+    void stemRangeWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, juce::int64 position,
+                          int numSamples) override
+    {
+        note("final");
+        preview->stemRangeWritten(index, audio, startSample, position, numSamples);
+    }
+    void phaseChanged(ai::SeparationPhase phase, bool onGpu) override { preview->phaseChanged(phase, onGpu); }
+    void separationRestarted() override
+    {
+        note("restarted");
+        preview->separationRestarted();
+    }
+    void passChanged(int pass, int numPasses) override
+    {
+        note("pass " + juce::String(pass) + "/" + juce::String(numPasses));
+        preview->passChanged(pass, numPasses);
+    }
+    void draftWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, int numSamples) override
+    {
+        note("draft");
+        if (index < drafts.size())
+        {
+            const auto at = draftSamples[index];
+            const auto count = juce::jmin(numSamples, drafts[index].getNumSamples() - at);
+            for (int c = 0; c < 2 && count > 0; ++c)
+                drafts[index].copyFrom(c, at, audio, c, startSample, count);
+            draftSamples[index] += numSamples;
+        }
+        preview->draftWritten(index, audio, startSample, numSamples);
+    }
+
+    std::shared_ptr<StemPreview> preview;
+    juce::StringArray events;
+    std::vector<juce::AudioBuffer<float>> drafts; // by stem, as drafted
+    std::vector<int> draftSamples;                // by stem
+
+private:
+    void note(const juce::String& event)
+    {
+        if (events.isEmpty() || events[events.size() - 1] != event)
+            events.add(event);
     }
 };
 
@@ -300,6 +407,8 @@ public:
         }
 
         testRanges();
+        testDrafts();
+        testDraftsThroughAPipeline();
     }
 
 private:
@@ -420,6 +529,214 @@ private:
             expect(samePeak(preview.getPeak(0, 1), shown));
             const auto expected = referencePeaks(second, length);
             expect(samePeak(preview.getPeak(0, 5), expected[5]));
+        }
+    }
+
+    /** Every peak of `stem` against `expected`: the number that differ. */
+    static int countWrongPeaks(const StemPreview& preview, size_t stem, const std::vector<StemPreview::Peak>& expected,
+                               int from = 0, int to = -1)
+    {
+        const auto end = to < 0 ? static_cast<int>(expected.size()) : to;
+        int wrong = 0;
+        for (int p = from; p < end; ++p)
+            if (!samePeak(preview.getPeak(stem, p), expected[static_cast<size_t>(p)]))
+                ++wrong;
+        return wrong;
+    }
+
+    /** Samples of `stem`'s audition from 0 that differ from `audio`. */
+    static int countWrongAudition(const StemPreview& preview, size_t stem, const juce::AudioBuffer<float>& audio,
+                                  int length)
+    {
+        auto audition = preview.createAudition(stem);
+        if (audition == nullptr)
+            return length;
+        audition->prepareToPlay(512, 44100.0);
+        juce::AudioBuffer<float> block(2, 512);
+        int wrong = 0;
+        for (int start = 0; start < length; start += 512)
+        {
+            audition->getNextAudioBlock(juce::AudioSourceChannelInfo(&block, 0, 512));
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 512 && start + i < length; ++i)
+                    if (!juce::exactlyEqual(block.getSample(c, i), audio.getSample(c, start + i)))
+                        ++wrong;
+        }
+        return wrong;
+    }
+
+    void testDrafts()
+    {
+        beginTest("Drafts fill the rows; the final audio replaces them, peaks and audition alike");
+        {
+            io::TestDirectory folder;
+            const int length = 9 * StemPreview::samplesPerPeak + 100;
+            const auto draft = makeAudio(length, 11);
+            const auto refined = makeAudio(length, 12);
+            const auto draftPeaks = referencePeaks(draft, length);
+            const auto finalPeaks = referencePeaks(refined, length);
+            const std::vector<ai::Stem> wanted{ai::Stem::vocals, ai::Stem::drums};
+
+            StemPreview preview(wanted, folder.getChild("Spools"));
+            preview.separationStarted(wanted, length, 44100.0);
+            expectEquals(preview.getNumPasses(), 0);
+            expect(!preview.isDraft(0));
+
+            // Pass 1: the draft, in uneven blocks, fills both rows.
+            preview.passChanged(1, 3);
+            expectEquals(preview.getPass(), 1);
+            expectEquals(preview.getNumPasses(), 3);
+            for (int start = 0; start < length; start += 700)
+                for (size_t s = 0; s < wanted.size(); ++s)
+                    preview.draftWritten(s, draft, start, std::min(700, length - start));
+            expect(preview.isComplete());
+            expect(preview.isDraft(0) && preview.isDraft(1));
+            expectEquals(preview.getRevision(0), 0u);
+            expectEquals(countWrongPeaks(preview, 0, draftPeaks), 0);
+            expectEquals(countWrongAudition(preview, 0, draft, length), 0);
+
+            // Pass 3 ends: the final stems arrive. Halfway, the final part is final and the rest still
+            // the draft; a peak only partly final still shows the draft.
+            preview.passChanged(3, 3);
+            const int half = 4 * StemPreview::samplesPerPeak + 200; // part way into peak 4
+            preview.stemWritten(0, refined, 0, half);
+            expect(preview.isDraft(0));
+            expect(preview.getRevision(0) > 0u);
+            expectEquals(countWrongPeaks(preview, 0, finalPeaks, 0, 4), 0);
+            expectEquals(countWrongPeaks(preview, 0, draftPeaks, 4), 0);
+            expectEquals(preview.getNumSamplesReady(0), static_cast<juce::int64>(length));
+
+            const auto revision = preview.getRevision(0);
+            preview.stemWritten(0, refined, half, length - half);
+            expect(!preview.isDraft(0));
+            expect(preview.getRevision(0) > revision);
+            expectEquals(countWrongPeaks(preview, 0, finalPeaks), 0);
+            expectEquals(countWrongAudition(preview, 0, refined, length), 0);
+            expectEquals(preview.getNumSamplesAudible(0), static_cast<juce::int64>(length));
+
+            // The other row is still its draft until its own final audio comes.
+            expect(preview.isDraft(1));
+            expectEquals(countWrongPeaks(preview, 1, draftPeaks), 0);
+            preview.stemWritten(1, refined, 0, length);
+            expect(!preview.isDraft(1));
+            expectEquals(countWrongPeaks(preview, 1, finalPeaks), 0);
+
+            // Final samples are never replaced: not by a late draft, nor by another final write.
+            preview.separationRestarted();
+            preview.draftWritten(0, draft, 0, length);
+            preview.stemWritten(0, draft, 0, length);
+            expectEquals(countWrongPeaks(preview, 0, finalPeaks), 0);
+            expectEquals(countWrongAudition(preview, 0, refined, length), 0);
+        }
+
+        beginTest("Without drafts the final writes never bump the revision");
+        {
+            const int length = 5 * StemPreview::samplesPerPeak;
+            const auto audio = makeAudio(length, 13);
+            const std::vector<ai::Stem> wanted{ai::Stem::bass};
+            StemPreview preview(wanted, {});
+            preview.separationStarted(wanted, length, 44100.0);
+            preview.stemWritten(0, audio, 0, length / 2);
+            preview.stemWritten(0, audio, length / 2, length - length / 2);
+            expectEquals(preview.getRevision(0), 0u);
+            expect(!preview.isDraft(0));
+            expectEquals(countWrongPeaks(preview, 0, referencePeaks(audio, length)), 0);
+        }
+    }
+
+    void testDraftsThroughAPipeline()
+    {
+        beginTest("Through the job: the first model's drafts arrive during pass 1, the final stems replace them");
+        {
+            io::TestDirectory folder;
+            io::AudioFormats formats;
+            const double rate = 44100.0;
+            const int length = 2 * 65536 + 321;
+            const auto source = folder.getChild("mix.wav");
+            const auto mixAudio = io::makeSines({220.0, 3000.0}, length, rate);
+            {
+                io::AudioExportSettings settings;
+                settings.bitDepth = 32;
+                const auto written = io::AudioFileWriter(formats).write(mixAudio, rate, settings, source);
+                expect(written.wasOk(), written.getErrorMessage());
+            }
+
+            // Like Ultra: a first model whose vocals weigh 0 (drums and a draft of the vocals), then a
+            // vocal model.
+            const std::vector<ai::Stem> wanted{ai::Stem::instrumental, ai::Stem::vocals, ai::Stem::drums};
+            auto preview = std::make_shared<StemPreview>(wanted, folder.getChild("Spools"));
+            auto observer = std::make_shared<RecordingObserver>(preview);
+
+            StemSeparationOptions options;
+            options.cacheFolder = folder.getChild("Stems");
+            options.modelId = "pipeline";
+            options.makeSeparator = [](ai::StemQuality, std::unique_ptr<ai::Separator>& separator)
+            {
+                std::vector<ai::StemPipeline::Member> members;
+                ai::StemPipeline::Member first;
+                first.separator = std::make_unique<GainSeparator>(
+                    "first",
+                    std::vector<std::pair<ai::Stem, float>>{{ai::Stem::vocals, 0.2f}, {ai::Stem::drums, 0.5f}});
+                first.weights = {{ai::Stem::vocals, 0.0f}};
+                members.push_back(std::move(first));
+                ai::StemPipeline::Member vocal;
+                vocal.separator = std::make_unique<GainSeparator>(
+                    "vocal",
+                    std::vector<std::pair<ai::Stem, float>>{{ai::Stem::vocals, 0.3f}, {ai::Stem::instrumental, 0.7f}});
+                members.push_back(std::move(vocal));
+                separator = std::make_unique<ai::StemPipeline>(
+                    std::move(members),
+                    std::vector<ai::Stem>{ai::Stem::drums, ai::Stem::vocals, ai::Stem::instrumental});
+                return juce::Result::ok();
+            };
+            options.observer = observer;
+
+            core::JobContext context;
+            const auto result = StemSeparationJob::separate({source, ai::StemQuality::ultra, wanted}, options, context);
+            expect(result.result.wasOk(), result.result.getErrorMessage());
+
+            // Drafts only while the first model runs; the final stems after the last.
+            expectEquals(observer->events.joinIntoString(", "),
+                         juce::String("started, pass 1/2, draft, pass 2/2, final"));
+
+            // The drafts: the first model's vocals and drums, and the mix minus its vocals.
+            for (size_t s = 0; s < wanted.size() && s < observer->draftSamples.size(); ++s)
+                expectEquals(observer->draftSamples[s], length);
+            const auto expectDraft = [&](size_t s, double gain)
+            {
+                if (s >= observer->drafts.size())
+                    return;
+                double worst = 0.0;
+                for (int c = 0; c < 2; ++c)
+                    for (int i = 0; i < length; ++i)
+                    {
+                        const auto want = gain * static_cast<double>(mixAudio.getSample(c, i));
+                        const auto got = static_cast<double>(observer->drafts[s].getSample(c, i));
+                        worst = std::max(worst, std::abs(got - want));
+                    }
+                expectLessThan(worst, 1.0e-5, ai::getStemName(wanted[s]));
+            };
+            expectDraft(0, 0.8); // instrumental: the mix - 0.2 x the mix
+            expectDraft(1, 0.2); // vocals
+            expectDraft(2, 0.5); // drums
+
+            // The final stems replaced every draft: the rows now show exactly the stem files.
+            expect(preview->isComplete());
+            for (size_t s = 0; s < wanted.size() && s < result.stems.size(); ++s)
+            {
+                expect(!preview->isDraft(s), ai::getStemName(wanted[s]));
+                io::DecodedAudio stem;
+                expect(io::AudioDecoder(formats).decode(result.stems[s].file, 0.0, stem).wasOk());
+                if (stem.buffer.getNumSamples() != length)
+                {
+                    expectEquals(stem.buffer.getNumSamples(), length);
+                    continue;
+                }
+                expectEquals(countWrongPeaks(*preview, s, referencePeaks(stem.buffer, length)), 0);
+                expectEquals(countWrongAudition(*preview, s, stem.buffer, length), 0);
+            }
+            // The vocals changed from the draft's (0.2) to the vocal model's (0.3).
+            expect(preview->getRevision(1) > 0u);
         }
     }
 };

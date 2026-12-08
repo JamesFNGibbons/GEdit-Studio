@@ -393,6 +393,101 @@ public:
             expect(wrong.separate(mix, stems, nullptr, {}).failed());
             expectEquals(events.joinIntoString(", "), juce::String("create D, destroy D"));
         }
+
+        beginTest("The first model's first pass streams out as a draft, before every final stem");
+        {
+            // Like Ultra: a "six-stem" model whose vocals weigh 0, then two vocal models (one with TTA).
+            std::vector<StemPipeline::Member> members;
+            members.push_back(
+                makeMember({{Stem::bass, 0.1f}, {Stem::drums, 0.2f}, {Stem::other, 0.3f}, {Stem::vocals, 0.4f, 0.05f}},
+                           false, {{Stem::vocals, 0.0f}}));
+            members.push_back(makeMember({{Stem::vocals, 0.5f}, {Stem::instrumental, 0.5f}}, true));
+            members.push_back(makeMember({{Stem::vocals, 0.7f}, {Stem::instrumental, 0.3f}}, false));
+            StemPipeline pipeline(std::move(members), {Stem::vocals, Stem::drums, Stem::instrumental});
+            expectEquals(pipeline.getNumMembers(), 3);
+
+            juce::StringArray events;
+            std::vector<juce::AudioBuffer<float>> drafts(4, juce::AudioBuffer<float>(2, length));
+            int drafted = 0, finalWritten = 0;
+            std::vector<Stem> draftStems;
+            pipeline.setMemberListener(
+                [&events](int index, int count)
+                { events.add("member " + juce::String(index + 1) + "/" + juce::String(count)); });
+            pipeline.setDraftWriter(
+                [&](const std::vector<Stem>& made, const std::vector<juce::AudioBuffer<float>>& blocks, int start,
+                    int count)
+                {
+                    if (events.isEmpty() || events[events.size() - 1] != "draft")
+                        events.add("draft");
+                    draftStems = made;
+                    expect(drafted + count <= length);
+                    for (size_t s = 0; s < blocks.size() && s < drafts.size(); ++s)
+                        for (int c = 0; c < 2; ++c)
+                            drafts[s].copyFrom(c, drafted, blocks[s], c, start, count);
+                    drafted += count;
+                    return juce::Result::ok();
+                });
+
+            std::vector<juce::AudioBuffer<float>> finals(3, juce::AudioBuffer<float>(2, length));
+            int readPosition = 0;
+            const Separator::MixReader read =
+                [&mix, &readPosition](juce::AudioBuffer<float>& dest, int destStart, int count)
+            {
+                const auto available = juce::jlimit(0, count, length - readPosition);
+                for (int c = 0; c < 2; ++c)
+                {
+                    if (available > 0)
+                        dest.copyFrom(c, destStart, mix, c, readPosition, available);
+                    if (available < count)
+                        dest.clear(c, destStart + available, count - available);
+                }
+                readPosition += available;
+                return juce::Result::ok();
+            };
+            const Separator::StemWriter write =
+                [&](const std::vector<juce::AudioBuffer<float>>& blocks, int start, int count)
+            {
+                if (events.isEmpty() || events[events.size() - 1] != "final")
+                    events.add("final");
+                expectEquals(static_cast<int>(blocks.size()), 3);
+                for (size_t s = 0; s < blocks.size() && s < finals.size(); ++s)
+                    for (int c = 0; c < 2; ++c)
+                        finals[s].copyFrom(c, finalWritten, blocks[s], c, start, count);
+                finalWritten += count;
+                return juce::Result::ok();
+            };
+
+            const auto result = pipeline.separateStream(length, read, write, nullptr, {});
+            expect(result.wasOk(), result.getErrorMessage());
+
+            // Drafts while the first model runs, the final stems only once the last is done.
+            expectEquals(events.joinIntoString(", "), juce::String("member 1/3, draft, member 2/3, member 3/3, final"));
+            expectEquals(drafted, length);
+            expectEquals(finalWritten, length);
+
+            // The draft is the first model's raw output, its vocals included (weight 0 or not).
+            expect(draftStems == std::vector<Stem>{Stem::bass, Stem::drums, Stem::other, Stem::vocals});
+            FakeSeparator first(
+                {{Stem::bass, 0.1f}, {Stem::drums, 0.2f}, {Stem::other, 0.3f}, {Stem::vocals, 0.4f, 0.05f}});
+            std::vector<juce::AudioBuffer<float>> expectedDrafts;
+            expect(first.separate(mix, expectedDrafts, nullptr, {}).wasOk());
+            for (size_t s = 0; s < expectedDrafts.size(); ++s)
+                expectLessThan(maxDifference(drafts[s], expectedDrafts[s]), 1.0e-7);
+
+            // The final stems replace it: vocals from the vocal models only ((0.5 + 0.7) / 2), drums
+            // from the first model, the instrumental the rest of the mix.
+            expectLessThan(maxDifference(finals[0], scaled(mix, 0.6f)), 1.0e-5);
+            expectLessThan(maxDifference(finals[1], scaled(mix, 0.2f)), 1.0e-6);
+            expect(sumError(mix, {finals[0], finals[2]}) < 1.0e-5);
+            expect(maxDifference(finals[0], drafts[3]) > 0.01);
+
+            // Without a draft writer, nothing changes.
+            std::vector<StemPipeline::Member> plain;
+            plain.push_back(makeMember({{Stem::vocals, 0.5f}, {Stem::instrumental, 0.5f}}, false));
+            StemPipeline quiet(std::move(plain));
+            std::vector<juce::AudioBuffer<float>> stems;
+            expect(quiet.separate(mix, stems, nullptr, {}).wasOk());
+        }
     }
 
 private:
