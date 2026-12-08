@@ -74,12 +74,22 @@ LoudnessMeter::Reading measure(std::initializer_list<Segment> segments, double r
     return meter.getReading();
 }
 
-/** True peak reading (dBTP) of `seconds` of a stereo sine. */
+/** True peak reading (dBTP) of one second of a stereo sine, faded in over 20 ms. The fade matters: a tone that
+    starts abruptly (e.g. at 0.92 of its peak) is a step, and a band-limited step genuinely overshoots between
+    samples by up to about 9 %, which would make the true peak read higher than the tone's own peak. */
 double truePeakOf(double frequency, double phase, double levelDb)
 {
     LoudnessMeter meter;
     meter.prepare(meterRate, meterBlock, 2);
-    const auto signal = masteringtest::sine(2, 48000, frequency, std::pow(10.0, levelDb / 20.0), meterRate, phase);
+    auto signal = masteringtest::sine(2, 48000, frequency, std::pow(10.0, levelDb / 20.0), meterRate, phase);
+    constexpr int fadeLength = 960;
+    for (int i = 0; i < fadeLength; ++i)
+    {
+        const auto fade = static_cast<float>(
+            0.5 - 0.5 * std::cos(std::numbers::pi * static_cast<double>(i) / static_cast<double>(fadeLength)));
+        for (int channel = 0; channel < 2; ++channel)
+            signal.setSample(channel, i, signal.getSample(channel, i) * fade);
+    }
     meter.process(signal, signal.getNumSamples());
     return static_cast<double>(meter.getReading().truePeakDb);
 }

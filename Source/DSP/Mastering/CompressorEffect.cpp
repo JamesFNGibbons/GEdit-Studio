@@ -197,17 +197,18 @@ void CompressorEffect::process(const juce::dsp::ProcessContextReplacing<float>& 
             auto& state = channels[channel];
             const auto level = state.level + linkAmount * (loudest - state.level);
             const auto target = dynamics::compressorGainDb(level, thresholdDb, ratioValue, kneeDb);
-            const auto releaseNow = useAutoRelease ? state.releaseState.next(state.envelopeDb, averageCoefficient,
-                                                                             autoReleaseFastMs, autoReleaseSlowMs, rate)
-                                                   : releaseCoefficient;
-            state.envelopeDb = dynamics::followGain(state.envelopeDb, target, attackCoefficient, releaseNow);
-            deepestReduction = std::max(deepestReduction, -state.envelopeDb);
+            const auto releaseNow = useAutoRelease
+                                        ? state.releaseState.next(state.envelope.envelopeDb, averageCoefficient,
+                                                                  autoReleaseFastMs, autoReleaseSlowMs, rate)
+                                        : releaseCoefficient;
+            const auto gainChangeDb = state.envelope.next(target, attackCoefficient, releaseNow);
+            deepestReduction = std::max(deepestReduction, -gainChangeDb);
 
             auto* data = block.getChannelPointer(channel);
             auto* line = delayLine.getWritePointer(static_cast<int>(channel));
             line[delayWritePosition] = data[i];
             const auto dry = static_cast<double>(line[readPosition]);
-            const auto wet = dry * dynamics::dbToAmplitude(state.envelopeDb + makeupDb);
+            const auto wet = dry * dynamics::dbToAmplitude(gainChangeDb + makeupDb);
             data[i] = static_cast<float>(dry + wetAmount * (wet - dry));
         }
         delayWritePosition = (delayWritePosition + 1) % delaySize;

@@ -34,7 +34,7 @@
 namespace gedit::dsp
 {
 
-/** Mastering bus compressor: feed-forward, soft knee, log-domain smooth-branching ballistics, optional lookahead,
+/** Mastering bus compressor: feed-forward, soft knee, smooth decoupled attack/release in the log domain (dynamics::GainEnvelope), optional lookahead,
     stereo link, side-chain high-pass and parallel mix.
 
     Parameters:
@@ -90,7 +90,7 @@ private:
     {
         BiquadState sideChainFilter;
         double meanSquare = 0.0;
-        double envelopeDb = 0.0;
+        dynamics::GainEnvelope envelope;
         double level = 0.0;
         dynamics::AutoRelease releaseState;
     };
