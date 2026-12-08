@@ -4,6 +4,8 @@ GEdit Studio can split a track into **stems**: vocals, drums, bass and other, pl
 quality. Each stem lands on its own track under the original, lined up to the sample, so you can mute, solo and
 rearrange the parts of a record in your edit.
 
+![The Stems section: quality and the stems to split out](../screenshots/stems.png)
+
 Separation runs on your Mac. Nothing is uploaded.
 
 ## First time: download the models

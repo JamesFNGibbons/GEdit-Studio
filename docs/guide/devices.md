@@ -4,6 +4,8 @@ Every track has a **device chain**, and so does the master. A chain is a row of 
 runs through, left to right, like Ableton's device view. Track chains run before the track's fader. The master chain
 runs after the master volume, and is the chain the [Mastering](mastering.md) assistant builds.
 
+![The device view: the effects browser and a track's device chain](../screenshots/devices.png)
+
 ## Open the device view
 
 The device view takes the place of the clip detail at the bottom of the Studio.

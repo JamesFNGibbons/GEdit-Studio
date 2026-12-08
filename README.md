@@ -10,6 +10,16 @@ Built in C++20 with [JUCE](https://juce.com). Licensed GPL-3.0-or-later.
 |---|---|---|
 | Edits, extended mixes, mashups, stems and remixes | Repair vinyl, tape, old MP3s and damaged recordings | Professional tone and loudness, without forcing one loudness on everything |
 
+![GEdit Studio: the arrangement with the overview, a track and the Restore view underneath](docs/screenshots/studio.png)
+
+| Master | Devices |
+|---|---|
+| ![The Master section: calibrated waveform, loudness meters and the Mastering Assistant with its knobs and EQ](docs/screenshots/master.png) | ![The device view: the effects browser and a track's device chain](docs/screenshots/devices.png) |
+| **Stems** | **Mixer** |
+| ![The Stems section: choose a quality and the stems to split out](docs/screenshots/stems.png) | ![The mixer under the arrangement](docs/screenshots/mixer.png) |
+
+The screenshots use a synthesised demo track. Regenerate them from a Debug build with `tools/screenshots.sh`.
+
 Restore an old record, split it into stems, build the edit and master it, all in one workflow.
 
 ## Status

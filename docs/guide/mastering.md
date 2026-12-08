@@ -4,6 +4,8 @@ The **Master** section (⌘⌥4) is where you finish an edit: check its loudness
 chain, fine-tune it and compare it against the unmastered mix. Everything it does lives on the **master device
 chain**, the same chain you see in the [device view](devices.md), so you can also build or tweak a master by hand.
 
+![The Master section: calibrated waveform, loudness meters and the Mastering Assistant](../screenshots/master.png)
+
 <!-- screenshot: the Master section with the loudness readouts, waveform, A/B and the assistant -->
 
 ## The layout

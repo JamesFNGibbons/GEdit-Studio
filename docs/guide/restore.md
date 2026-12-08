@@ -4,6 +4,8 @@ Restore cleans up old and damaged recordings: clicks and pops from a scratched r
 tape hiss, mains hum and clipped peaks. It works on a whole track's audio file and never changes the original: it
 renders a restored copy, and you can switch back to the original at any time.
 
+![The Restore view under the arrangement: the score and findings, the modes and the five repair modules](../screenshots/studio.png)
+
 ## Open the Restore view
 
 The panel under the arrangement has two tabs, **Clip** and **Restore**. Click **Restore** to work on a track.
@@ -101,6 +103,8 @@ Restoring the same file with the same settings again is instant, because the ren
 replaces the earlier restored version.
 
 ## The Restore section
+
+![The Restore section: every track with its quality score, Analyse All and Restore All](../screenshots/restore.png)
 
 The **Restore** section (⌘⌥3) shows every track at a glance: its file and source guess, its score out of 100, and
 whether it plays the original or the restored version. Click a row to open that track in the Restore view under the
