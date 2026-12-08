@@ -101,6 +101,8 @@ public:
     }
 };
 
+juce::Component& MainComponent::getStudioPanelComponent() noexcept { return *studioPanel; }
+
 // =============================================================================================
 MainComponent::MainComponent()
 {

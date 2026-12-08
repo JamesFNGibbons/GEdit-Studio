@@ -75,8 +75,8 @@ void MainComponent::setUpRestore()
     };
     bottomView = settings.getString(bottomViewKey, "clip") == "restore" ? BottomView::restore : BottomView::clip;
     detailTabs.setCurrentTab(bottomView == BottomView::restore ? restoreTab : clipTab);
-    studioPanel->addAndMakeVisible(detailTabs);
-    studioPanel->addChildComponent(restoreView);
+    getStudioPanelComponent().addAndMakeVisible(detailTabs);
+    getStudioPanelComponent().addChildComponent(restoreView);
 
     // Problem regions on the clips, in the arrangement and the sample editor.
     arrangement.setRestoreRegions(&restoreRegions);

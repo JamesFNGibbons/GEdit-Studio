@@ -366,6 +366,8 @@ private:
         out by layoutStudio(). */
     class StudioPanel;
     std::unique_ptr<StudioPanel> studioPanel;
+    /** The Studio panel as a plain component (StudioPanel is only complete in MainComponent.cpp). */
+    juce::Component& getStudioPanelComponent() noexcept;
     /** Everything between the control bar and the status bar: one panel per section. */
     ui::SectionHost sections;
     static constexpr const char* sectionKey = "view.section";
