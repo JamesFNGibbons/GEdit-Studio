@@ -117,8 +117,8 @@ public:
     void refresh()
     {
         updateColumns();
-        const auto& preview = owner.preview;
-        button.setEnabled(preview != nullptr && preview->getNumSamplesAudible(index) > 0);
+        const auto& shown = owner.preview;
+        button.setEnabled(shown != nullptr && shown->getNumSamplesAudible(index) > 0);
         setMouseCursor(button.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
     }
@@ -139,7 +139,7 @@ public:
 
     void paint(juce::Graphics& g) override
     {
-        const auto& preview = owner.preview;
+        const auto& shown = owner.preview;
 
         g.setColour(colour);
         g.fillRoundedRectangle(chip.toFloat().reduced(0.0f, 5.0f), 2.0f);
@@ -151,9 +151,9 @@ public:
         g.setColour(theme::stemsPreviewBed);
         g.fillRoundedRectangle(bed, theme::cornerRadius * 2.0f);
 
-        const bool started = preview != nullptr && preview->hasStarted();
-        const auto length = started ? preview->getLength() : juce::int64{0};
-        const auto done = started ? preview->getNumSamplesReady(index) : juce::int64{0};
+        const bool started = shown != nullptr && shown->hasStarted();
+        const auto length = started ? shown->getLength() : juce::int64{0};
+        const auto done = started ? shown->getNumSamplesReady(index) : juce::int64{0};
         const auto fraction = length > 0 ? static_cast<double>(done) / static_cast<double>(length) : 0.0;
         const auto edgeX = bed.getX() + static_cast<float>(fraction) * bed.getWidth();
 
@@ -201,9 +201,9 @@ public:
         }
 
         // Where this stem's audition is.
-        if (owner.auditioning == index && length > 0 && preview->getSampleRate() > 0.0)
+        if (owner.auditioning == index && length > 0 && shown->getSampleRate() > 0.0)
         {
-            const auto played = owner.auditionSeconds * preview->getSampleRate() / static_cast<double>(length);
+            const auto played = owner.auditionSeconds * shown->getSampleRate() / static_cast<double>(length);
             const auto x = bed.getX() + static_cast<float>(juce::jlimit(0.0, 1.0, played)) * bed.getWidth();
             g.setColour(theme::stemsPreviewPlayhead);
             g.fillRect(juce::Rectangle<float>(x - 0.5f, bed.getY(), 1.0f, bed.getHeight()));
@@ -212,11 +212,11 @@ public:
 
     void mouseDown(const juce::MouseEvent& e) override
     {
-        const auto& preview = owner.preview;
-        if (preview == nullptr || !wave.contains(e.getPosition()) || wave.getWidth() <= 0)
+        const auto& shown = owner.preview;
+        if (shown == nullptr || !wave.contains(e.getPosition()) || wave.getWidth() <= 0)
             return;
-        const auto length = preview->getLength();
-        const auto audible = preview->getNumSamplesAudible(index);
+        const auto length = shown->getLength();
+        const auto audible = shown->getNumSamplesAudible(index);
         const auto fraction = static_cast<double>(e.x - wave.getX()) / static_cast<double>(wave.getWidth());
         const auto sample = static_cast<juce::int64>(fraction * static_cast<double>(length));
         if (audible > 0 && sample < audible)
@@ -228,14 +228,14 @@ private:
         A column is computed once, when all of its peaks have arrived. */
     void updateColumns()
     {
-        const auto& preview = owner.preview;
+        const auto& shown = owner.preview;
         const auto width = wave.getWidth();
-        if (preview == nullptr || !preview->hasStarted() || width <= 0)
+        if (shown == nullptr || !shown->hasStarted() || width <= 0)
         {
             columns.clear();
             return;
         }
-        const auto total = preview->getNumPeaks();
+        const auto total = shown->getNumPeaks();
         if (total != columnsPeaks || static_cast<int>(columns.capacity()) < width)
         {
             columns.clear();
@@ -245,7 +245,7 @@ private:
         if (total <= 0)
             return;
 
-        const auto ready = preview->getNumPeaksReady(index);
+        const auto ready = shown->getNumPeaksReady(index);
         const auto w = static_cast<juce::int64>(width);
         const auto peaks = static_cast<juce::int64>(total);
         while (columns.size() < static_cast<size_t>(width))
@@ -255,10 +255,10 @@ private:
             const auto last = std::max(first + 1, static_cast<int>((x + 1) * peaks / w));
             if (last > ready)
                 break;
-            auto column = preview->getPeak(index, first);
+            auto column = shown->getPeak(index, first);
             for (int p = first + 1; p < last; ++p)
             {
-                const auto peak = preview->getPeak(index, p);
+                const auto peak = shown->getPeak(index, p);
                 column.minimum = std::min(column.minimum, peak.minimum);
                 column.maximum = std::max(column.maximum, peak.maximum);
             }
