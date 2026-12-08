@@ -633,9 +633,6 @@ bool MainComponent::separateTrack(const juce::Uuid& trackId, ai::StemQuality qua
     endStemAudition();
     auto preview = std::make_shared<engine::StemPreview>(stems, engine::StemPreview::getDefaultSpoolFolder());
     stemsPanel.setStemPreview(preview);
-    if (quality == ai::StemQuality::ultra)
-        stemsPanel.getStemPreviewList().setPendingText("Ultra combines several passes: the stems appear when "
-                                                       "the last one is done.");
     engine::StemSeparationRequest job{source->file, quality, std::move(stems)};
     engine::StemSeparationOptions stemOptions;
     stemOptions.observer = preview;

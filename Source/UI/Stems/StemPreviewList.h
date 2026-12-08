@@ -42,7 +42,9 @@ namespace gedit::ui
     stem with its colour chip and name, a waveform that fills in left to right as the separator
     writes it (the part still to come dim, a bright "generating" edge where it has got to) and a
     play/stop button to audition what is done so far. Clicking the waveform plays from that point
-    (within the separated part). One stem plays at a time: playing one stops the others.
+    (within the separated part). One stem plays at a time: playing one stops the others. Ultra fills
+    the rows with its first model's output as a draft, tagged "Draft", then "Refining (2 of 3)"
+    while the later passes run, until the final audio replaces it.
 
     It reads the engine::StemPreview the separation job fills (lock-free, see there) and repaints
     at theme::stemsPreviewFps while running or auditioning; otherwise it is idle. Playing goes
@@ -65,10 +67,6 @@ public:
     /** A dim line over the rows, e.g. "Added below Track 1" once the stems are in the arrangement
         (empty: none). */
     void setNote(const juce::String& note);
-
-    /** What an empty waveform says once the separation has started but no audio has arrived yet
-        (e.g. Ultra, which only writes its stems when every pass is done). Reset by setPreview(). */
-    void setPendingText(const juce::String& text);
 
     /** Height the list needs for `numStems` rows (and the note line). */
     static int getHeightFor(size_t numStems);
@@ -99,7 +97,7 @@ private:
 
     std::shared_ptr<const engine::StemPreview> preview;
     juce::OwnedArray<Row> rows;
-    juce::String note, pendingText;
+    juce::String note;
     juce::Rectangle<int> noteArea;
     bool running = false;
     std::optional<size_t> auditioning; // the row playing, if any

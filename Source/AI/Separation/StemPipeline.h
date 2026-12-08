@@ -53,6 +53,9 @@ namespace gedit::ai
     Passes run one at a time and stream straight into the accumulated stems (see separateStream());
     beyond the mix and those, only the current member's window is held. Cancel is
     passed to every member and checked between passes; progress is split evenly across the passes.
+    The final stems only go out when the last pass is done, so the first member's first pass can be
+    streamed out as a draft (setDraftWriter()) for live previews, and setMemberListener() hears
+    each member start.
 
     A member is either a live separator or a factory with the model id, rate and stems it will
     have. A factory member is created just before its passes and destroyed before the next member
@@ -117,6 +120,27 @@ public:
     /** The number of member separate() calls one run makes (3 for a member with TTA, else 1). */
     int getNumPasses() const;
 
+    /** The number of members (models) one run goes through. */
+    int getNumMembers() const { return static_cast<int>(members.size()); }
+
+    /** Takes the first member's stems while its first pass streams, as a draft of the result (the
+        final stems only go out once every member is done): in order from sample 0, `numSamples`
+        new samples of every one of `stems` (the member's getStems()), at `startSample` of the
+        matching two-channel buffer in `blocks`, valid during the call only. They are the member's
+        raw output, whatever its weights (BS-RoFormer SW's vocals included). A failed Result stops
+        the separation. Worker thread. */
+    using DraftWriter =
+        std::function<juce::Result(const std::vector<Stem>& stems, const std::vector<juce::AudioBuffer<float>>& blocks,
+                                   int startSample, int numSamples)>;
+
+    /** Told that member `index` (0-based) of `count` is about to start, before its model is
+        created. Worker thread. */
+    using MemberListener = std::function<void(int index, int count)>;
+
+    /** Optional; set before separate() / separateStream(). */
+    void setDraftWriter(DraftWriter writer) { draftWriter = std::move(writer); }
+    void setMemberListener(MemberListener listener) { memberListener = std::move(listener); }
+
 private:
     /** Fails if there are no members, a member is empty or the members' rates differ. */
     juce::Result checkMembers() const;
@@ -127,6 +151,8 @@ private:
     std::vector<Member> members;
     std::vector<Stem> outputs;
     juce::String modelId;
+    DraftWriter draftWriter;
+    MemberListener memberListener;
 };
 
 } // namespace gedit::ai

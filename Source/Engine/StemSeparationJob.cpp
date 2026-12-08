@@ -481,10 +481,191 @@ private:
     StemSeparationObserver* observer = nullptr; // live previews; may be null
 };
 
+/** Ultra's live drafts: the first model's stems while its pass streams (ai::StemPipeline::setDraftWriter),
+    handed to the observer (StemSeparationObserver::draftWritten) at the source's rate and length, as
+    StemOutput hands on the final stems: each wanted stem from the model's stem of that name, and the
+    instrumental, when the model makes vocals, as the source minus them. A wanted stem the model
+    doesn't make gets no draft. Nothing goes to a file; the final stems replace the drafts. A
+    draft that goes wrong only stops the drafts, never the separation. Holds a block of each stem
+    and, for the instrumental, a reader of the source. Worker thread. */
+class DraftOutput
+{
+public:
+    /** `resampler` (model rate to source rate) may be null when the rates are the same. */
+    DraftOutput(io::AudioFormats& formatsToUse, std::vector<ai::Stem> wantedStems, juce::File source,
+                const dsp::SincResampler* resamplerToUse, int stemLengthAtModelRate, int sourceLength,
+                StemSeparationObserver& observerToUse)
+        : formats(formatsToUse),
+          wanted(std::move(wantedStems)),
+          sourceFile(std::move(source)),
+          resampler(resamplerToUse),
+          modelLength(stemLengthAtModelRate),
+          length(sourceLength),
+          observer(observerToUse)
+    {
+    }
+
+    /** The pipeline's DraftWriter. Always ok: a draft that fails is dropped. */
+    juce::Result write(const std::vector<ai::Stem>& made, const std::vector<juce::AudioBuffer<float>>& stems, int start,
+                       int numSamples)
+    {
+        if (stopped)
+            return juce::Result::ok();
+        if (const auto done = writeDraft(made, stems, start, numSamples); done.failed())
+        {
+            DBG("Stem separation: no more drafts: " << done.getErrorMessage());
+            stopped = true;
+        }
+        return juce::Result::ok();
+    }
+
+    /** After the draft's last write (the next member is starting): hands on what the resamplers
+        still hold. No more drafts after it. */
+    void finish()
+    {
+        if (stopped)
+            return;
+        stopped = true;
+        for (const auto p : sources)
+            if (back[p] != nullptr)
+            {
+                const auto count = back[p]->finish(resampled);
+                if (deliver(p, resampled, 0, count).failed())
+                    return;
+            }
+    }
+
+private:
+    /** Which wanted stem comes from which of `made`, the first time. */
+    juce::Result map(const std::vector<ai::Stem>& made)
+    {
+        produced = made;
+        const auto indexOf = [this](ai::Stem stem)
+        { return static_cast<size_t>(std::find(produced.begin(), produced.end(), stem) - produced.begin()); };
+        const auto vocals = indexOf(ai::Stem::vocals);
+
+        for (size_t index = 0; index < wanted.size(); ++index)
+        {
+            Output out;
+            out.index = index;
+            out.complement = wanted[index] == ai::Stem::instrumental && vocals < produced.size();
+            out.from = out.complement ? vocals : indexOf(wanted[index]);
+            if (out.from >= produced.size())
+                continue; // no draft of this one
+
+            if (out.complement && mix == nullptr)
+            {
+                mix = std::make_unique<io::AudioStreamReader>(formats);
+                if (const auto opened = mix->open(sourceFile); opened.failed())
+                    return opened;
+            }
+            if (std::find(sources.begin(), sources.end(), out.from) == sources.end())
+                sources.push_back(out.from);
+            outputs.push_back(out);
+        }
+
+        back.resize(produced.size());
+        delivered.assign(produced.size(), 0);
+        if (resampler != nullptr)
+            for (const auto p : sources)
+                back[p] = std::make_unique<dsp::SincResampler::Stream>(*resampler, 2, modelLength);
+        mapped = true;
+        return juce::Result::ok();
+    }
+
+    juce::Result writeDraft(const std::vector<ai::Stem>& made, const std::vector<juce::AudioBuffer<float>>& stems,
+                            int start, int numSamples)
+    {
+        if (!mapped)
+            if (const auto ready = map(made); ready.failed())
+                return ready;
+        if (made != produced || stems.size() != produced.size())
+            return juce::Result::fail("The draft's stems changed.");
+
+        for (const auto p : sources)
+        {
+            const auto& stem = stems[p];
+            if (stem.getNumChannels() != 2 || start < 0 || numSamples < 0 || start + numSamples > stem.getNumSamples())
+                return juce::Result::fail("The draft is the wrong size.");
+
+            if (back[p] != nullptr)
+            {
+                const auto count = back[p]->push(stem, start, numSamples, resampled);
+                if (const auto done = deliver(p, resampled, 0, count); done.failed())
+                    return done;
+            }
+            else if (const auto done = deliver(p, stem, start, numSamples); done.failed())
+                return done;
+        }
+        return juce::Result::ok();
+    }
+
+    /** Hands the next `numSamples` source-rate samples of produced stem `p` to the observer, up to
+        the source's length. */
+    juce::Result deliver(size_t p, const juce::AudioBuffer<float>& buffer, int start, int numSamples)
+    {
+        const auto count = std::min(numSamples, length - delivered[p]);
+        if (count <= 0)
+            return juce::Result::ok();
+
+        for (const auto& out : outputs)
+        {
+            if (out.from != p)
+                continue;
+            if (!out.complement)
+            {
+                observer.draftWritten(out.index, buffer, start, count);
+                continue;
+            }
+
+            if (difference.getNumSamples() < count)
+                difference.setSize(2, count);
+            if (const auto loaded = mix->read(difference, 0, count); loaded.failed())
+                return loaded;
+            for (int c = 0; c < 2; ++c)
+            {
+                auto* d = difference.getWritePointer(c);
+                const auto* v = buffer.getReadPointer(c, start);
+                for (int i = 0; i < count; ++i)
+                    d[i] -= v[i];
+            }
+            observer.draftWritten(out.index, difference, 0, count);
+        }
+        delivered[p] += count;
+        return juce::Result::ok();
+    }
+
+    /** One drafted stem: wanted[index], from produced stem `from`, or the source minus it. */
+    struct Output
+    {
+        size_t index = 0;
+        size_t from = 0;
+        bool complement = false;
+    };
+
+    io::AudioFormats& formats;
+    const std::vector<ai::Stem> wanted;
+    const juce::File sourceFile;
+    const dsp::SincResampler* resampler;
+    const int modelLength, length;
+    StemSeparationObserver& observer;
+
+    bool mapped = false, stopped = false;
+    std::vector<ai::Stem> produced;
+    std::vector<Output> outputs;
+    std::vector<size_t> sources;                                   // produced stems the drafts need
+    std::vector<std::unique_ptr<dsp::SincResampler::Stream>> back; // by produced stem; null: no resampling
+    std::vector<int> delivered;                                    // by produced stem, at the source's rate
+    std::unique_ptr<io::AudioStreamReader> mix;                    // the source again, for the instrumental
+    juce::AudioBuffer<float> resampled, difference;
+};
+
 /** The status line and the previews' phase while separating: "Preparing the GPU...", "Checking the
-    GPU...", then "Separating on the GPU, 4.2x real time". The speed is the track seconds separated
-    per second since separating began, measured from the job's progress (over the whole job, so
-    Ultra's several passes count once). Worker thread. */
+    GPU...", then "Separating on the GPU, 4.2x real time"; with several passes (Ultra) each starts
+    "Pass 1 of 3 · ". The speed is the track seconds separated per second since the current model
+    began separating, measured from the job's progress (over the whole job, so Ultra's several
+    passes count once: 0.3x means the whole job takes about three times the track's length).
+    Worker thread. */
 class SeparationStatus
 {
 public:
@@ -510,6 +691,17 @@ public:
         context.setStatus(describe(0.0));
     }
 
+    /** A separation of several passes (Ultra) is on pass `pass` (1-based) of `count`: the status
+        line starts "Pass 2 of 3 · ". */
+    void setPass(int newPass, int count)
+    {
+        pass = newPass;
+        numPasses = count;
+        if (observer != nullptr)
+            observer->passChanged(pass, numPasses);
+        context.setStatus(describe(0.0));
+    }
+
     /** The separator's progress, 0..1. */
     void setProgress(double proportion)
     {
@@ -530,20 +722,24 @@ public:
 private:
     juce::String describe(double speed) const
     {
+        const auto separator = juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")); // " · "
+        juce::String text;
+        if (numPasses > 1)
+            text << "Pass " << pass << " of " << numPasses << separator;
+
         switch (phase)
         {
             case ai::SeparationPhase::preparing:
-                return juce::String(
-                    juce::CharPointer_UTF8(onGpu ? "Preparing the GPU\xe2\x80\xa6" : "Loading the model\xe2\x80\xa6"));
+                return text + juce::String(juce::CharPointer_UTF8(onGpu ? "Preparing the GPU\xe2\x80\xa6"
+                                                                        : "Loading the model\xe2\x80\xa6"));
             case ai::SeparationPhase::checking:
-                return juce::String(juce::CharPointer_UTF8("Checking the GPU\xe2\x80\xa6"));
+                return text + juce::String(juce::CharPointer_UTF8("Checking the GPU\xe2\x80\xa6"));
             case ai::SeparationPhase::separating: break;
         }
 
-        auto text = juce::String(onGpu ? "Separating on the GPU" : "Separating on the CPU");
+        text << (onGpu ? "Separating on the GPU" : "Separating on the CPU");
         if (speed > 0.0)
-            text << juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) << juce::String(speed, 1)
-                 << juce::String(juce::CharPointer_UTF8("\xc3\x97 real time"));
+            text << separator << juce::String(speed, 1) << juce::String(juce::CharPointer_UTF8("\xc3\x97 real time"));
         return text;
     }
 
@@ -553,6 +749,7 @@ private:
 
     ai::SeparationPhase phase = ai::SeparationPhase::preparing;
     bool onGpu = false;
+    int pass = 0, numPasses = 0; // numPasses 0 or 1: a single model, no "Pass n of m"
     double progress = 0.0, progressSince = 0.0;
     double since = 0.0, shownAt = 0.0; // ms
 };
@@ -799,6 +996,31 @@ juce::Result separateOnce(const StemSeparationRequest& request, const StemSepara
         output.setObserver(options.observer.get());
     }
     ModelInput input(source, toModel.has_value() ? &*toModel : nullptr);
+
+    // Ultra's pipeline only writes its stems when its last model is done: say which pass it is on,
+    // and fill the previews with the first model's stems as a draft meanwhile (the final stems
+    // replace it).
+    std::unique_ptr<DraftOutput> draft;
+    if (auto* pipeline = dynamic_cast<ai::StemPipeline*>(separator.get()))
+    {
+        if (options.observer != nullptr)
+        {
+            draft = std::make_unique<DraftOutput>(formats, wanted, request.audioFile,
+                                                  fromModel.has_value() ? &*fromModel : nullptr, modelLength, length,
+                                                  *options.observer);
+            pipeline->setDraftWriter(
+                [&draft](const std::vector<ai::Stem>& made, const std::vector<juce::AudioBuffer<float>>& stems,
+                         int startSample, int numSamples)
+                { return draft->write(made, stems, startSample, numSamples); });
+        }
+        pipeline->setMemberListener(
+            [&status, &draft](int index, int count)
+            {
+                if (index > 0 && draft != nullptr)
+                    draft->finish();
+                status.setPass(index + 1, count);
+            });
+    }
 
     // Each stem goes to its file as soon as the separator has finished it, so only the separator's
     // window and a block or two of audio are in memory at once.
