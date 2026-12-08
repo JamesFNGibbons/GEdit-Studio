@@ -1,0 +1,132 @@
+/*
+ * GEdit Studio - an open-source editor for making DJ edits.
+ * Copyright (C) 2026 James Gibbons
+ *
+ * Author:   James Gibbons
+ * Created:  2026-12-08
+ * Modified: 2026-12-08
+ *
+ * This program is free software: you can redistribute it and/or modify it under the terms of the
+ * GNU General Public License as published by the Free Software Foundation, either version 3 of the
+ * License, or (at your option) any later version.
+ *
+ * This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without
+ * even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
+ * General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public License along with this program.
+ * If not, see <https://www.gnu.org/licenses/>.
+ *
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+#include "DSP/Restoration/Declicker.h"
+
+#include "DSP/Restoration/ArModel.h"
+#include "DSP/Restoration/Restoration.h"
+#include "RestorationTestSignals.h"
+
+#include <cmath>
+#include <utility>
+#include <vector>
+
+namespace gedit::dsp
+{
+
+class DeclickerTests : public juce::UnitTest
+{
+public:
+    DeclickerTests() : juce::UnitTest("Declicker", "GEdit") {}
+
+    void runTest() override
+    {
+        using namespace restorationtests;
+
+        beginTest("LSAR interpolation rebuilds a gap in a tonal signal");
+        {
+            juce::AudioBuffer<float> clean(1, 4096);
+            clean.clear();
+            addSine(clean, 440.0, 0.5);
+            addSine(clean, 1310.0, 0.2);
+            juce::AudioBuffer<float> damaged(clean);
+            auto* x = damaged.getWritePointer(0);
+            for (int i = 2000; i < 2030; ++i)
+                x[i] = 0.9f;
+            expect(ArModel::repairGap(x, 4096, 2000, 2030, 40, 1024));
+            const auto error = errorEnergy(clean, damaged, 0, 2000, 30);
+            const auto signal = energyOf(clean, 0, 2000, 30);
+            expectGreaterThan(toDb(signal / error), 30.0);
+        }
+
+        beginTest("Finds at least 95% of injected clicks and improves the SNR by 15 dB or more");
+        {
+            const int length = static_cast<int>(6.0 * testRate);
+            const auto clean = makeMusicLike(1, length, 0.001, 7);
+            juce::AudioBuffer<float> clicked(clean);
+            auto* x = clicked.getWritePointer(0);
+
+            juce::Random random(42);
+            std::vector<std::pair<int, int>> injected;
+            const int numClicks = 60;
+            const int spacing = (length - static_cast<int>(0.4 * testRate)) / numClicks;
+            for (int c = 0; c < numClicks; ++c)
+            {
+                const int start = static_cast<int>(0.2 * testRate) + c * spacing + random.nextInt(spacing / 2);
+                const int clickLength = 1 + random.nextInt(40);
+                const auto amplitude = 0.3f + 0.3f * random.nextFloat();
+                const auto sign = random.nextBool() ? 1.0f : -1.0f;
+                for (int i = 0; i < clickLength; ++i)
+                {
+                    const auto decay = std::exp(-3.0f * static_cast<float>(i) / static_cast<float>(clickLength));
+                    x[start + i] += sign * amplitude * decay * ((i % 2) == 0 ? 1.0f : -0.6f);
+                }
+                injected.emplace_back(start, start + clickLength);
+            }
+
+            RestorationSettings settings;
+            settings.declick.enabled = true;
+            settings.declick.strength = 0.6f;
+            juce::AudioBuffer<float> restored;
+            RestorationProcessor::Stats stats;
+            expect(render(settings, clicked, restored, 65536, false, &stats).wasOk());
+
+            int found = 0;
+            for (const auto& click : injected)
+            {
+                bool hit = false;
+                for (const auto& region : stats.clickRegions)
+                    if (region.first < click.second + 4 && click.first - 4 < region.second)
+                        hit = true;
+                if (hit)
+                    ++found;
+            }
+            logMessage("Clicks found: " + juce::String(found) + " of " + juce::String(numClicks) +
+                       ", regions repaired: " + juce::String(static_cast<int>(stats.clickRegions.size())));
+            expectGreaterOrEqual(found * 100, numClicks * 95);
+
+            const int start = static_cast<int>(0.1 * testRate);
+            const int span = length - 2 * start;
+            const auto signal = energyOf(clean, 0, start, span);
+            const auto before = toDb(signal / errorEnergy(clean, clicked, 0, start, span));
+            const auto after = toDb(signal / errorEnergy(clean, restored, 0, start, span));
+            logMessage("SNR before " + juce::String(before, 1) + " dB, after " + juce::String(after, 1) + " dB");
+            expectGreaterOrEqual(after - before, 15.0);
+        }
+
+        beginTest("Leaves a clean signal essentially untouched");
+        {
+            const int length = static_cast<int>(2.0 * testRate);
+            const auto clean = makeMusicLike(1, length, 0.001, 3);
+            RestorationSettings settings;
+            settings.declick.enabled = true;
+            juce::AudioBuffer<float> restored;
+            expect(render(settings, clean, restored).wasOk());
+            const auto signal = energyOf(clean, 0, 0, length);
+            expectGreaterThan(toDb(signal / std::max(1.0e-20, errorEnergy(clean, restored, 0, 0, length))), 50.0);
+        }
+    }
+};
+
+static DeclickerTests declickerTests;
+
+} // namespace gedit::dsp
