@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -31,6 +31,8 @@
 #include "UI/Settings/GeneralSettingsPage.h"
 #include "UI/Settings/ModelsSettingsPage.h"
 #include "UI/Theme.h"
+
+#include <utility>
 
 namespace gedit::app
 {
@@ -173,12 +175,9 @@ MainComponent::MainComponent()
     sections.setPanel(ui::Section::studio, *studioPanel);
     sections.setPanel(ui::Section::stems, stemsPanel);
     stemsPanel.onSeparate = [this](const ui::StemSeparationRequest& r) { separateStems(r); };
-    stemsPanel.onCancel = [this]
-    {
-        jobQueue.cancel(stemJob);
-        stemImporter.cancelAll();
-    };
+    stemsPanel.onCancel = [this] { cancelStemSeparation(); };
     updateStemsPanel();
+    setUpStemMenuActions();
 
     // The stems setup wizard covers the panel on first run, and whenever Separate is pressed for a
     // quality whose models aren't downloaded.
@@ -192,11 +191,19 @@ MainComponent::MainComponent()
         else
             stemsWizard.setInstallResult(core::Job::cancelledResult());
     };
-    stemsWizard.onDismissed = [this] { stemsPanel.setOverlay(nullptr); };
+    stemsWizard.onDismissed = [this]
+    {
+        pendingSeparation.reset();
+        stemsPanel.setOverlay(nullptr);
+    };
     stemsWizard.onFinished = [this]
     {
-        stemsPanel.setQuality(stemsWizard.getSelectedQuality());
+        const auto quality = stemsWizard.getSelectedQuality();
+        stemsPanel.setQuality(quality);
         stemsPanel.setOverlay(nullptr);
+        // A right-click separation was waiting for these models: start it now.
+        if (auto pending = std::exchange(pendingSeparation, std::nullopt); pending && areStemModelsInstalled(quality))
+            separateTrack(pending->trackId, quality, std::move(pending->stems));
     };
     if (!areStemModelsInstalled(ai::StemQuality::ultra) && !areStemModelsInstalled(ai::StemQuality::fast))
         showStemsWizard(ui::StemsSetupWizard::Step::welcome);
@@ -560,43 +567,138 @@ void MainComponent::installStemModels(ai::StemQuality quality)
 
 void MainComponent::separateStems(const ui::StemSeparationRequest& request)
 {
-    const auto& track = stemsPanel.getTrack();
-    if (!track || request.stems.empty() || stemsPanel.isBusy())
-        return;
+    if (const auto& track = stemsPanel.getTrack())
+        separateTrack(track->id, request.quality, request.stems);
+}
 
-    if (!areStemModelsInstalled(request.quality))
+bool MainComponent::separateTrack(const juce::Uuid& trackId, ai::StemQuality quality, std::vector<ai::Stem> stems)
+{
+    // The Stems panel's busy state covers both the separation and the adding of its stems.
+    if (stems.empty() || stemsPanel.isBusy())
+        return false;
+    const auto* track = edit.findTrack(trackId);
+    if (track == nullptr || track->clips.empty())
+        return false;
+    const auto* source = edit.findSource(track->clips.front().sourceId);
+    if (source == nullptr)
+        return false;
+
+    if (!areStemModelsInstalled(quality))
     {
-        showStemsWizard(ui::StemsSetupWizard::Step::quality, request.quality);
-        return;
+        // Show this track in the Stems section, with the wizard over it to download the models.
+        if (const auto& shown = stemsPanel.getTrack(); !shown || shown->id != trackId)
+            editorState.selectTrack(trackId);
+        showSection(ui::Section::stems);
+        showStemsWizard(ui::StemsSetupWizard::Step::quality, quality);
+        return false;
     }
-    stemTrack = track->id;
-    stemsPanel.setBusy(true);
-    stemsPanel.setStatus("Separating " + track->file.getFileName() + "...");
 
-    engine::StemSeparationRequest job{request.audioFile, request.quality, request.stems};
-    stemJob = jobQueue.add(
-        std::make_unique<engine::StemSeparationJob>(
-            std::move(job),
-            [safe = juce::Component::SafePointer<MainComponent>(this)](engine::StemSeparationResult result)
-            {
-                if (safe == nullptr)
-                    return;
-                safe->stemJob = 0;
-                if (result.result.failed())
-                {
-                    safe->stemsPanel.setBusy(false);
-                    if (!core::Job::isCancelledResult(result.result))
-                        safe->stemsPanel.setStatus(result.result.getErrorMessage(), true);
-                    else
-                        safe->stemsPanel.setStatus("Cancelled.");
-                    return;
-                }
-                std::vector<std::pair<juce::String, juce::File>> files;
-                for (const auto& stem : result.stems)
-                    files.emplace_back(ai::getStemName(stem.stem), stem.file);
-                safe->importStems(safe->stemTrack, std::move(files));
-            }),
-        {}, [this](double progress, const juce::String&) { stemsPanel.setProgress(static_cast<float>(progress)); });
+    const auto progressLabel = "Separating " + source->file.getFileName() + "...";
+    stemTrack = trackId;
+    stemsPanel.setBusy(true);
+    stemsPanel.setProgress(-1.0f);
+    stemsPanel.setStatus(progressLabel);
+    statusBar.setProgress(progressLabel, -1.0f);
+
+    engine::StemSeparationRequest job{source->file, quality, std::move(stems)};
+    const auto safe = juce::Component::SafePointer<MainComponent>(this);
+    stemJob = jobQueue.add(std::make_unique<engine::StemSeparationJob>(
+                               std::move(job),
+                               [safe](engine::StemSeparationResult result)
+                               {
+                                   if (safe == nullptr)
+                                       return;
+                                   safe->stemJob = 0;
+                                   if (result.result.failed())
+                                   {
+                                       safe->stemsPanel.setBusy(false);
+                                       safe->statusBar.clearProgress();
+                                       if (!core::Job::isCancelledResult(result.result))
+                                       {
+                                           safe->stemsPanel.setStatus(result.result.getErrorMessage(), true);
+                                           safe->statusBar.setMessage("Stem separation failed: " +
+                                                                      result.result.getErrorMessage());
+                                       }
+                                       else
+                                       {
+                                           safe->stemsPanel.setStatus("Cancelled.");
+                                           safe->statusBar.setMessage("Stem separation cancelled");
+                                       }
+                                       return;
+                                   }
+                                   std::vector<std::pair<juce::String, juce::File>> files;
+                                   for (const auto& stem : result.stems)
+                                       files.emplace_back(ai::getStemName(stem.stem), stem.file);
+                                   safe->importStems(safe->stemTrack, std::move(files));
+                               }),
+                           {},
+                           [safe, progressLabel](double progress, const juce::String&)
+                           {
+                               // Progress always arrives before completion, while stemJob is still set.
+                               if (safe == nullptr || safe->stemJob == 0)
+                                   return;
+                               safe->stemsPanel.setProgress(static_cast<float>(progress));
+                               safe->statusBar.setProgress(progressLabel, static_cast<float>(progress));
+                           });
+    return true;
+}
+
+void MainComponent::cancelStemSeparation()
+{
+    if (stemJob != 0)
+        jobQueue.cancel(stemJob);
+    stemImporter.cancelAll();
+}
+
+void MainComponent::setUpStemMenuActions()
+{
+    const auto safe = juce::Component::SafePointer<MainComponent>(this);
+    stemMenuActions.getBlockedReason = [safe]() -> juce::String
+    {
+        if (safe == nullptr)
+            return "unavailable";
+        if (safe->stemsPanel.isBusy())
+            return "a separation is already running";
+        if (safe->modelInstallJob != 0)
+            return "models are still downloading";
+        return {};
+    };
+    stemMenuActions.describePanelStems = [safe]() -> juce::String
+    {
+        juce::StringArray names;
+        if (safe != nullptr)
+            for (const auto stem : safe->stemsPanel.getRequest().stems)
+                names.add(ai::getStemName(stem));
+        return names.joinIntoString(", ");
+    };
+    stemMenuActions.describePanelQuality = [safe]() -> juce::String
+    {
+        if (safe == nullptr)
+            return {};
+        return safe->stemsPanel.getRequest().quality == ai::StemQuality::fast ? "Fast" : "Ultra";
+    };
+    stemMenuActions.separate = [safe](const juce::Uuid& trackId, std::vector<ai::Stem> stems)
+    {
+        if (safe == nullptr)
+            return;
+        // The quality (and, for the default item, the stems) set in the Stems panel.
+        const auto request = safe->stemsPanel.getRequest();
+        if (stems.empty())
+            stems = request.stems;
+        if (stems.empty())
+            return;
+        // Without the models this shows the setup wizard; the separation then waits for it to finish.
+        PendingSeparation pending{trackId, stems};
+        if (!safe->separateTrack(trackId, request.quality, std::move(stems)) &&
+            safe->stemsPanel.getOverlay() == &safe->stemsWizard)
+            safe->pendingSeparation = std::move(pending);
+    };
+    stemMenuActions.cancel = [safe]
+    {
+        if (safe != nullptr)
+            safe->cancelStemSeparation();
+    };
+    arrangement.setStemMenuActions(&stemMenuActions);
 }
 
 void MainComponent::importStems(const juce::Uuid& trackId, std::vector<std::pair<juce::String, juce::File>> stemFiles)
@@ -605,6 +707,7 @@ void MainComponent::importStems(const juce::Uuid& trackId, std::vector<std::pair
     if (track == nullptr || stemFiles.empty())
     {
         stemsPanel.setBusy(false);
+        statusBar.clearProgress();
         return;
     }
     engine.stopPreview();
@@ -616,15 +719,16 @@ void MainComponent::importStems(const juce::Uuid& trackId, std::vector<std::pair
     stemsPanel.setBusy(true);
     stemsPanel.setProgress(-1.0f);
     stemsPanel.setStatus("Adding stems to the arrangement...");
-    statusBar.setMessage("Adding stems below " + track->name + "...");
+    statusBar.setProgress("Adding stems below " + track->name + "...", -1.0f);
     stemImporter.importStems(trackId, std::move(stems),
-                             [this](const engine::StemImporter::Outcome& outcome)
+                             [this, trackName = track->name](const engine::StemImporter::Outcome& outcome)
                              {
                                  stemsPanel.setBusy(false);
+                                 statusBar.clearProgress();
                                  if (outcome.cancelled)
                                  {
                                      stemsPanel.setStatus("Cancelled.");
-                                     statusBar.setMessage({});
+                                     statusBar.setMessage("Stem separation cancelled");
                                      return;
                                  }
                                  if (!outcome.errors.isEmpty())
@@ -635,9 +739,9 @@ void MainComponent::importStems(const juce::Uuid& trackId, std::vector<std::pair
                                  else
                                  {
                                      const auto added = juce::String(static_cast<int>(outcome.tracks.size()));
-                                     stemsPanel.setStatus("Added " + added +
-                                                          (outcome.tracks.size() == 1 ? " stem." : " stems."));
-                                     statusBar.setMessage({});
+                                     const auto what = added + (outcome.tracks.size() == 1 ? " stem" : " stems");
+                                     stemsPanel.setStatus("Added " + what + ".");
+                                     statusBar.setMessage("Added " + what + " below " + trackName);
                                  }
                              });
 }

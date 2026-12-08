@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -53,6 +53,7 @@ enum MenuIds
     menuFadeOutLinear,
     menuFadeOutEqualPower,
     menuRemoveFades,
+    menuStemsFirst = 50, // to menuStemsFirst + 3 (addStemMenuItems)
     menuColourBase = 100
 };
 } // namespace
@@ -731,12 +732,14 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
         {
             const auto trackId = trackIdAt(hit.track);
             juce::Component::SafePointer<ClipLane> safe(this);
-            showTrackMenu(edit, editorState, trackId, *this,
-                          [safe, trackId]
-                          {
-                              if (safe != nullptr && safe->onRenameTrack)
-                                  safe->onRenameTrack(trackId);
-                          });
+            showTrackMenu(
+                edit, editorState, trackId, *this,
+                [safe, trackId]
+                {
+                    if (safe != nullptr && safe->onRenameTrack)
+                        safe->onRenameTrack(trackId);
+                },
+                stemActions);
         }
         else if (onDropAreaMenu)
         {
@@ -1118,13 +1121,26 @@ void ClipLane::showClipMenu(const model::Clip& clip, double beat)
     m.addSubMenu("Fade Out Curve", curveMenu(clip.fadeOut, menuFadeOutLinear, menuFadeOutEqualPower));
     m.addItem(menuRemoveFades, "Remove Fades", clip.fadeIn.isActive() || clip.fadeOut.isActive());
 
+    // Separating stems works on the clip's whole track (the stems line up with all its clips).
+    const auto* track = edit.findTrackOfClip(id);
+    const auto trackId = track != nullptr ? track->id : juce::Uuid::null();
+    if (track != nullptr && stemActions != nullptr)
+    {
+        m.addSeparator();
+        addStemMenuItems(m, *stemActions, *track, menuStemsFirst);
+    }
+
     juce::Component::SafePointer<ClipLane> safe(this);
     m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(),
-                    [safe, id, beat](int result)
+                    [safe, id, beat, trackId](int result)
                     {
                         if (safe == nullptr || result == 0)
                             return;
                         auto& self = *safe;
+
+                        if (self.stemActions != nullptr && self.edit.findTrack(trackId) != nullptr &&
+                            handleStemMenuResult(*self.stemActions, trackId, result, menuStemsFirst))
+                            return;
 
                         if (result >= menuColourBase)
                         {

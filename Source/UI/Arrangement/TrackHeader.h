@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -58,6 +58,8 @@ public:
     void updateMeter(const engine::AudioEngine& engine) { mix.updateMeter(engine); }
     /** Start editing the name. */
     void startRename() { name.showEditor(); }
+    /** Offer "Separate Stems" in the right-click menu (nullptr: don't). Not owned; must outlive the header. */
+    void setStemMenuActions(const StemMenuActions* actions) noexcept { stemActions = actions; }
 
     /** While dragging the header: the pointer's y in the parent. */
     std::function<void(int parentY)> onReorderDrag;
@@ -82,6 +84,7 @@ private:
     juce::Colour colour;
     bool selected = false;
     bool reordering = false;
+    const StemMenuActions* stemActions = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(TrackHeader)
 };

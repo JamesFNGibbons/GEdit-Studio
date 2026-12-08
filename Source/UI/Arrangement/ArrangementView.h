@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -93,6 +93,10 @@ public:
     void setTrackHeight(const juce::Uuid& trackId, int heightOrZeroForDefault);
     /** Fit the tracks into the view: a single track fills it, several share it evenly. */
     void fitTrackHeights();
+
+    /** Offer "Separate Stems" in the track header, track and clip right-click menus (nullptr: don't).
+        Not owned; must outlive the view. */
+    void setStemMenuActions(const StemMenuActions* actions);
 
     /** Audio files dropped from the browser or the OS: where the first new track goes (track index),
         the empty track it was dropped onto (which the first file should fill instead) if any, and the
@@ -184,6 +188,7 @@ private:
     class HeaderColumn;
     std::unique_ptr<HeaderColumn> headerColumn;
     std::vector<std::unique_ptr<TrackHeader>> headers; ///< one per track, in track order
+    const StemMenuActions* stemActions = nullptr;      ///< given to the lane and every header
 
     /** Drag handle on a track's bottom edge (Ableton: drag to resize, double-click to reset). */
     class TrackResizer;
