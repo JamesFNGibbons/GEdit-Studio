@@ -25,6 +25,7 @@
 #include <juce_core/juce_core.h>
 
 #include <functional>
+#include <memory>
 
 namespace gedit::io
 {
@@ -58,6 +59,37 @@ public:
 
 private:
     AtomicFileWriter() = delete;
+};
+
+/** AtomicFileWriter::write for a file produced piece by piece over a long job (stems written while a
+    track is separated), so its contents never need to be in memory at once. The same guarantees:
+    everything goes into a temporary file next to the target, and only commit() replaces the target,
+    in one rename. If the object is destroyed (or open() is called again) without a successful
+    commit(), the temporary file is deleted and the target is left untouched.
+
+    One thread at a time; any thread except the audio thread. */
+class AtomicOutputFile
+{
+public:
+    AtomicOutputFile() = default;
+    ~AtomicOutputFile();
+
+    /** Starts writing `target` (its parent folder is created if needed). Fails with a message a user
+        can understand if the name isn't valid or the temporary file can't be created. */
+    juce::Result open(const juce::File& target);
+
+    /** The stream to write to, or nullptr when not open. Valid until commit() or destruction. */
+    juce::OutputStream* getStream() noexcept { return stream.get(); }
+
+    /** Flushes and closes the stream, checks it, and replaces the target with what was written. */
+    juce::Result commit();
+
+private:
+    juce::File target;
+    std::unique_ptr<juce::TemporaryFile> temp;
+    std::unique_ptr<juce::FileOutputStream> stream;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AtomicOutputFile)
 };
 
 } // namespace gedit::io

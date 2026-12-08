@@ -83,21 +83,60 @@ int ChunkedRunner::getNumChunks(int length) const noexcept
 juce::Result ChunkedRunner::run(const juce::AudioBuffer<float>& input, const ProcessChunk& process,
                                 std::vector<juce::AudioBuffer<float>>& stems, core::JobContext& context)
 {
-    const auto chunkLength = settings.chunkLength;
-    const auto numStems = settings.numStems;
     const auto numChannels = input.getNumChannels();
     const auto length = input.getNumSamples();
 
-    if (chunkLength <= 0 || numStems <= 0 || settings.numOverlap <= 0 || settings.numOverlap > chunkLength ||
-        numChannels <= 0 || !process)
+    if (settings.chunkLength <= 0 || settings.numStems <= 0 || settings.numOverlap <= 0 ||
+        settings.numOverlap > settings.chunkLength || numChannels <= 0 || !process)
         return juce::Result::fail("The separation model's chunk settings are invalid.");
 
-    stems.resize(static_cast<size_t>(numStems));
+    stems.resize(static_cast<size_t>(settings.numStems));
     for (auto& stem : stems)
     {
         stem.setSize(numChannels, length, false, false, true);
         stem.clear();
     }
+
+    int readPosition = 0, writePosition = 0;
+    const auto readInput = [&input, &readPosition, length](juce::AudioBuffer<float>& dest, int destStart, int count)
+    {
+        const auto available = juce::jlimit(0, count, length - readPosition);
+        for (int ch = 0; ch < dest.getNumChannels(); ++ch)
+        {
+            if (available > 0)
+                dest.copyFrom(ch, destStart, input, ch, readPosition, available);
+            if (available < count)
+                dest.clear(ch, destStart + available, count - available);
+        }
+        readPosition += available;
+        return juce::Result::ok();
+    };
+    const auto writeOutput = [&stems, &writePosition, length](const std::vector<juce::AudioBuffer<float>>& finished,
+                                                              int startSample, int count)
+    {
+        if (count > length - writePosition || finished.size() != stems.size())
+            return juce::Result::fail("The chunked run produced the wrong amount of audio.");
+        for (size_t s = 0; s < stems.size(); ++s)
+            for (int ch = 0; ch < stems[s].getNumChannels(); ++ch)
+                stems[s].copyFrom(ch, writePosition, finished[s], ch, startSample, count);
+        writePosition += count;
+        return juce::Result::ok();
+    };
+
+    return runStream(numChannels, length, readInput, process, writeOutput, context);
+}
+
+juce::Result ChunkedRunner::runStream(int numChannels, int length, const ReadInput& readInput,
+                                      const ProcessChunk& process, const WriteStems& writeOutput,
+                                      core::JobContext& context)
+{
+    const auto chunkLength = settings.chunkLength;
+    const auto numStems = settings.numStems;
+
+    if (chunkLength <= 0 || numStems <= 0 || settings.numOverlap <= 0 || settings.numOverlap > chunkLength ||
+        numChannels <= 0 || length < 0 || !process || !readInput || !writeOutput)
+        return juce::Result::fail("The separation model's chunk settings are invalid.");
+
     if (length == 0)
     {
         context.setProgress(1.0);
@@ -110,27 +149,18 @@ juce::Result ChunkedRunner::run(const juce::AudioBuffer<float>& input, const Pro
         stem.setSize(numChannels, chunkLength, false, false, true);
     chunkWindow.resize(static_cast<size_t>(chunkLength));
     weights.assign(static_cast<size_t>(chunkLength), 0.0);
+    sums.resize(static_cast<size_t>(numStems));
+    for (auto& sum : sums)
+    {
+        sum.setSize(numChannels, chunkLength, false, false, true);
+        sum.clear();
+    }
+    history.setSize(numChannels, chunkLength + 1, false, false, true);
+    int historyStart = 0, historyCount = 0; // input samples held in `history`
 
     const auto pad = getPadding(length);
     const auto paddedLength = length + 2 * pad;
     const auto numChunks = getNumChunks(length);
-
-    // Divides the finished output samples at padded positions [from, to) by their window sums;
-    // `weights` holds the sums for positions from chunkStart on.
-    const auto normalise = [&](int chunkStart, int from, int to)
-    {
-        for (int p = from; p < to; ++p)
-        {
-            const auto out = p - pad;
-            if (out < 0 || out >= length)
-                continue;
-            const auto weight = weights[static_cast<size_t>(p - chunkStart)];
-            const auto scale = weight > minWeight ? static_cast<float>(1.0 / weight) : 0.0f;
-            for (auto& stem : stems)
-                for (int ch = 0; ch < numChannels; ++ch)
-                    stem.getWritePointer(ch)[out] *= scale;
-        }
-    };
 
     for (int index = 0; index < numChunks; ++index)
     {
@@ -140,14 +170,48 @@ juce::Result ChunkedRunner::run(const juce::AudioBuffer<float>& input, const Pro
         const auto start = index * step;
         const auto segment = juce::jmin(chunkLength, paddedLength - start); // real (or border) samples
 
+        // The input this chunk reads: from start - pad on, or from the samples the end padding
+        // reflects (length - 1 - pad on); up to its last real sample, or the samples the start
+        // padding reflects (up to pad). Drop what no chunk reads any more and read what is new.
+        {
+            const auto keepFrom = juce::jmax(0, juce::jmin(start - pad, length - 1 - pad));
+            const auto needEnd = juce::jmin(length, juce::jmax(start - pad + segment, pad + 1));
+
+            const auto drop = juce::jlimit(0, historyCount, keepFrom - historyStart);
+            if (drop > 0)
+            {
+                for (int ch = 0; ch < numChannels; ++ch)
+                {
+                    auto* data = history.getWritePointer(ch);
+                    std::copy(data + drop, data + historyCount, data);
+                }
+                historyStart += drop;
+                historyCount -= drop;
+            }
+
+            const auto count = needEnd - (historyStart + historyCount);
+            if (count > 0)
+            {
+                if (history.getNumSamples() < historyCount + count)
+                    history.setSize(numChannels, historyCount + count, true, false, true);
+                if (const auto loaded = readInput(history, historyCount, count); loaded.failed())
+                    return loaded;
+                historyCount += count;
+            }
+        }
+
         // The chunk: the padded signal read on the fly, completed past its end like MSST does.
         const auto reflectTail = segment > chunkLength / 2;
         for (int ch = 0; ch < numChannels; ++ch)
         {
-            const auto* in = input.getReadPointer(ch);
+            const auto* in = history.getReadPointer(ch);
             auto* dest = chunk.getWritePointer(ch);
             for (int j = 0; j < segment; ++j)
-                dest[j] = in[dsp::reflectIndex(start + j - pad, length)];
+            {
+                const auto at = dsp::reflectIndex(start + j - pad, length) - historyStart;
+                jassert(at >= 0 && at < historyCount);
+                dest[j] = in[at];
+            }
             for (int j = segment; j < chunkLength; ++j)
                 dest[j] = reflectTail ? dest[dsp::reflectIndex(j, segment)] : 0.0f;
         }
@@ -170,30 +234,50 @@ juce::Result ChunkedRunner::run(const juce::AudioBuffer<float>& input, const Pro
         if (isLast)
             std::fill(chunkWindow.begin() + chunkLength / 2, chunkWindow.end(), 1.0f);
 
-        // Overlap-add the part of the chunk that lands in the output.
+        // Overlap-add the part of the chunk that lands in the output. `sums` and `weights` hold
+        // padded positions [start, start + chunkLength).
         const auto from = juce::jmax(0, pad - start);
         const auto to = juce::jmin(segment, pad + length - start);
         for (int s = 0; s < numStems; ++s)
             for (int ch = 0; ch < numChannels; ++ch)
             {
                 const auto* source = chunkStems[static_cast<size_t>(s)].getReadPointer(ch);
-                auto* dest = stems[static_cast<size_t>(s)].getWritePointer(ch);
+                auto* dest = sums[static_cast<size_t>(s)].getWritePointer(ch);
                 for (int j = from; j < to; ++j)
-                    dest[start - pad + j] += source[j] * chunkWindow[static_cast<size_t>(j)];
+                    dest[j] += source[j] * chunkWindow[static_cast<size_t>(j)];
             }
         for (int j = 0; j < segment; ++j)
             weights[static_cast<size_t>(j)] += chunkWindow[static_cast<size_t>(j)];
 
-        if (index == numChunks - 1)
+        // No later chunk reaches before start + step (after the last one, nothing is left): divide
+        // those samples by their window sums and hand them on.
+        const auto isFinal = index == numChunks - 1;
+        const auto emitTo = juce::jmin(isFinal ? segment : step, pad + length - start);
+        if (emitTo > from)
         {
-            normalise(start, start, start + segment); // everything left is complete
+            for (int j = from; j < emitTo; ++j)
+            {
+                const auto weight = weights[static_cast<size_t>(j)];
+                const auto scale = weight > minWeight ? static_cast<float>(1.0 / weight) : 0.0f;
+                for (auto& sum : sums)
+                    for (int ch = 0; ch < numChannels; ++ch)
+                        sum.getWritePointer(ch)[j] *= scale;
+            }
+            if (const auto written = writeOutput(sums, from, emitTo - from); written.failed())
+                return written;
         }
-        else
+
+        if (!isFinal)
         {
-            // No later chunk reaches before start + step: those samples are final.
-            normalise(start, start, start + step);
             std::copy(weights.begin() + step, weights.end(), weights.begin());
             std::fill(weights.end() - step, weights.end(), 0.0);
+            for (auto& sum : sums)
+                for (int ch = 0; ch < numChannels; ++ch)
+                {
+                    auto* data = sum.getWritePointer(ch);
+                    std::copy(data + step, data + chunkLength, data);
+                    std::fill(data + chunkLength - step, data + chunkLength, 0.0f);
+                }
         }
 
         context.setProgress(static_cast<double>(index + 1) / static_cast<double>(numChunks));

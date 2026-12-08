@@ -49,8 +49,8 @@ namespace gedit::ai
       it so the set sums exactly to the mix: {vocals, instrumental} into the instrumental, and
       {vocals, drums, bass, other} (plus guitar and piano if present) into other.
 
-    Passes run one at a time and are accumulated straight into the output buffers; the only extra
-    audio held is one transformed copy of the mix and the current member's own output. Cancel is
+    Passes run one at a time and stream straight into the accumulated stems (see separateStream());
+    beyond the mix and those, only the current member's window is held. Cancel is
     passed to every member and checked between passes; progress is split evenly across the passes.
 
     All members must run at the same sample rate, on a two-channel mix. Worker thread, one separate()
@@ -78,13 +78,24 @@ public:
     double getSampleRate() const override;
     std::vector<Stem> getStems() const override { return outputs; }
     juce::String getProviderDescription() const override;
+    /** separateStream() over a buffer. On failure `stems` is empty. */
     juce::Result separate(const juce::AudioBuffer<float>& mix, std::vector<juce::AudioBuffer<float>>& stems,
                           const std::atomic<bool>* cancel, const Progress& progress) override;
+
+    /** Every pass needs the whole mix, so it is read once and held, with one buffer per accumulated
+        stem; the members stream their passes (separateStream) straight into those sums, and the
+        results go out in blocks. So it holds the mix and the accumulated stems at the model's rate,
+        not every pass's output or a transformed copy of the mix. */
+    juce::Result separateStream(int length, const MixReader& readMix, const StemWriter& writeStems,
+                                const std::atomic<bool>* cancel, const Progress& progress) override;
 
     /** The number of member separate() calls one run makes (3 for a member with TTA, else 1). */
     int getNumPasses() const;
 
 private:
+    /** Fails if there are no members, a member slot is empty or the members' rates differ. */
+    juce::Result checkMembers() const;
+
     /** True if some member produces `stem` with a positive weight. */
     bool isProduced(Stem stem) const;
 

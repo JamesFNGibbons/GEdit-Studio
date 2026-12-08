@@ -91,7 +91,8 @@ private:
     rest of the mix (mix minus the primary), so the two always sum exactly to the input.
 
     The audio is processed in overlapping chunks of hop * (dimT - 1) samples, Hann-crossfaded, exactly
-    as python-audio-separator's MDX separator does: each chunk is turned into a [1, 4, dimF, dimT]
+    as python-audio-separator's MDX separator does (streamed: only one chunk of the mix and the
+    output is held at a time, see separateStream()): each chunk is turned into a [1, 4, dimF, dimT]
     spectrogram (left real, left imag, right real, right imag), the lowest three bins zeroed, run
     through the network, inverted and scaled by `compensate`.
 
@@ -115,8 +116,14 @@ public:
     double getSampleRate() const override { return 44100.0; }
     std::vector<Stem> getStems() const override;
     juce::String getProviderDescription() const override { return provider; }
+    /** separateStream() over a buffer. */
     juce::Result separate(const juce::AudioBuffer<float>& mix, std::vector<juce::AudioBuffer<float>>& stems,
                           const std::atomic<bool>* cancel, const Progress& progress) override;
+
+    /** Streams: besides the network's tensors it keeps one chunk (hop * (dimT - 1) samples) of the
+        mix, of the overlap-added output and of its window sums, and one step of finished stems. */
+    juce::Result separateStream(int length, const MixReader& readMix, const StemWriter& writeStems,
+                                const std::atomic<bool>* cancel, const Progress& progress) override;
 
 private:
     MdxParameters params;

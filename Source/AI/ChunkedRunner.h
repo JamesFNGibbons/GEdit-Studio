@@ -78,11 +78,13 @@ struct ChunkSettings
        sample. Weighting by the window sum makes the join exact for any window: where the model is
        the identity, so is the chunked run.
 
-    Memory: besides the output stems (numStems x channels x length floats, which the caller needs
-    anyway: about 1.3 GB for 6 stereo stems of a 10-minute track at 44.1 kHz), the runner keeps one
-    input chunk, one set of chunk outputs and a chunkLength window-sum buffer, all reused from chunk
-    to chunk and run to run. Window sums are normalised as soon as each region is complete, so no
-    full-length weight buffer or padded copy is ever made.
+    Memory: runStream() keeps one input chunk, a window of the input (about chunkLength samples),
+    one set of chunk outputs, one chunk of overlap-added output per stem and a chunkLength
+    window-sum buffer, all reused from chunk to chunk and run to run. Each stretch of output is
+    normalised and handed on as soon as no later chunk reaches it, so nothing full-length is held
+    (issue #102). run() is runStream() over buffers, so it also holds the input and the output
+    stems (numStems x channels x length floats: about 1.3 GB for 6 stereo stems of a 10-minute
+    track at 44.1 kHz).
 
     Progress (0..1, rising after each chunk) and cancellation go through core::JobContext.
 
@@ -120,6 +122,24 @@ public:
     juce::Result run(const juce::AudioBuffer<float>& input, const ProcessChunk& process,
                      std::vector<juce::AudioBuffer<float>>& stems, core::JobContext& context);
 
+    /** Supplies the input for runStream(), in order: fills `numSamples` samples of `dest` (which has
+        the run's channel count) from `destStart` with the next part of the input. Return a failed
+        Result to stop the run. */
+    using ReadInput = std::function<juce::Result(juce::AudioBuffer<float>& dest, int destStart, int numSamples)>;
+
+    /** Takes finished output from runStream(), in order: the next `numSamples` samples of every
+        stem, at `startSample` of the matching buffer in `stems` (owned by the runner, valid during
+        the call). Return a failed Result to stop the run. */
+    using WriteStems = std::function<juce::Result(const std::vector<juce::AudioBuffer<float>>& stems, int startSample,
+                                                  int numSamples)>;
+
+    /** run() for an input too long to hold: `length` samples of `numChannels` channels are pulled
+        through `readInput` (each once, in order) and every stem goes out through `writeOutput` as soon as it is
+        final, exactly `length` samples of each in all. The results are bit-identical to run()'s.
+        Progress, cancellation and failures as run(). Worker thread. */
+    juce::Result runStream(int numChannels, int length, const ReadInput& readInput, const ProcessChunk& process,
+                           const WriteStems& writeOutput, core::JobContext& context);
+
 private:
     ChunkSettings settings;
     int step = 1;
@@ -130,6 +150,8 @@ private:
     std::vector<juce::AudioBuffer<float>> chunkStems;
     std::vector<float> chunkWindow;
     std::vector<double> weights; // window sums for padded positions [chunkStart, chunkStart + chunkLength)
+    std::vector<juce::AudioBuffer<float>> sums; // overlap-added output, positions as `weights`
+    juce::AudioBuffer<float> history;           // input samples [historyStart, historyStart + historyCount)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChunkedRunner)
 };

@@ -289,26 +289,65 @@ juce::Result RoFormerSeparator::separate(const juce::AudioBuffer<float>& mix,
                                          std::vector<juce::AudioBuffer<float>>& stems, const std::atomic<bool>* cancel,
                                          const Progress& progress)
 {
-    const auto isCancelled = [cancel] { return cancel != nullptr && cancel->load(); };
-
     if (const auto valid = params.validate(); valid.failed())
         return valid;
     if (mix.getNumChannels() != params.numChannels)
         return juce::Result::fail("Stem separation needs a stereo mix.");
+
+    const int numChannels = mix.getNumChannels();
+    const int numSamples = mix.getNumSamples();
+    stems.assign(getStems().size(), juce::AudioBuffer<float>(numChannels, numSamples));
+
+    int readPosition = 0, writePosition = 0;
+    const auto readMix = [&mix, &readPosition, numSamples](juce::AudioBuffer<float>& dest, int destStart, int count)
+    {
+        const auto available = juce::jlimit(0, count, numSamples - readPosition);
+        for (int c = 0; c < dest.getNumChannels(); ++c)
+        {
+            if (available > 0)
+                dest.copyFrom(c, destStart, mix, c, readPosition, available);
+            if (available < count)
+                dest.clear(c, destStart + available, count - available);
+        }
+        readPosition += available;
+        return juce::Result::ok();
+    };
+    const auto writeStems =
+        [&stems, &writePosition, numSamples](const std::vector<juce::AudioBuffer<float>>& blocks, int start, int count)
+    {
+        if (count > numSamples - writePosition || blocks.size() != stems.size())
+            return juce::Result::fail("The separation produced the wrong amount of audio.");
+        for (size_t s = 0; s < stems.size(); ++s)
+            for (int c = 0; c < stems[s].getNumChannels(); ++c)
+                stems[s].copyFrom(c, writePosition, blocks[s], c, start, count);
+        writePosition += count;
+        return juce::Result::ok();
+    };
+
+    return separateStream(numSamples, readMix, writeStems, cancel, progress);
+}
+
+juce::Result RoFormerSeparator::separateStream(int numSamples, const MixReader& readMix, const StemWriter& writeStems,
+                                               const std::atomic<bool>* cancel, const Progress& progress)
+{
+    const auto isCancelled = [cancel] { return cancel != nullptr && cancel->load(); };
+
+    if (const auto valid = params.validate(); valid.failed())
+        return valid;
+    if (params.numChannels != 2)
+        return juce::Result::fail("Stem separation needs a stereo mix.");
     if (!network)
         return juce::Result::fail("The separation model isn't loaded.");
+    if (numSamples < 0 || !readMix || !writeStems)
+        return juce::Result::fail("The separation was set up wrongly.");
 
     const int numChannels = params.numChannels;
-    const int numSamples = mix.getNumSamples();
     const int numBins = params.getNumBins();
     const int numFrames = params.getNumFrames();
     const auto numStems = static_cast<size_t>(params.numStems);
 
     if (numSamples == 0)
-    {
-        stems.assign(getStems().size(), juce::AudioBuffer<float>(numChannels, 0));
         return juce::Result::ok();
-    }
 
     dsp::Stft stft(params.fftSize, params.hopSize);
     dsp::Istft istft(params.fftSize, params.hopSize);
@@ -361,6 +400,55 @@ juce::Result RoFormerSeparator::separate(const juce::AudioBuffer<float>& mix,
         return juce::Result::ok();
     };
 
+    // The complement stem (mix - stem 0) needs the mix for the samples being written: keep what has
+    // been read and not yet written (at most about a chunk).
+    juce::AudioBuffer<float> pending(numChannels, 0);
+    int pendingCount = 0, written = 0;
+    std::vector<juce::AudioBuffer<float>> outputs;
+
+    const auto read = [&](juce::AudioBuffer<float>& dest, int destStart, int count) -> juce::Result
+    {
+        if (const auto loaded = readMix(dest, destStart, count); loaded.failed() || !params.outputComplement)
+            return loaded;
+        if (pending.getNumSamples() < pendingCount + count)
+            pending.setSize(numChannels, pendingCount + count, true, false, true);
+        for (int c = 0; c < numChannels; ++c)
+            pending.copyFrom(c, pendingCount, dest, c, destStart, count);
+        pendingCount += count;
+        return juce::Result::ok();
+    };
+
+    const auto write = [&](const std::vector<juce::AudioBuffer<float>>& stems, int start, int count) -> juce::Result
+    {
+        if (!params.outputComplement)
+            return writeStems(stems, start, count);
+        if (count > pendingCount || stems.empty())
+            return juce::Result::fail("The separation got ahead of its input.");
+
+        outputs.resize(numStems + 1);
+        for (auto& output : outputs)
+            if (output.getNumChannels() != numChannels || output.getNumSamples() < count)
+                output.setSize(numChannels, count, false, false, true);
+        for (size_t s = 0; s < numStems; ++s)
+            for (int c = 0; c < numChannels; ++c)
+                outputs[s].copyFrom(c, 0, stems[s], c, start, count);
+        for (int c = 0; c < numChannels; ++c)
+        {
+            const auto* in = pending.getReadPointer(c);
+            const auto* first = stems.front().getReadPointer(c, start);
+            auto* out = outputs[numStems].getWritePointer(c);
+            for (int i = 0; i < count; ++i)
+                out[i] = in[i] - first[i];
+
+            // Forget the mix just used.
+            auto* held = pending.getWritePointer(c);
+            std::copy(held + count, held + pendingCount, held);
+        }
+        pendingCount -= count;
+        written += count;
+        return writeStems(outputs, 0, count);
+    };
+
     ChunkSettings settings;
     settings.chunkLength = params.segmentSamples;
     settings.numOverlap = params.numOverlap;
@@ -377,23 +465,10 @@ juce::Result RoFormerSeparator::separate(const juce::AudioBuffer<float>& mix,
     contextPointer = &context;
 
     ChunkedRunner runner(settings);
-    if (const auto ran = runner.run(mix, process, stems, context); ran.failed())
+    if (const auto ran = runner.runStream(numChannels, numSamples, read, process, write, context); ran.failed())
         return isCancelled() ? core::Job::cancelledResult() : ran;
-
-    if (params.outputComplement)
-    {
-        stems.emplace_back(numChannels, numSamples);
-        auto& complement = stems.back();
-        const auto& primary = stems.front();
-        for (int c = 0; c < numChannels; ++c)
-        {
-            const auto* in = mix.getReadPointer(c);
-            const auto* first = primary.getReadPointer(c);
-            auto* out = complement.getWritePointer(c);
-            for (int i = 0; i < numSamples; ++i)
-                out[i] = in[i] - first[i];
-        }
-    }
+    if (params.outputComplement && written != numSamples)
+        return juce::Result::fail("The separation model returned audio of the wrong length.");
 
     if (progress)
         progress(1.0);
