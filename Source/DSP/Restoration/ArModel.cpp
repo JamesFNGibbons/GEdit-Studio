@@ -406,14 +406,32 @@ bool ArModel::repairGap(float* x, int numSamples, int gapStart, int gapEnd, int 
     const int before = std::min(context, gapStart);
     const int after = std::min(context, numSamples - gapEnd);
 
+    // The model is fitted by least squares (covariance method) on the unwindowed context, skipping
+    // every prediction equation that touches the gap. The windowed autocorrelation method smears
+    // closely spaced partials together over a short context (a Hann main lobe over 512 samples is
+    // +-170 Hz at 44.1 kHz), and a model that cannot resolve them fills the gap at only ~10 dB SNR.
+    const int fitStart = gapStart - before;
+    const int fitLength = before + length + after;
+    std::vector<double> fitData(toSize(fitLength));
+    std::vector<unsigned char> fitExclude(toSize(fitLength), 0);
+    for (int i = 0; i < fitLength; ++i)
+    {
+        fitData[toSize(i)] = static_cast<double>(x[fitStart + i]);
+        if (i >= before && i < before + length)
+            fitExclude[toSize(i)] = 1;
+    }
+
     // Try the requested order, then lower ones if the system proves numerically unsolvable.
     for (int p = maxOrder; p >= 2; p /= 2)
     {
         std::vector<double> r(toSize(p + 1), 0.0), a(toSize(p), 0.0);
-        accumulateAutocorrelation(x + gapStart - before, before, p, r.data());
-        accumulateAutocorrelation(x + gapEnd, after, p, r.data());
-        if (!levinson(r.data(), p, a.data()))
-            return fallBack(); // silent surroundings
+        if (!fitCovariance(fitData.data(), fitLength, fitExclude.data(), p, a.data()))
+        {
+            accumulateAutocorrelation(x + gapStart - before, before, p, r.data());
+            accumulateAutocorrelation(x + gapEnd, after, p, r.data());
+            if (!levinson(r.data(), p, a.data()))
+                return fallBack(); // silent surroundings
+        }
 
         const int windowStart = gapStart - p;
         const int windowLength = length + 2 * p;

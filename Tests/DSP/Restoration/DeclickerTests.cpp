@@ -155,6 +155,21 @@ public:
                 logMessage("Click samples outside every region: " + juce::String(missedSamples) + ", error before " +
                            juce::String(missedBefore, 5) + ", after " + juce::String(missedAfter, 5));
 
+                // Theoretical floor: the broadband noise in the repaired samples, which no
+                // interpolator can recreate (the tones alone are predictable).
+                const auto tonesOnly = makeMusicLike(1, length, 0.0, 7);
+                const auto* tones = tonesOnly.getReadPointer(0);
+                double noiseFloor = 0.0;
+                for (int i = 0; i < length; ++i)
+                    if (repairedMask[static_cast<size_t>(i)] != 0)
+                    {
+                        const auto noise = static_cast<double>(c[i]) - static_cast<double>(tones[i]);
+                        noiseFloor += noise * noise;
+                    }
+                logMessage("Noise energy in the repaired samples (floor): " + juce::String(noiseFloor, 6) +
+                           "; error after is " + juce::String(toDb(insideAfter / std::max(1.0e-20, noiseFloor)), 1) +
+                           " dB above it");
+
                 for (size_t k = 0; k < 3 && k < injected.size(); ++k)
                 {
                     const auto& click = injected[k];
