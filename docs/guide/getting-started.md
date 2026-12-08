@@ -45,6 +45,8 @@ remembered.
   channels, sample rate and buffer size. **Test** plays a short tone. The line at the top shows the device in use
   and its latency. If you hear clicks or dropouts, raise the buffer size. If the saved device isn't connected
   next time, the app uses the default output.
+- **Models**: the stem separation models, the space they use, GPU acceleration, and the setup wizard. See
+  [Stems](stems.md#managing-the-models).
 
 ## A tour of the window
 
@@ -57,7 +59,7 @@ remembered.
 - **Q** (quantise) and the grid size next to it, and **XF** (crossfade drops)
 - The position display in bars.beats.sixteenths, and play, stop and loop
 - Loop start and length
-- The section switcher, the follow button, a CPU meter and the output level meter
+- The section switcher, the follow button, a CPU meter, the output level meter and the master's loudness (integrated LUFS and true peak)
 
 **Browser** (left). Places, a folder tree and a search field (⌘F). Double-click a file to load it, or drag it onto
 the arrangement. Turn on the headphones button to hear files as you select them. Press Space or Esc to stop a
@@ -70,11 +72,18 @@ check at a glance that your edit stays in time. Show or hide it with ⌘⌥O.
 **Arrangement** (middle). A bar ruler with the loop brace, then your tracks with their clips and waveforms. Each
 track has a header on the right with its name, colour, activator (mute), solo, volume, pan and meter.
 
-**Clip detail** (bottom). The selected clip's name, colour and gain, its source tempo, its start and end, the
-"Set 1.1.1" button and nudge buttons. Below that is a zoomable sample editor with a marker for bar 1.
+**Clip detail** (bottom). Two tabs:
 
-**Mixer** (bottom, in place of the clip detail). A channel strip for every track, plus the master output meter.
-Press **Tab** (or ⌘⌥M) to swap between the mixer and the clip detail.
+- **Clip**: the selected clip's name, colour and gain, its source tempo, its start and end, the "Set 1.1.1" button
+  and nudge buttons. Below that is a zoomable sample editor with a marker for bar 1.
+- **Restore**: analyse and clean up the track's audio. See [Restore](restore.md).
+
+**Devices** (bottom, in place of the clip detail). The selected track's device chain, or the master's, with a
+browser of effects to drag in. Press **⇧Tab** (or ⌘⌥D) to swap between the devices and the clip detail. See
+[Devices and effects](devices.md).
+
+**Mixer** (bottom, in place of the clip detail). A channel strip for every track, plus the master. Press **Tab** (or
+⌘⌥M) to swap between the mixer and the clip detail.
 
 **Status bar** (very bottom). Rest the mouse over any control and the status bar explains what it does. Every
 control also has a tooltip.
@@ -89,14 +98,14 @@ The section switcher in the control bar changes which part of the app you are lo
 | Section | Shortcut | State |
 | --- | --- | --- |
 | Studio | ⌘⌥1 | Available. This is where you edit. |
-| Stems | ⌘⌥2 | Coming in a later release |
-| Restore | ⌘⌥3 | Coming in a later release |
-| Master | ⌘⌥4 | Coming in a later release |
+| Stems | ⌘⌥2 | Available. Split a track into stems. See [Stems](stems.md). |
+| Restore | ⌘⌥3 | Available. Every track's quality at a glance, Analyse All and Restore All. See [Restore](restore.md). |
+| Master | ⌘⌥4 | Available. Loudness, the Mastering Assistant and A/B. See [Mastering](mastering.md). |
 | Library | ⌘⌥5 | Coming in a later release |
 | Export | ⌘⌥6 | Coming in a later release |
 
-The other sections show a "coming soon" panel for now. Playback carries on and your selection is kept when you
+Library and Export show a "coming soon" panel for now. Playback carries on and your selection is kept when you
 switch, and the app reopens in the section you left it in. To export today, use **File > Export Audio...**
-(⌘⇧R) from Studio. See [Export](export.md).
+(⌘⇧R). See [Export](export.md).
 
 Next: [Your first edit](first-edit.md).

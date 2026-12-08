@@ -118,4 +118,4 @@ arrangement.
 - AI restoration models ([#55](https://github.com/JamesFNGibbons/GEdit-Studio/issues/55)). Old MP3 mode can't
   rebuild the lost top end of a lossy file.
 
-Next: [Mastering](mastering.md).
+Next: [Devices and effects](devices.md).

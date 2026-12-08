@@ -122,4 +122,4 @@ and a pan knob to centre it.
 **⌘Z** undoes and **⌘⇧Z** (or ⌘Y) redoes. The Edit menu names what will be undone, such as "Undo Fade In". A drag
 that changes something continuously, such as a fade or a gain, is one undo step, not hundreds.
 
-Next: [Export](export.md).
+Next: [Stems](stems.md).
