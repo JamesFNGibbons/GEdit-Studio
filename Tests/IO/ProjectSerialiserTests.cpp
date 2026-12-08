@@ -23,6 +23,9 @@
 #include "IO/Project/ProjectSerialiser.h"
 
 #include "Detail/TestHelpers.h"
+#include "Model/WarpMarkers.h"
+
+#include <vector>
 
 namespace gedit::io
 {
@@ -474,6 +477,55 @@ public:
                 }
             // The caller's JSON is left alone.
             expect(static_cast<bool>(json["tracks"][1]["clips"][0]["warp"]));
+        }
+
+        beginTest("An auto-warped clip's many markers round-trip exactly (issue #34)");
+        {
+            TestDirectory dir;
+            model::Edit edit;
+            edit.addTrackWithFile(dir.getChild("live.wav"), 40.0, model::BeatGrid(120.0, 0.5, 4));
+            const auto id = edit.getTracks().front().clips.front().id;
+            // A drummer drifting from 118 to 122 BPM.
+            std::vector<double> beats;
+            for (double t = 0.5, bpm = 118.0; t < 38.0; t += 60.0 / bpm, bpm += 0.05)
+                beats.push_back(t);
+            expect(edit.autoWarpClip(id, beats, 1) > 50);
+            edit.moveWarpMarkerToBeat(id, 5, edit.sourceSecondsToClipBeat(*edit.findClip(id), beats[4]) + 0.3);
+            const auto project = edit.getProjectState();
+
+            const auto file = dir.getChild("live.gedit");
+            expect(ProjectSerialiser::save(project, file).wasOk());
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            const auto result = ProjectSerialiser::load(file, loaded, report);
+            expect(result.wasOk(), result.getErrorMessage());
+            expect(loaded == project, "every marker reads back bit for bit");
+            expect(model::WarpMarkers::isValid(loaded.tracks[0].clips[0].warpMarkers));
+        }
+
+        beginTest("Markers in a file that would run the beat line backwards are dropped on load");
+        {
+            TestDirectory dir;
+            model::Edit edit;
+            edit.addTrackWithFile(dir.getChild("a.wav"), 20.0, model::BeatGrid(120.0, 0.0, 4));
+            const auto id = edit.getTracks().front().clips.front().id;
+            edit.setClipWarp(id, true);
+            edit.setClipWarpMarkers(id, {{1.0, 2.0}, {2.0, 4.0}, {3.0, 6.0}});
+
+            const auto file = dir.getChild("bad.gedit");
+            auto json = ProjectSerialiser::toJson(edit.getProjectState(), file);
+            // Hand-edited: the middle marker now sits on a later beat than the one after it.
+            auto* middle = json["tracks"][0]["clips"][0]["warpMarkers"][1].getDynamicObject();
+            expect(middle != nullptr);
+            if (middle != nullptr)
+                middle->setProperty("beat", 9.0);
+
+            model::Edit::ProjectState loaded;
+            ProjectLoadReport report;
+            expect(ProjectSerialiser::fromJson(json, file, loaded, report).wasOk());
+            const auto& markers = loaded.tracks[0].clips[0].warpMarkers;
+            expect(model::WarpMarkers::isValid(markers));
+            expectEquals(markers.size(), static_cast<size_t>(2));
         }
     }
 };
