@@ -22,6 +22,7 @@
 
 #include "MainComponent.h"
 
+#include "AI/ProviderSelector.h"
 #include "AI/Separation/ModelCatalogue.h"
 #include "Core/TimeFormat.h"
 #include "Engine/ModelInstallJob.h"
@@ -601,6 +602,8 @@ bool MainComponent::separateTrack(const juce::Uuid& trackId, ai::StemQuality qua
     statusBar.setProgress(progressLabel, -1.0f);
 
     engine::StemSeparationRequest job{source->file, quality, std::move(stems)};
+    engine::StemSeparationOptions stemOptions;
+    stemOptions.acceleration = ai::AccelerationSettings::get(settings);
     const auto safe = juce::Component::SafePointer<MainComponent>(this);
     stemJob = jobQueue.add(std::make_unique<engine::StemSeparationJob>(
                                std::move(job),
@@ -630,15 +633,19 @@ bool MainComponent::separateTrack(const juce::Uuid& trackId, ai::StemQuality qua
                                    for (const auto& stem : result.stems)
                                        files.emplace_back(ai::getStemName(stem.stem), stem.file);
                                    safe->importStems(safe->stemTrack, std::move(files));
-                               }),
+                               },
+                               std::move(stemOptions)),
                            {},
-                           [safe, progressLabel](double progress, const juce::String&)
+                           [safe, progressLabel](double progress, const juce::String& status)
                            {
                                // Progress always arrives before completion, while stemJob is still set.
                                if (safe == nullptr || safe->stemJob == 0)
                                    return;
+                               // The one-off GPU benchmark says so; otherwise "Separating <file>...".
+                               const auto label = status.startsWith("Optimising") ? status : progressLabel;
+                               safe->stemsPanel.setStatus(label);
                                safe->stemsPanel.setProgress(static_cast<float>(progress));
-                               safe->statusBar.setProgress(progressLabel, static_cast<float>(progress));
+                               safe->statusBar.setProgress(label, static_cast<float>(progress));
                            });
     return true;
 }
@@ -1122,6 +1129,7 @@ void MainComponent::showSettings(const juce::String& pageId)
         settingsWindow->addPage(std::make_unique<ui::AudioSettingsPage>(engine.getDeviceManager()));
 
         auto models = std::make_unique<ui::ModelsSettingsPage>(modelStore.getFolder());
+        models->setSettings(&settings);
         for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
             models->setCatalogue(quality, ai::ModelCatalogue::getModelsFor(quality));
         models->onOpenWizard = [this]

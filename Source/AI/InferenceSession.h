@@ -31,6 +31,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gedit::ai
@@ -39,8 +40,32 @@ namespace gedit::ai
 /** Where a model's operators run. */
 enum class ExecutionProvider
 {
-    cpu,   ///< ONNX Runtime's own CPU kernels: available everywhere, the reference results
-    coreml ///< Apple's Core ML: the GPU and Neural Engine on Apple Silicon (macOS only)
+    cpu,    ///< ONNX Runtime's own CPU kernels: available everywhere, the reference results
+    coreml, ///< Apple's Core ML: the GPU and Neural Engine on Apple Silicon (macOS only)
+    webGpu  ///< ONNX Runtime's WebGPU provider (Dawn, on Metal on macOS): the GPU
+};
+
+/** The name ONNX Runtime's SessionOptionsAppendExecutionProvider() takes for `provider`: "CoreML",
+    "WebGPU", or "CPU" (which is never appended: the CPU is always there). Any thread. */
+const char* getExecutionProviderName(ExecutionProvider provider) noexcept;
+
+/** The name ONNX Runtime's GetAvailableProviders() lists `provider` under: "CoreMLExecutionProvider",
+    "WebGpuExecutionProvider" or "CPUExecutionProvider". Any thread. */
+const char* getExecutionProviderRegisteredName(ExecutionProvider provider) noexcept;
+
+/** Which of Core ML's compute units a Core ML session may use (Core ML's MLComputeUnits). */
+enum class CoreMLComputeUnits
+{
+    all,               ///< "ALL": CPU, GPU and Neural Engine, as Core ML sees fit
+    cpuAndGpu,         ///< "CPUAndGPU": never the Neural Engine (whose compiler is the slow, hungry one)
+    cpuAndNeuralEngine ///< "CPUAndNeuralEngine"
+};
+
+/** The data layout the WebGPU provider prefers for convolution-like operators. */
+enum class WebGpuLayout
+{
+    nchw, ///< "NCHW": the layout the model was exported in, so no transposes are added
+    nhwc  ///< "NHWC": ONNX Runtime's default for WebGPU; convolutions are rewritten with transposes
 };
 
 /** The best provider for this platform: CoreML on macOS, otherwise the CPU. */
@@ -79,12 +104,56 @@ struct InferenceOptions
         ("session.use_device_allocator_for_initializers"). */
     bool useDeviceAllocatorForInitializers = false;
 
+    /** With the preferred provider, first try to run the whole model on it (creation fails if any
+        operator would fall back to the CPU) and only then, if allowPartialOffload, the parts it
+        supports (true, the default). With false, the session is created once, with the provider
+        taking what it supports: for a provider whose compile is expensive, so it isn't done twice. */
+    bool tryWholeModelFirst = true;
+
+    /** Core ML: the compute units it may use ("MLComputeUnits"). */
+    CoreMLComputeUnits coreMLComputeUnits = CoreMLComputeUnits::all;
+
+    /** Core ML: build an ML Program (true: more operators, float32 on the GPU; "ModelFormat" =
+        "MLProgram") or the older NeuralNetwork format (false). */
+    bool coreMLUseMLProgram = true;
+
+    /** Core ML: the folder Core ML's compiled model is kept in ("ModelCacheDirectory"), so the
+        compile happens once and later sessions load the result. Use one folder per model file (e.g.
+        named after its SHA-256): ONNX Runtime doesn't notice when the model behind a cache changes.
+        Empty (the default): compiled into a temporary folder and thrown away with the session. */
+    juce::File coreMLModelCacheDirectory;
+
+    /** WebGPU: the preferred layout ("preferredLayout"). */
+    WebGpuLayout webGpuPreferredLayout = WebGpuLayout::nchw;
+
+    /** WebGPU: graph capture ("enableGraphCapture"), which replays the recorded GPU commands on
+        later runs. Off: it needs inputs and outputs bound on the GPU at fixed addresses, which the
+        separators don't do. */
+    bool webGpuGraphCapture = false;
+
     /** For a large model (hundreds of MB, like the fp16 RoFormers): Core ML's compile of such a graph
         can take minutes and gigabytes, so it runs on the CPU, with getRecommendedCpuThreads()
         intra-op threads, one inter-op thread, no CPU memory arena, the device allocator for its
         weights and every graph optimisation. */
     static InferenceOptions forLargeCpuModel();
+
+    /** For a large model on the GPU through `provider` (webGpu or coreml; cpu gives
+        forLargeCpuModel()): forLargeCpuModel()'s thread and memory settings for the operators left on
+        the CPU, the provider taking what it supports in a single session creation
+        (tryWholeModelFirst false), Core ML on the CPU and GPU only (never the Neural Engine) as an
+        ML Program cached in `coreMLCacheDirectory` (may be empty), and WebGPU in NCHW with graph
+        capture off. */
+    static InferenceOptions forLargeGpuModel(ExecutionProvider provider, const juce::File& coreMLCacheDirectory);
 };
+
+/** Provider option keys and values, in the order they are passed to ONNX Runtime. */
+using ProviderOptionList = std::vector<std::pair<std::string, std::string>>;
+
+/** The provider options `options` gives `provider` (the keys of coreml_provider_factory.h and
+    webgpu_provider_options.h): for coreml "MLComputeUnits", "ModelFormat" and, when set,
+    "ModelCacheDirectory"; for webGpu "preferredLayout" and "enableGraphCapture"; nothing for the CPU.
+    Any thread. */
+ProviderOptionList getExecutionProviderOptions(ExecutionProvider provider, const InferenceOptions& options);
 
 /** Intra-op threads for heavy CPU inference: the performance cores less one (left for the UI and
     audio), clamped to 1..6. On macOS the performance cores are sysctl hw.perflevel0.physicalcpu
@@ -154,7 +223,8 @@ public:
         (the provider didn't support them). Any thread. */
     bool isPartlyOnCpu() const noexcept;
 
-    /** "CoreML", "CoreML + CPU" or "CPU", for logs and diagnostics. Any thread. */
+    /** "CoreML", "CoreML + CPU", "WebGPU", "WebGPU + CPU" or "CPU", for logs and diagnostics. Any
+        thread. */
     juce::String getProviderDescription() const;
 
     /** Why the preferred provider isn't running the whole model, or an empty string if it is. Any

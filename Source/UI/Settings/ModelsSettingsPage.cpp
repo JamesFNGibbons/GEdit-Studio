@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -22,7 +22,11 @@
 
 #include "UI/Settings/ModelsSettingsPage.h"
 
+#include "AI/ProviderSelector.h"
+#include "AI/Runtime.h"
 #include "AI/Separation/ModelCatalogue.h"
+#include "IO/AccelerationCache.h"
+#include "IO/AppSettings.h"
 #include "IO/ModelStore.h"
 #include "UI/Stems/ModelText.h"
 #include "UI/Theme.h"
@@ -43,6 +47,12 @@ constexpr int confirmButtonWidth = 72;
 
 const char* const intro = "Stem separation models are downloaded the first time you need them. Delete them "
                           "to free up space; they download again when needed.";
+
+const char* const accelerationHint = "Automatic tests each model on this Mac's GPU the first time it's used and "
+                                     "keeps whichever engine is fastest and accurate. CPU only never uses the GPU.";
+
+constexpr int automaticItemId = 1;
+constexpr int cpuOnlyItemId = 2;
 
 void styleDanger(juce::TextButton& button, bool filled)
 {
@@ -136,13 +146,16 @@ public:
         }
         action.setEnabled(downloadProgress < 0.0f);
 
+        retest.setTooltip("Forget which engine runs " + name + " and test it again the next time it's used");
+        retest.onClick = [this] { page.retestModel(entry.info); };
+
         cancel.setTooltip("Keep " + name);
         cancel.onClick = [this] { setConfirming(false); };
         confirm.setTooltip("Delete " + name + " now");
         styleDanger(confirm, true);
         confirm.onClick = [this] { page.deleteModel(entry.info.fileName); };
 
-        for (auto* button : {&action, &cancel, &confirm})
+        for (auto* button : {&action, &retest, &cancel, &confirm})
         {
             button->setWantsKeyboardFocus(false);
             addChildComponent(*button);
@@ -154,6 +167,7 @@ public:
     {
         confirming = shouldConfirm;
         action.setVisible(!confirming);
+        retest.setVisible(!confirming && entry.canRetest);
         cancel.setVisible(confirming);
         confirm.setVisible(confirming);
         repaint();
@@ -165,6 +179,8 @@ public:
         const auto buttonArea = [&area](int width)
         { return area.removeFromRight(width).withSizeKeepingCentre(width, theme::modelsButtonHeight); };
         action.setBounds(buttonArea(theme::modelsButtonWidth));
+        area.removeFromRight(8);
+        retest.setBounds(buttonArea(theme::modelsRetestWidth));
         area = getLocalBounds().reduced(rowPadding, 0);
         confirm.setBounds(buttonArea(confirmButtonWidth));
         area.removeFromRight(8);
@@ -209,6 +225,8 @@ public:
         area.removeFromLeft(12.0f);
 
         area.removeFromRight(static_cast<float>(theme::modelsButtonWidth + 12));
+        if (entry.canRetest)
+            area.removeFromRight(static_cast<float>(theme::modelsRetestWidth + 8));
         const auto sizeArea = area.removeFromRight(62.0f);
         area.removeFromRight(10.0f);
         const auto pillArea = area.removeFromRight(static_cast<float>(theme::modelsStatusWidth));
@@ -220,9 +238,12 @@ public:
         g.drawText(name, text.removeFromTop(18.0f), juce::Justification::centredLeft, true);
         g.setColour(theme::textDim);
         g.setFont(theme::font(theme::settingsHintHeight));
-        g.drawText((entry.inCatalogue ? entry.usedBy : juce::String("Not used by GEdit Studio")) + "  \xc2\xb7  " +
-                       entry.info.fileName,
-                   text, juce::Justification::centredLeft, true);
+        const auto separator = juce::String(juce::CharPointer_UTF8("  \xc2\xb7  "));
+        auto detail = (entry.inCatalogue ? entry.usedBy : juce::String("Not used by GEdit Studio")) + separator +
+                      entry.info.fileName;
+        if (entry.engine.isNotEmpty())
+            detail << separator << entry.engine;
+        g.drawText(detail, text, juce::Justification::centredLeft, true);
 
         // Status pill.
         const auto status = getStatusText(installed, entry.status == Status::partial, downloadProgress);
@@ -252,15 +273,38 @@ private:
     const Entry entry;
     const float downloadProgress;
     bool confirming = false;
-    juce::TextButton action, cancel{"Cancel"}, confirm{"Delete"};
+    juce::TextButton action, retest{"Re-test"}, cancel{"Cancel"}, confirm{"Delete"};
 };
 
 // --- page -----------------------------------------------------------------------------------------
 ModelsSettingsPage::ModelsSettingsPage(const juce::File& folder)
     : SettingsPage({pageId, "Models", "layers"}),
       store(std::make_unique<io::ModelStore>(folder)),
+      accelerationCache(std::make_unique<io::AccelerationCache>()),
+      gpuAvailable(ai::isGpuAccelerationAvailable()),
       wizardLink(std::make_unique<LinkButton>("Open setup wizard"))
 {
+    accelerationLabel.setFont(theme::font(theme::settingsTextHeight));
+    accelerationLabel.setColour(juce::Label::textColourId, theme::text);
+    accelerationLabel.attachToComponent(&acceleration, true);
+    addChildComponent(accelerationLabel);
+
+    acceleration.addItem("Automatic (GPU)", automaticItemId);
+    acceleration.addItem("CPU only", cpuOnlyItemId);
+    acceleration.setTooltip("Automatic runs each model on this Mac's GPU when a one-time test finds it faster "
+                            "and accurate; CPU only always uses the CPU");
+    acceleration.onChange = [this]
+    {
+        if (settings == nullptr || acceleration.getSelectedId() == 0)
+            return;
+        ai::AccelerationSettings::set(*settings, acceleration.getSelectedId() == cpuOnlyItemId
+                                                     ? ai::AccelerationMode::cpuOnly
+                                                     : ai::AccelerationMode::automatic);
+        refresh();
+    };
+    acceleration.setWantsKeyboardFocus(false);
+    addChildComponent(acceleration);
+
     revealButton.setTooltip("Show the models folder in Finder");
     revealButton.onClick = [this]
     {
@@ -311,6 +355,42 @@ void ModelsSettingsPage::setFolder(const juce::File& folder)
     refresh();
 }
 
+void ModelsSettingsPage::setSettings(io::AppSettings* newSettings)
+{
+    settings = newSettings;
+    loadAcceleration();
+    refresh();
+}
+
+bool ModelsSettingsPage::isAccelerationShown() const noexcept { return settings != nullptr && gpuAvailable; }
+
+void ModelsSettingsPage::loadAcceleration()
+{
+    const auto shown = isAccelerationShown();
+    acceleration.setVisible(shown);
+    accelerationLabel.setVisible(shown);
+    if (shown)
+        acceleration.setSelectedId(
+            ai::AccelerationSettings::get(*settings) == ai::AccelerationMode::cpuOnly ? cpuOnlyItemId : automaticItemId,
+            juce::dontSendNotification);
+    contentHeightChanged();
+    resized();
+}
+
+void ModelsSettingsPage::retestModel(const ai::ModelInfo& model)
+{
+    const auto result = ai::ProviderSelector::forget(model, *accelerationCache);
+    errorText = result.failed() ? result.getErrorMessage() : juce::String();
+    // Refreshing rebuilds the rows, including the one whose button called this: do it after the click.
+    juce::Component::SafePointer<ModelsSettingsPage> safe(this);
+    juce::MessageManager::callAsync(
+        [safe]
+        {
+            if (safe != nullptr)
+                safe->refresh();
+        });
+}
+
 void ModelsSettingsPage::setDownloadProgress(const juce::String& fileName, float progress)
 {
     if (progress < 0.0f)
@@ -320,7 +400,11 @@ void ModelsSettingsPage::setDownloadProgress(const juce::String& fileName, float
     rebuildRows();
 }
 
-void ModelsSettingsPage::pageShown() { refresh(); }
+void ModelsSettingsPage::pageShown()
+{
+    loadAcceleration();
+    refresh();
+}
 
 void ModelsSettingsPage::refresh()
 {
@@ -372,6 +456,25 @@ void ModelsSettingsPage::refresh()
             entry.status = Status::notInstalled;
         entry.sizeOnDisk = store->getSizeOnDisk(fileName);
         entry.colour = palette[colourIndex % palette.size()];
+
+        // The engine each installed catalogue model runs on, where there is a choice.
+        if (isAccelerationShown() && entry.inCatalogue && entry.status == Status::installed)
+        {
+            if (ai::AccelerationSettings::get(*settings) == ai::AccelerationMode::cpuOnly)
+            {
+                entry.engine = "CPU";
+            }
+            else if (const auto decision = ai::ProviderSelector::getStoredDecision(
+                         ai::ProviderSelector::getCacheKey(entry.info), ai::Runtime::getVersion(), *accelerationCache))
+            {
+                entry.engine = ai::getEngineName(decision->provider);
+                entry.canRetest = true;
+            }
+            else
+            {
+                entry.engine = "Engine chosen on first use";
+            }
+        }
         if (entry.sizeOnDisk > 0)
             ++colourIndex;
     }
@@ -456,7 +559,9 @@ juce::int64 ModelsSettingsPage::getCatalogueSize() const
 int ModelsSettingsPage::getContentHeight(int /*width*/) const
 {
     const auto numRows = juce::jmax(1, static_cast<int>(rows.size()));
-    return introHeight + sectionGap + folderHeight + sectionGap + diskHeight + sectionGap +
+    const auto accelerationHeight =
+        isAccelerationShown() ? theme::settingsRowHeight + theme::modelsAccelerationHintHeight + sectionGap : 0;
+    return introHeight + sectionGap + accelerationHeight + folderHeight + sectionGap + diskHeight + sectionGap +
            numRows * theme::modelsRowHeight + sectionGap + footerHeight + (errorText.isNotEmpty() ? errorHeight : 0) +
            theme::settingsPadding;
 }
@@ -466,6 +571,16 @@ void ModelsSettingsPage::resized()
     auto area = getLocalBounds();
     introArea = area.removeFromTop(introHeight);
     area.removeFromTop(sectionGap);
+
+    accelerationHintArea = {};
+    if (isAccelerationShown())
+    {
+        auto row = area.removeFromTop(theme::settingsRowHeight);
+        row.removeFromLeft(theme::settingsLabelWidth); // the attached label sits here
+        acceleration.setBounds(row.removeFromLeft(theme::settingsControlWidth));
+        accelerationHintArea = area.removeFromTop(theme::modelsAccelerationHintHeight);
+        area.removeFromTop(sectionGap);
+    }
 
     folderArea = area.removeFromTop(folderHeight);
     revealButton.setBounds(folderArea.withLeft(folderArea.getRight() - 128).withSizeKeepingCentre(128, 26));
@@ -496,6 +611,8 @@ void ModelsSettingsPage::resized()
 void ModelsSettingsPage::paint(juce::Graphics& g)
 {
     drawHint(g, intro, introArea);
+    if (!accelerationHintArea.isEmpty())
+        drawHint(g, accelerationHint, accelerationHintArea);
 
     // Folder.
     {

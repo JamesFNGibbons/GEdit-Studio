@@ -249,6 +249,8 @@ constexpr int modelsDiskBarHeight = 8;
 constexpr int modelsButtonWidth = 86;
 constexpr int modelsButtonHeight = 24;
 constexpr int modelsStatusWidth = 92;
+constexpr int modelsRetestWidth = 70;            // "Re-test", left of a row's Delete
+constexpr int modelsAccelerationHintHeight = 34; // the two-line hint under the Acceleration row
 
 // --- Musical key ---------------------------------------------------------------------------------
 // The key chip (UI/Widgets/KeyChip) in the clip detail and the track headers. Each Camelot number

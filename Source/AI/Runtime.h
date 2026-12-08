@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -65,6 +65,10 @@ public:
     /** True if the CoreML execution provider is available (Apple platforms). Any thread except the
         audio thread. */
     static bool isCoreMLAvailable();
+
+    /** True if the WebGPU execution provider is available ("WebGpuExecutionProvider": Dawn on Metal
+        on macOS). Any thread except the audio thread. */
+    static bool isWebGpuAvailable();
 
     /** The shared environment, or nullptr if the runtime isn't available. Safe to use from several
         sessions and threads at once. For InferenceSession. Any thread except the audio thread. */

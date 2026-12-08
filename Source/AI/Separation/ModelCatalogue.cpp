@@ -151,6 +151,14 @@ InferenceOptions ModelCatalogue::getInferenceOptions(const juce::String& modelId
     return {};
 }
 
+InferenceOptions ModelCatalogue::getInferenceOptions(const juce::String& modelId, ExecutionProvider provider,
+                                                     const juce::File& coreMLCacheFolder)
+{
+    if (provider == ExecutionProvider::cpu)
+        return getInferenceOptions(modelId);
+    return InferenceOptions::forLargeGpuModel(provider, coreMLCacheFolder);
+}
+
 juce::Result ModelCatalogue::describeModel(const ModelInfo& model, double& sampleRate, std::vector<Stem>& stems)
 {
     stems.clear();

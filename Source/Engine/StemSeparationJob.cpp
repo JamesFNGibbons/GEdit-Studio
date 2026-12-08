@@ -24,9 +24,11 @@
 
 #include "AI/Separation/MdxSeparator.h"
 #include "AI/Separation/ModelCatalogue.h"
+#include "AI/Separation/SeparatorBenchmark.h"
 #include "AI/Separation/StemPipeline.h"
 #include "Core/MemoryGuard.h"
 #include "DSP/Resampling/SincResampler.h"
+#include "IO/AccelerationCache.h"
 #include "IO/AppSettings.h"
 #include "IO/AudioFormats.h"
 #include "IO/AudioStreamReader.h"
@@ -51,11 +53,19 @@ juce::Result notInstalled(const ai::ModelInfo& model)
     return juce::Result::fail("The " + model.displayName + " model isn't installed yet.");
 }
 
-/** Loads one catalogue model from `store` as a separator, with the catalogue's options for it
-    (ai::ModelCatalogue::getInferenceOptions()). Checks core::MemoryGuard first, so a large model
-    isn't read into memory the computer doesn't have. */
+/** The options `optionsByModel` gives `modelId`, or the catalogue's. */
+ai::InferenceOptions getOptions(const juce::String& modelId,
+                                const StemSeparationJob::InferenceOptionsByModel& optionsByModel)
+{
+    if (const auto found = optionsByModel.find(modelId); found != optionsByModel.end())
+        return found->second;
+    return ai::ModelCatalogue::getInferenceOptions(modelId);
+}
+
+/** Loads one catalogue model from `store` as a separator, with `options`. Checks core::MemoryGuard
+    first, so a large model isn't read into memory the computer doesn't have. */
 juce::Result loadCatalogueModel(const ai::ModelInfo& model, const io::ModelStore& store,
-                                std::unique_ptr<ai::Separator>& separator)
+                                const ai::InferenceOptions& options, std::unique_ptr<ai::Separator>& separator)
 {
     separator.reset();
     if (!ai::ModelCatalogue::isInstalled(model, store))
@@ -64,23 +74,76 @@ juce::Result loadCatalogueModel(const ai::ModelInfo& model, const io::ModelStore
         return memory;
 
     auto error = juce::Result::ok();
-    separator = ai::ModelCatalogue::createSeparator(model, store, std::nullopt, &error);
+    separator = ai::ModelCatalogue::createSeparator(model, store, options, &error);
     if (separator == nullptr)
         return error.failed() ? error : juce::Result::fail("The " + model.displayName + " model couldn't be loaded.");
     return juce::Result::ok();
 }
 
-/** "CPU" or "CoreML": where the catalogue's options for `modelId` run it, for logs before it is
-    loaded. */
-juce::String describeProvider(const juce::String& modelId)
+/** "CPU", "CoreML" or "WebGPU": where `options` run a model, for logs before it is loaded. */
+juce::String describeProvider(const ai::InferenceOptions& options)
 {
-    return ai::ModelCatalogue::getInferenceOptions(modelId).preferredProvider == ai::ExecutionProvider::cpu ? "CPU"
-                                                                                                            : "CoreML";
+    return options.preferredProvider == ai::ExecutionProvider::cpu
+               ? juce::String("CPU")
+               : juce::String(ai::getExecutionProviderName(options.preferredProvider));
+}
+
+/** The status shown while models are benchmarked. */
+juce::String getOptimisingStatus()
+{
+    return juce::String(juce::CharPointer_UTF8("Optimising Separation for this Mac\xe2\x80\xa6"));
 }
 } // namespace
 
 juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
                                                        std::unique_ptr<ai::Separator>& separator)
+{
+    return makeCatalogueSeparator(quality, separator, {});
+}
+
+juce::Result StemSeparationJob::chooseProviders(ai::StemQuality quality, ai::AccelerationMode mode,
+                                                const juce::File& cacheFolder, core::JobContext& context,
+                                                InferenceOptionsByModel& optionsByModel)
+{
+    optionsByModel.clear();
+    if (mode == ai::AccelerationMode::cpuOnly || !ai::isGpuAccelerationAvailable())
+        return juce::Result::ok();
+
+    const io::ModelStore store;
+    const io::AccelerationCache cache(cacheFolder == juce::File() ? io::AccelerationCache::getDefaultFolder()
+                                                                  : cacheFolder);
+    const auto pipeline = ai::ModelCatalogue::getPipelineFor(quality);
+    const auto count = static_cast<double>(pipeline.size());
+
+    for (size_t index = 0; index < pipeline.size(); ++index)
+    {
+        const auto& model = pipeline[index].model;
+        if (optionsByModel.count(model.id) > 0 || !ai::ModelCatalogue::isInstalled(model, store))
+            continue;
+
+        const auto progress = [&context, index, count](double proportion)
+        {
+            if (proportion <= 0.0)
+                context.setStatus(getOptimisingStatus());
+            context.setProgress((static_cast<double>(index) + proportion) / count);
+        };
+
+        ai::InferenceOptions options;
+        ai::ProviderSelector::Choice choice;
+        const auto chosen = ai::SeparatorBenchmark::chooseOptions(model, store, mode, cache, &context.getCancelFlag(),
+                                                                  progress, options, choice);
+        if (core::Job::isCancelledResult(chosen))
+            return chosen;
+        // A decision that couldn't be stored (chosen.failed()) still stands for this run; the
+        // benchmark simply runs again next time.
+        optionsByModel[model.id] = options;
+    }
+    return juce::Result::ok();
+}
+
+juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
+                                                       std::unique_ptr<ai::Separator>& separator,
+                                                       const InferenceOptionsByModel& optionsByModel)
 {
     separator.reset();
 
@@ -95,7 +158,10 @@ juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
             return notInstalled(spec.model);
 
     if (quality == ai::StemQuality::fast)
-        return loadCatalogueModel(pipeline.front().model, store, separator);
+    {
+        const auto& model = pipeline.front().model;
+        return loadCatalogueModel(model, store, getOptions(model.id, optionsByModel), separator);
+    }
 
     // Ultra: every catalogue member, with its TTA and weights, in an ai::StemPipeline. Each member is
     // a factory, so its model is loaded just before its passes and released before the next one is
@@ -107,15 +173,16 @@ juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
         if (const auto described = ai::ModelCatalogue::describeModel(spec.model, member.sampleRate, member.stems);
             described.failed())
             return described;
+        const auto modelOptions = getOptions(spec.model.id, optionsByModel);
         member.modelId = spec.model.id;
-        member.providerDescription = describeProvider(spec.model.id);
+        member.providerDescription = describeProvider(modelOptions);
         member.testTimeAugmentation = spec.testTimeAugmentation;
         member.weights = spec.weights;
-        member.factory = [model = spec.model](juce::Result& error) -> std::unique_ptr<ai::Separator>
+        member.factory = [model = spec.model, modelOptions](juce::Result& error) -> std::unique_ptr<ai::Separator>
         {
             const io::ModelStore modelStore;
             std::unique_ptr<ai::Separator> made;
-            error = loadCatalogueModel(model, modelStore, made);
+            error = loadCatalogueModel(model, modelStore, modelOptions, made);
             return made;
         };
         members.push_back(std::move(member));
@@ -444,11 +511,23 @@ StemSeparationResult StemSeparationJob::separate(const StemSeparationRequest& re
     const auto length = source.getLength();
     const auto sourceRate = source.getSampleRate();
 
+    // The catalogue's models: where each runs, benchmarking any that haven't been yet (only when
+    // GPU acceleration is available and allowed).
+    InferenceOptionsByModel optionsByModel;
+    if (!options.makeSeparator)
+    {
+        if (const auto chosen = chooseProviders(request.quality, options.acceleration, options.accelerationCacheFolder,
+                                                context, optionsByModel);
+            chosen.failed())
+            return fail(chosen);
+        context.setProgress(0.0);
+    }
+
     context.setStatus("Loading the separation model");
     std::unique_ptr<ai::Separator> separator;
-    const auto& factory = options.makeSeparator ? options.makeSeparator
-                                                : StemSeparationOptions::SeparatorFactory(&makeCatalogueSeparator);
-    if (const auto made = factory(request.quality, separator); made.failed() || separator == nullptr)
+    const auto made = options.makeSeparator ? options.makeSeparator(request.quality, separator)
+                                            : makeCatalogueSeparator(request.quality, separator, optionsByModel);
+    if (made.failed() || separator == nullptr)
         return fail(made.failed() ? made : juce::Result::fail("Couldn't create the separator."));
     if (context.isCancelled())
         return fail(cancelledResult());

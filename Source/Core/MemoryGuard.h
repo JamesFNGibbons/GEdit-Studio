@@ -66,6 +66,11 @@ public:
     /** The system's own figure, ignoring any override: see the class comment. */
     static std::optional<std::int64_t> querySystemAvailableBytes();
 
+    /** This process's memory footprint in bytes, as Activity Monitor's "Memory" column and the
+        system's memory-pressure accounting count it (macOS: task_info TASK_VM_INFO phys_footprint,
+        which includes GPU memory on Apple Silicon's unified memory). nullopt where unknown. */
+    static std::optional<std::int64_t> queryProcessFootprintBytes();
+
     /** Turns the guard on (the default) or off for the whole process. Tests switch it off so their
         results don't depend on the machine's load. */
     static void setEnabled(bool shouldBeEnabled);

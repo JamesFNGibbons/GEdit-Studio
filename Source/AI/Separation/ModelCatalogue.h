@@ -84,6 +84,14 @@ struct ModelCatalogue
         defaults: Core ML with a CPU fallback. Any thread. */
     static InferenceOptions getInferenceOptions(const juce::String& modelId);
 
+    /** How the model with id `modelId` runs on `provider`, as ai::ProviderSelector chose it: the CPU
+        gives getInferenceOptions(modelId); a GPU provider gives
+        InferenceOptions::forLargeGpuModel(provider, coreMLCacheFolder) (Core ML on the CPU and GPU
+        only, compiled once into `coreMLCacheFolder`; WebGPU in NCHW without graph capture). Any
+        thread. */
+    static InferenceOptions getInferenceOptions(const juce::String& modelId, ExecutionProvider provider,
+                                                const juce::File& coreMLCacheFolder);
+
     /** The sample rate and stems a separator for `model` would have, from the catalogue's settings
         (getRoFormerParameters() / getMdxParameters()) without loading it. Fails if the catalogue
         can't run `model`. Any thread. */
