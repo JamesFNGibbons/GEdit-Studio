@@ -79,9 +79,9 @@ struct SpectrogramModelParameters
     juce::String modelId;
     SpectrogramFamily family = SpectrogramFamily::htDemucs;
 
-    int fftSize = 4096;   // stft_n_fft (a power of two: dsp::Stft's requirement)
-    int hopSize = 1024;   // stft_hop_length
-    int winLength = 4096; // stft_win_length; must equal fftSize
+    int fftSize = 4096;     // stft_n_fft (a power of two: dsp::Stft's requirement)
+    int hopSize = 1024;     // stft_hop_length
+    int winLength = 4096;   // stft_win_length; must equal fftSize
     bool normalized = true; // stft_normalized: scale the STFT by 1 / sqrt(n_fft), the iSTFT by sqrt(n_fft)
     dsp::StftWindow window = dsp::StftWindow::hann; // stft_window: "hann", or "none" (rectangular)
 
@@ -176,9 +176,9 @@ private:
 
     dsp::Stft stft;
     dsp::Istft istft;
-    juce::AudioBuffer<float> padded; // numChannels x transformSamples
-    dsp::Spectrogram spectrum;       // the STFT of `padded`, every bin and frame
-    dsp::Spectrogram stemSpectrum;   // one stem, every bin and frame, for the iSTFT
+    juce::AudioBuffer<float> padded;   // numChannels x transformSamples
+    dsp::Spectrogram spectrum;         // the STFT of `padded`, every bin and frame
+    dsp::Spectrogram stemSpectrum;     // one stem, every bin and frame, for the iSTFT
     juce::AudioBuffer<float> istftOut; // HT Demucs: numChannels x (padding + segmentSamples)
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(SpectrogramTransform)
@@ -244,6 +244,7 @@ private:
     /** x -> (x - mean) / scale on the way in, y -> y * scale + mean on the way out. */
     struct Normalisation
     {
+        bool active = false;
         float mean = 0.0f;
         float scale = 1.0f;
     };
