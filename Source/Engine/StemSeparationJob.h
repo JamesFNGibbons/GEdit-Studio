@@ -25,6 +25,7 @@
 #include "AI/Stems.h"
 #include "Core/Jobs/Job.h"
 
+#include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_core/juce_core.h>
 
 #include <functional>
@@ -62,6 +63,22 @@ struct StemSeparationResult
     std::vector<SeparatedStem> stems;
 };
 
+/** Hears a separation's stems as they are written, e.g. engine::StemPreview for the Stems panel's live
+    waveforms. Both methods are called on the job's worker thread, in order. */
+class StemSeparationObserver
+{
+public:
+    virtual ~StemSeparationObserver() = default;
+
+    /** The stems are about to be written: `stems` in the request's order, each `length` samples at
+        `sampleRate` (the source's). Called once, and not at all when cached stems are reused. */
+    virtual void separationStarted(const std::vector<ai::Stem>& stems, int length, double sampleRate) = 0;
+
+    /** The next `numSamples` samples of stem `index` (into separationStarted's `stems`), exactly as
+        written to its file: `audio` from `startSample`, two channels. */
+    virtual void stemWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, int numSamples) = 0;
+};
+
 /** Where stems are cached and which separator makes them. The defaults are the app's; tests replace
     them. */
 struct StemSeparationOptions
@@ -73,6 +90,9 @@ struct StemSeparationOptions
     juce::File cacheFolder;         // empty: StemSeparationJob::getDefaultCacheFolder()
     SeparatorFactory makeSeparator; // empty: the catalogue's model
     juce::String modelId;           // cache key when makeSeparator is set; else the catalogue's id
+
+    /** Told about each stem as it is written (live previews). Optional. */
+    std::shared_ptr<StemSeparationObserver> observer;
 };
 
 /** Background job: split an audio file into stems (vocals and instrumental today) and write them as

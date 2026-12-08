@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -111,8 +111,20 @@ public:
 
     /** Audition a file from the browser, mixed over the arrangement. */
     void previewFile(const juce::File& file);
+    /** Audition `source` (audio at `sourceSampleRate`) from `startSeconds`, mixed over the
+        arrangement, in place of any preview; it stops by itself at the source's end. The source is
+        read ahead on the preview thread, never the audio thread, so it may read files (e.g. a stem
+        still being separated: StemPreview::createAudition). Returns false, playing nothing, without
+        a source or an audio device. */
+    bool previewSource(std::unique_ptr<juce::PositionableAudioSource> source, double sourceSampleRate,
+                       double startSeconds = 0.0);
     void stopPreview();
     bool isPreviewing() const noexcept;
+    /** Where the preview is, in seconds into its source (0 when nothing is previewing). */
+    double getPreviewPosition() const;
+    /** Changes every time a preview starts (previewFile or previewSource), so a caller can tell
+        whether the preview playing now is the one it started. */
+    juce::uint32 getPreviewSerial() const noexcept;
 
     /** Output peak level for meters, 0..1 (linear), decaying. channel 0 = left, 1 = right. */
     float getOutputLevel(int channel) const noexcept;

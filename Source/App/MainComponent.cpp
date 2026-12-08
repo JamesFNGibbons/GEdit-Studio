@@ -25,6 +25,7 @@
 #include "AI/Separation/ModelCatalogue.h"
 #include "Core/TimeFormat.h"
 #include "Engine/ModelInstallJob.h"
+#include "Engine/StemPreview.h"
 #include "Engine/StemSeparationJob.h"
 #include "IO/ModelStore.h"
 #include "UI/Settings/AudioSettingsPage.h"
@@ -176,6 +177,15 @@ MainComponent::MainComponent()
     sections.setPanel(ui::Section::stems, stemsPanel);
     stemsPanel.onSeparate = [this](const ui::StemSeparationRequest& r) { separateStems(r); };
     stemsPanel.onCancel = [this] { cancelStemSeparation(); };
+    auto& stemPreviews = stemsPanel.getStemPreviewList();
+    stemPreviews.onAudition = [this](size_t stem, juce::int64 startSample) { return auditionStem(stem, startSample); };
+    stemPreviews.onStopAudition = [this] { stopStemAudition(); };
+    stemPreviews.getAuditionPosition = [this]() -> std::optional<double>
+    {
+        if (stemAuditionSerial == 0 || !engine.isPreviewing() || engine.getPreviewSerial() != stemAuditionSerial)
+            return std::nullopt;
+        return engine.getPreviewPosition();
+    };
     updateStemsPanel();
     setUpStemMenuActions();
 
@@ -600,15 +610,29 @@ bool MainComponent::separateTrack(const juce::Uuid& trackId, ai::StemQuality qua
     stemsPanel.setStatus(progressLabel);
     statusBar.setProgress(progressLabel, -1.0f);
 
+    // Live previews: the job fills one row per stem in the Stems panel as it writes them, with audio
+    // to audition in scratch files that go when the preview does.
+    endStemAudition();
+    auto preview = std::make_shared<engine::StemPreview>(stems, engine::StemPreview::getDefaultSpoolFolder());
+    stemsPanel.setStemPreview(preview);
+    engine::StemSeparationOptions options;
+    options.observer = preview;
+
     engine::StemSeparationRequest job{source->file, quality, std::move(stems)};
     const auto safe = juce::Component::SafePointer<MainComponent>(this);
     stemJob = jobQueue.add(std::make_unique<engine::StemSeparationJob>(
                                std::move(job),
-                               [safe](engine::StemSeparationResult result)
+                               [safe, preview](engine::StemSeparationResult result)
                                {
                                    if (safe == nullptr)
                                        return;
                                    safe->stemJob = 0;
+                                   safe->endStemAudition();
+                                   // No preview when the stems came from the cache (nothing was
+                                   // separated), or when it failed or was cancelled.
+                                   if (result.result.failed() || !preview->hasStarted())
+                                       if (safe->stemsPanel.getStemPreviewList().getPreview() == preview)
+                                           safe->stemsPanel.setStemPreview(nullptr);
                                    if (result.result.failed())
                                    {
                                        safe->stemsPanel.setBusy(false);
@@ -630,7 +654,8 @@ bool MainComponent::separateTrack(const juce::Uuid& trackId, ai::StemQuality qua
                                    for (const auto& stem : result.stems)
                                        files.emplace_back(ai::getStemName(stem.stem), stem.file);
                                    safe->importStems(safe->stemTrack, std::move(files));
-                               }),
+                               },
+                               std::move(options)),
                            {},
                            [safe, progressLabel](double progress, const juce::String&)
                            {
@@ -645,9 +670,42 @@ bool MainComponent::separateTrack(const juce::Uuid& trackId, ai::StemQuality qua
 
 void MainComponent::cancelStemSeparation()
 {
+    endStemAudition();
     if (stemJob != 0)
         jobQueue.cancel(stemJob);
     stemImporter.cancelAll();
+}
+
+bool MainComponent::auditionStem(size_t stem, juce::int64 startSample)
+{
+    stemAuditionSerial = 0;
+    const auto& preview = stemsPanel.getStemPreviewList().getPreview();
+    if (preview == nullptr)
+        return false;
+    const auto rate = preview->getSampleRate();
+    auto source = preview->createAudition(stem);
+    if (source == nullptr || rate <= 0.0)
+        return false;
+
+    // Within what is separated now: the source ends there.
+    const auto start = juce::jlimit(juce::int64{0}, source->getTotalLength() - 1, startSample);
+    if (!engine.previewSource(std::move(source), rate, static_cast<double>(start) / rate))
+        return false;
+    stemAuditionSerial = engine.getPreviewSerial();
+    return true;
+}
+
+void MainComponent::stopStemAudition()
+{
+    if (stemAuditionSerial != 0 && engine.isPreviewing() && engine.getPreviewSerial() == stemAuditionSerial)
+        engine.stopPreview();
+    stemAuditionSerial = 0;
+}
+
+void MainComponent::endStemAudition()
+{
+    stopStemAudition();
+    stemsPanel.getStemPreviewList().auditionStopped();
 }
 
 void MainComponent::setUpStemMenuActions()
@@ -741,6 +799,7 @@ void MainComponent::importStems(const juce::Uuid& trackId, std::vector<std::pair
                                      const auto added = juce::String(static_cast<int>(outcome.tracks.size()));
                                      const auto what = added + (outcome.tracks.size() == 1 ? " stem" : " stems");
                                      stemsPanel.setStatus("Added " + what + ".");
+                                     stemsPanel.getStemPreviewList().setNote("Added below " + trackName);
                                      statusBar.setMessage("Added " + what + " below " + trackName);
                                  }
                              });

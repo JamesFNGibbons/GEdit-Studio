@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -121,7 +121,17 @@ StemsPanel::StemsPanel()
     for (auto* c : std::initializer_list<juce::Component*>{&ultraButton, &fastButton, &separateButton, &progressBar,
                                                            &cancelButton})
         addChildComponent(c);
+    addChildComponent(previewList);
     updateControls();
+}
+
+void StemsPanel::setStemPreview(std::shared_ptr<const engine::StemPreview> preview)
+{
+    previewList.setPreview(std::move(preview));
+    previewList.setRunning(busy);
+    updateControls();
+    resized();
+    repaint();
 }
 
 void StemsPanel::setTrack(std::optional<TrackInfo> t)
@@ -143,6 +153,7 @@ void StemsPanel::setBusy(bool b)
     busy = b;
     if (busy)
         progress = -1.0;
+    previewList.setRunning(busy);
     updateControls();
     repaint();
 }
@@ -187,6 +198,7 @@ void StemsPanel::updateControls()
     separateButton.setEnabled(anyStem);
     progressBar.setVisible(hasTrack && busy);
     cancelButton.setVisible(hasTrack && busy);
+    previewList.setVisible(hasTrack && previewList.getPreview() != nullptr);
 }
 
 void StemsPanel::setQuality(ai::StemQuality quality)
@@ -219,10 +231,13 @@ void StemsPanel::resized()
     emptyArea = bounds.withSizeKeepingCentre(juce::jmin(theme::stemsPanelWidth, bounds.getWidth() - 40), 80);
 
     const auto width = juce::jmin(theme::stemsPanelWidth, bounds.getWidth() - 2 * theme::stemsPadding);
-    constexpr int height = titleHeight + subtitleHeight + groupGap + theme::stemsSourceCardHeight + groupGap +
-                           labelHeight + labelGap + theme::stemsRowHeight + hintHeight + groupGap + labelHeight +
-                           labelGap + 2 * theme::stemsRowHeight + groupGap + theme::stemsSeparateHeight + 10 +
-                           statusHeight;
+    constexpr int controlsHeight = titleHeight + subtitleHeight + groupGap + theme::stemsSourceCardHeight + groupGap +
+                                   labelHeight + labelGap + theme::stemsRowHeight + hintHeight + groupGap +
+                                   labelHeight + labelGap + 2 * theme::stemsRowHeight + groupGap +
+                                   theme::stemsSeparateHeight + 10 + statusHeight;
+    const auto previewHeight =
+        previewList.getPreview() != nullptr ? StemPreviewList::getHeightFor(previewList.getNumStems()) : 0;
+    const auto height = controlsHeight + (previewHeight > 0 ? theme::stemsPreviewTopGap + previewHeight : 0);
     auto column = bounds.withSizeKeepingCentre(width, juce::jmin(height, bounds.getHeight()));
 
     titleArea = column.removeFromTop(titleHeight);
@@ -256,6 +271,13 @@ void StemsPanel::resized()
     progressBar.setBounds(actionRow.withSizeKeepingCentre(actionRow.getWidth(), theme::stemsProgressHeight));
     column.removeFromTop(10);
     statusArea = column.removeFromTop(statusHeight);
+
+    // Live stem previews, under the progress bar and its status line.
+    if (previewHeight > 0)
+    {
+        column.removeFromTop(theme::stemsPreviewTopGap);
+        previewList.setBounds(column.removeFromTop(previewHeight));
+    }
 }
 
 void StemsPanel::paint(juce::Graphics& g)

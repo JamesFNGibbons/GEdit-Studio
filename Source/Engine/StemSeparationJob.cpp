@@ -273,6 +273,9 @@ public:
         return juce::Result::ok();
     }
 
+    /** Tells `observer` (may be null) about every stem written from now on. */
+    void setObserver(StemSeparationObserver* observerToUse) noexcept { observer = observerToUse; }
+
     /** After the last write(): writes what the resamplers still hold, pads every stem with silence
         to the source's length and puts the files in place. */
     juce::Result finish()
@@ -322,14 +325,17 @@ private:
         if (count <= 0)
             return juce::Result::ok();
 
-        for (auto& out : outputs)
+        for (size_t index = 0; index < outputs.size(); ++index)
         {
+            auto& out = outputs[index];
             if (out.from != p)
                 continue;
             if (!out.complement)
             {
                 if (const auto written = out.file->write(buffer, start, count); written.failed())
                     return written;
+                if (observer != nullptr)
+                    observer->stemWritten(index, buffer, start, count);
                 continue;
             }
 
@@ -346,6 +352,8 @@ private:
             }
             if (const auto written = out.file->write(difference, 0, count); written.failed())
                 return written;
+            if (observer != nullptr)
+                observer->stemWritten(index, difference, 0, count);
         }
         delivered[p] += count;
         return juce::Result::ok();
@@ -362,6 +370,7 @@ private:
     std::vector<int> delivered;                                    // by produced stem, at the source's rate
     std::unique_ptr<io::AudioStreamReader> mix;                    // the source again, for complements
     juce::AudioBuffer<float> resampled, difference, silence;
+    StemSeparationObserver* observer = nullptr; // live previews; may be null
 };
 } // namespace
 
@@ -475,6 +484,11 @@ StemSeparationResult StemSeparationJob::separate(const StemSeparationRequest& re
     StemOutput output(formats, produced, fromModel.has_value() ? &*fromModel : nullptr, modelLength, length);
     if (const auto opened = output.open(result.stems, request.audioFile, sourceRate); opened.failed())
         return fail(opened);
+    if (options.observer != nullptr)
+    {
+        options.observer->separationStarted(wanted, length, sourceRate);
+        output.setObserver(options.observer.get());
+    }
     ModelInput input(source, toModel.has_value() ? &*toModel : nullptr);
 
     // Each stem goes to its file as soon as the separator has finished it, so only the separator's
