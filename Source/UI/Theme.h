@@ -294,6 +294,89 @@ inline juce::Colour camelotColour(int camelotNumber)
     return juce::Colour::fromHSV(step / 12.0f, 0.55f, 0.9f, 1.0f);
 }
 
+// --- Device view ---------------------------------------------------------------------------------
+// UI/Devices: the bottom panel's device chain (Ableton's Device View): a collapsible browser of audio
+// effects on the left, then one card per device in signal order, a drop slot at the end and, for the
+// master, a loudness meter on the right edge.
+inline const juce::Colour deviceViewBackground{0xff1a1c20};
+inline const juce::Colour deviceCard{0xff262a30};
+inline const juce::Colour deviceCardOff{0xff1f2226};   // a switched-off device's body
+inline const juce::Colour deviceCardTitle{0xff31363d}; // the title bar
+inline const juce::Colour deviceCardOutline{0xff383d45};
+inline const juce::Colour deviceCardSelected{0xffffa53d}; // outline of the card being dragged
+inline const juce::Colour devicePowerOn{0xffffa53d};
+inline const juce::Colour devicePowerOff{0xff4a5059};
+inline const juce::Colour deviceDropMarker{0xffffa53d}; // where a dragged device will land
+inline const juce::Colour deviceDropSlot{0x10ffffff};   // the "drop a device here" slot
+inline const juce::Colour deviceKnobTrack{0xff15171a};
+inline const juce::Colour deviceKnobValue{0xffffa53d};
+inline const juce::Colour deviceUnavailable{0xff8b929c}; // text on a card whose effect isn't in this build
+inline const juce::Colour eqCurveBackground{0xff131518};
+inline const juce::Colour eqCurveGrid{0x14ffffff};
+inline const juce::Colour eqCurveZero{0x30ffffff};
+inline const juce::Colour eqCurveLine{0xffffa53d};
+inline const juce::Colour eqCurveFill{0x26ffa53d};
+inline const juce::Colour eqCurveBandDot{0xffeef1f5};
+inline const juce::Colour trackDevicesBadge{0xffffa53d}; // the "FX" mark on a track header with devices
+constexpr int deviceViewHeaderHeight = 22;
+constexpr int deviceBrowserWidth = 170;
+constexpr int deviceBrowserCollapsedWidth = 22;
+constexpr int deviceBrowserRowHeight = 22;
+constexpr int deviceCardMinWidth = 150;
+constexpr int deviceCardMaxWidth = 340;
+constexpr int deviceCardTitleHeight = 20;
+constexpr int deviceCardGap = 6;
+constexpr int deviceCardPadding = 6;
+constexpr int deviceKnobSize = 44; // a knob and its label
+constexpr int deviceKnobLabelHeight = 13;
+constexpr int deviceControlColumnWidth = 58;
+constexpr int deviceToggleHeight = 20;
+constexpr int deviceChoiceHeight = 20;
+constexpr int deviceEqCurveHeight = 78;
+constexpr int deviceEqCardWidth = 300;
+constexpr int deviceDropSlotWidth = 110;
+constexpr int deviceMeterWidth = 132; // the master loudness meter on the chain's right edge
+constexpr float deviceTitleFontHeight = 11.5f;
+constexpr float deviceLabelFontHeight = 10.0f;
+constexpr float deviceDropMarkerWidth = 3.0f;
+
+// --- Loudness and the Master section ------------------------------------------------------------
+// UI/Master: LUFS readouts, the loudness history, the gain-reduction meter, the A/B switch and the
+// mastering assistant's workspace.
+inline const juce::Colour masterBackground{0xff17191d};
+inline const juce::Colour loudnessBed{0xff0e0f12};      // behind readouts and meters
+inline const juce::Colour loudnessValue{0xffeef1f5};    // the big numbers
+inline const juce::Colour loudnessUnit{0xff8b929c};     // "LUFS", "dBTP"
+inline const juce::Colour loudnessOnTarget{0xff6fdc8c}; // within a dB of the target
+inline const juce::Colour loudnessNearTarget{0xfff2d35e};
+inline const juce::Colour loudnessOffTarget{0xffff5a5a}; // over the true-peak ceiling, or far off
+inline const juce::Colour loudnessTarget{0xffffa53d};    // target markers
+inline const juce::Colour loudnessHistoryLine{0xff5ec8f2};
+inline const juce::Colour loudnessHistoryFill{0x265ec8f2};
+inline const juce::Colour loudnessHistoryOriginal{0x80c9ced6}; // the original mix's line
+inline const juce::Colour gainReduction{0xffff7a3d};
+inline const juce::Colour abOriginal{0xff5ec8f2}; // the A/B switch on "Original"
+inline const juce::Colour abMastered{0xffffa53d}; // ... and on "Mastered"
+inline const juce::Colour assistantSummaryBullet{0xffffa53d};
+constexpr float loudnessBigFontHeight = 34.0f;
+constexpr float loudnessMediumFontHeight = 20.0f;
+constexpr float loudnessSmallFontHeight = 12.5f;
+constexpr float loudnessLabelFontHeight = 10.0f;
+constexpr int loudnessHistorySeconds = 120;
+constexpr int loudnessHistoryRateHz = 10; // short-term readings stored per second
+constexpr int loudnessRefreshHz = 20;
+constexpr float loudnessScaleTopLufs = 0.0f;
+constexpr float loudnessScaleBottomLufs = -36.0f;
+constexpr int masterPadding = 16;
+constexpr int masterReadoutHeight = 92;
+constexpr int masterHistoryHeight = 120;
+constexpr int masterAbHeight = 52;
+constexpr int masterAbWidth = 300;
+constexpr int masterStyleButtonHeight = 30;
+constexpr int masterSideWidth = 360; // the assistant column
+constexpr int masterGainReductionWidth = 28;
+constexpr int controlBarLoudnessWidth = 150; // the compact readout in the control bar
+
 inline juce::Font font(float height = 13.0f, bool bold = false)
 {
     return juce::Font(juce::FontOptions(height, bold ? juce::Font::bold : juce::Font::plain));
