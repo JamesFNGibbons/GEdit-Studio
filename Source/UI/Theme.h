@@ -426,8 +426,25 @@ constexpr int masterWavePlayheadHz = 30;
 constexpr int masterWaveDebounceMs = 600;    // re-render this long after the last change
 constexpr float masterWaveGrScaleDb = 12.0f; // the gain-reduction lane's full height
 constexpr float masterWaveHeavyGrDb = 3.0f;  // shaded above this
-constexpr float masterWaveDbRange = 48.0f;   // the dB scale's depth below 0 dBFS
 constexpr float masterWaveFontHeight = 11.0f;
+// The calibrated amplitude ruler on the left (the scale itself is UI/Master/WaveformScale).
+inline const juce::Colour masterWaveGrid{0x16ffffff}; // the -6 dBFS line
+inline const juce::Colour masterWaveRulerBed{0xff0e0f12};
+inline const juce::Colour masterWaveRulerTick{0x48ffffff};
+inline const juce::Colour masterWaveRulerText{0x8cffffff};
+constexpr int masterWaveRulerWidth = 30;
+constexpr float masterWaveRulerFontHeight = 9.0f;
+constexpr float masterWaveOverMarkerPx = 2.0f; // the red mark at the edge over a column past 0 dBFS
+// Streaming in: the render fills in from the left behind a glowing write head.
+inline const juce::Colour masterWaveUnrendered{0x40ffffff}; // the dotted centre line not yet rendered
+inline const juce::Colour masterWaveProgressBed{0x26ffffff};
+constexpr float masterWaveDimAlpha = 0.35f;   // the previous render, until the new one sweeps over it
+constexpr double masterWaveFadeInMs = 150.0;  // newly arrived columns fade in over this
+constexpr int masterWaveWriteHeadGlowPx = 28; // the fade behind the write head
+constexpr float masterWaveWriteHeadGlowAlpha = 0.3f;
+constexpr float masterWaveWriteHeadWidth = 2.0f;
+constexpr int masterWaveProgressWidth = 80; // the toolbar's progress bar
+constexpr float masterWaveProgressHeight = 3.0f;
 // --- The EQ editor and the Master tab's device controls ------------------------------------------
 // UI/Master/EqEditor: a Pro-Q-style EQ with a live spectrum behind it. UI/Master/MasteringControls
 // and MasterKnob: the compact device sections in the Mastering Assistant column.
