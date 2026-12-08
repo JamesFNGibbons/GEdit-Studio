@@ -23,6 +23,7 @@
 #include "ClipPropertyBoxes.h"
 
 #include "Core/TimeFormat.h"
+#include "UI/Detail/WarpMarkerLayout.h"
 #include "UI/Theme.h"
 
 #include <cmath>
@@ -366,7 +367,11 @@ void SampleBox::resized()
 }
 
 //==============================================================================================
-WarpBox::WarpBox(model::Edit& e) : PropertyBox("Warp / Pitch"), edit(e), keyChip(KeyChip::Style::full)
+WarpBox::WarpBox(model::Edit& e, model::EditorState& s)
+    : PropertyBox("Warp / Pitch"),
+      edit(e),
+      editorState(s),
+      keyChip(KeyChip::Style::full)
 {
     // --- warp ---------------------------------------------------------------------------------
     warpButton.setButtonText("Warp");
@@ -415,7 +420,27 @@ WarpBox::WarpBox(model::Edit& e) : PropertyBox("Warp / Pitch"), edit(e), keyChip
             edit.setClipPreserveFormants(*clipId, formantsButton.getToggleState());
     };
 
-    for (auto* b : {&warpButton, &formantsButton})
+    // --- warp markers (issue #34) -----------------------------------------------------------------
+    autoWarpButton.setButtonText("Auto-Warp");
+    autoWarpButton.setTooltip("Auto-Warp: lock a drifting recording (a live drummer, vinyl speed drift) to the grid "
+                              "with a warp marker on every bar's detected downbeat. Right-click the sample editor "
+                              "for a marker on every beat");
+    autoWarpButton.onClick = [this]
+    {
+        if (clipId)
+            WarpMarkerLayout::autoWarp(edit, editorState, *clipId, edit.getBeatGrid().getBeatsPerBar());
+    };
+
+    clearMarkersButton.setButtonText("Clear");
+    clearMarkersButton.setTooltip("Clear the clip's warp markers: it goes back to a steady stretch from its "
+                                  "original tempo");
+    clearMarkersButton.onClick = [this]
+    {
+        if (clipId)
+            edit.clearWarpMarkers(*clipId);
+    };
+
+    for (auto* b : {&warpButton, &formantsButton, &autoWarpButton, &clearMarkersButton})
     {
         styleButton(*b);
         addAndMakeVisible(*b);
@@ -448,6 +473,14 @@ void WarpBox::update(const model::Clip& clip)
                                     : "Warp: stretch the clip to the project tempo once its file's tempo is "
                                       "known (set it in the Sample box)");
 
+    // Warp markers: Auto-Warp needs the source's tempo; the count says "(off)" while the clip is unwarped.
+    autoWarpButton.setEnabled(bpm > 0.0);
+    clearMarkersButton.setEnabled(!clip.warpMarkers.empty());
+    const auto count = static_cast<int>(clip.warpMarkers.size());
+    markerCount = count == 0
+                      ? juce::String("no markers")
+                      : juce::String(count) + (count == 1 ? " marker" : " markers") + (clip.warp ? "" : " (off)");
+
     // The key it plays in: the detected key moved by the transposition (cents round to the nearest
     // semitone).
     if (source != nullptr && source->key)
@@ -471,6 +504,9 @@ void WarpBox::paint(juce::Graphics& g)
     drawCaption(g, transposeCaption, "Transp");
     drawCaption(g, centsCaption, "Detune");
     drawCaption(g, keyCaption, "Key");
+    g.setColour(theme::textDim);
+    g.setFont(theme::font(11.0f));
+    g.drawText(markerCount, markerCountArea, juce::Justification::centredLeft, true);
     if (!keyChip.hasKey())
     {
         g.setColour(theme::textDim);
@@ -493,6 +529,8 @@ void WarpBox::resized()
     auto transposeRow = r.removeFromTop(rowHeight);
     transposeCaption = transposeRow.removeFromLeft(captionWidth);
     transposeBox.setBounds(transposeRow.removeFromLeft(64));
+    transposeRow.removeFromLeft(6);
+    formantsButton.setBounds(transposeRow.removeFromLeft(72));
     r.removeFromTop(rowGap);
 
     auto centsRow = r.removeFromTop(rowHeight);
@@ -500,8 +538,12 @@ void WarpBox::resized()
     centsBox.setBounds(centsRow.removeFromLeft(64));
     r.removeFromTop(rowGap);
 
-    auto formantsRow = r.removeFromTop(rowHeight);
-    formantsButton.setBounds(formantsRow.removeFromLeft(72));
+    auto markersRow = r.removeFromTop(rowHeight);
+    autoWarpButton.setBounds(markersRow.removeFromLeft(70));
+    markersRow.removeFromLeft(4);
+    clearMarkersButton.setBounds(markersRow.removeFromLeft(44));
+    markersRow.removeFromLeft(6);
+    markerCountArea = markersRow;
     r.removeFromTop(rowGap);
 
     auto keyRow = r.removeFromTop(rowHeight);

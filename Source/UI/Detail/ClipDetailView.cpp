@@ -35,7 +35,7 @@ ClipDetailView::ClipDetailView(model::Edit& e, model::EditorState& s, engine::Au
       thumbnails(t),
       clipBox(e),
       sampleBox(e),
-      warpBox(e),
+      warpBox(e, s),
       sampleEditor(e, s, en, t)
 {
     addChildComponent(clipBox);
