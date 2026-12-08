@@ -46,7 +46,8 @@ shortcut are reachable from the menus.
 | --- | --- |
 | Studio / Stems / Restore / Master / Library / Export section | ⌘⌥1 / ⌘⌥2 / ⌘⌥3 / ⌘⌥4 / ⌘⌥5 / ⌘⌥6 |
 | Browser | ⌘⌥B |
-| Clip Detail | ⌘⌥L |
+| Clip Detail (also switches back from the mixer or the devices) | ⌘⌥L |
+| Devices (the selected track's devices, or the master's; swaps with the clip detail) | ⇧Tab or ⌘⌥D |
 | Mixer (swaps with the clip detail) | Tab or ⌘⌥M |
 | Show Overview | ⌘⌥O |
 | Overview Follows Arrangement | (menu only) |

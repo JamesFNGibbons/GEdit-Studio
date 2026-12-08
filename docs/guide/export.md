@@ -33,9 +33,26 @@ For WAV, AIFF and FLAC, choose a **bit depth**. **24-bit** suits most uses and *
 
 ## Normalise
 
+The export always includes your track devices and the master chain (see [Mastering](mastering.md)). On top of that
+you can choose one of two kinds of normalising. Ticking one switches the other off.
+
 **Normalise peak to -0.3 dBFS** turns the whole export up or down so that its loudest sample sits just below full
 scale. It doesn't change the dynamics, so it isn't a limiter or loudness tool. Leave it off if you plan to master the
 file afterwards.
+
+**Normalise loudness to** makes the export hit a loudness target exactly:
+
+1. Tick **Normalise loudness to** and set the target, from -30 to -4 LUFS (default **-14.0 LUFS**; double-click to get
+   it back).
+2. Set the **true-peak ceiling**, from -6 to 0 dBTP (default **-1.0 dBTP**).
+3. Export. The app measures the export's integrated loudness (EBU R128) and turns it up or down to the target. If
+   that would push the true peak over the ceiling, it runs the limiter to keep it under.
+
+When it's done, the dialog tells you what it did, for example "Loudness-normalised from -11.2 to -14.0 LUFS, true
+peak -1.0 dBTP". Streaming services play at about -14 LUFS; club masters sit nearer -8 LUFS. The settings are
+remembered for next time.
+
+Exports also compensate for any delay the master devices add, so the file starts exactly on time.
 
 ## MP3 options
 

@@ -41,7 +41,8 @@ The full LGPL text is in the `COPYING` file of the LAME source and at <https://w
 | **Copyright** | Copyright (c) Microsoft Corporation |
 
 **How it's used:** ONNX Runtime runs the neural-network models of the `ai` layer (stem separation and, later,
-restoration), on Core ML (the Apple GPU and Neural Engine) where it can and on the CPU otherwise.
+restoration), on the Apple Silicon GPU through its WebGPU or Core ML execution provider where an on-device check
+passes, and on the CPU otherwise.
 `cmake/OnnxRuntime.cmake` fetches Microsoft's official, unmodified prebuilt package above and copies its shared
 library into the app bundle (`Contents/Frameworks/libonnxruntime.1.dylib`) and next to the test runner. The app
 loads it at run time (`Source/AI/Runtime.cpp`); `Source/AI/InferenceSession.cpp` is the only other GEdit Studio code
