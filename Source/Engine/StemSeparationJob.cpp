@@ -157,7 +157,8 @@ juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
         if (!ai::ModelCatalogue::isInstalled(spec.model, store))
             return notInstalled(spec.model);
 
-    if (quality == ai::StemQuality::fast)
+    // Fast and balanced: their single model, run straight (it makes the instrumental itself).
+    if (quality != ai::StemQuality::ultra)
     {
         const auto& model = pipeline.front().model;
         return loadCatalogueModel(model, store, getOptions(model.id, optionsByModel), separator);

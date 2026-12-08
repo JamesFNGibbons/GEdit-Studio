@@ -33,6 +33,8 @@ const juce::String kimVocal2Id = "mdx-kim-vocal-2";
 const juce::String bsRoFormerSwId = "bs-roformer-sw";
 const juce::String bsRoFormerAnvuewId = "bs-roformer-anvuew";
 const juce::String melBandRoFormerKimId = "melband-roformer-kim";
+const juce::String htDemucsId = "htdemucs";
+const juce::String scnetXlId = "scnet-xl-wide-v5";
 
 // Unblend's ONNX exports on Hugging Face, pinned to a revision. sha256 and sizes are the LFS oid and
 // size from https://huggingface.co/api/models/Ryan5453/unblend/tree/<revision>.
@@ -70,6 +72,18 @@ ModelInfo ModelCatalogue::getSixStemModel()
                             "560ef7646b40c0ed4ae958caacba4fcdc17f08649f8fd56034e5895a7e26ecae", 351215164);
 }
 
+ModelInfo ModelCatalogue::getHtDemucs()
+{
+    return makeUnblendModel(htDemucsId, "HT Demucs (4 stems)", "htdemucs_fp16.onnx", unblendRevision,
+                            "742a4f8594a48d6306da303b8b2dd8be2b54389b88557db034408b436effd775", 85034606);
+}
+
+ModelInfo ModelCatalogue::getScnetXl()
+{
+    return makeUnblendModel(scnetXlId, "SCNet XL (4 stems)", "scnet_xl_wide_v5_fp16.onnx", unblendRevision,
+                            "d97f0e7d945bfa46a32dca5b3dcd231003ff7f14fc9ab676637e4adab77b91c7", 114857118);
+}
+
 ModelInfo ModelCatalogue::getBsRoFormerAnvuew()
 {
     return makeUnblendModel(bsRoFormerAnvuewId, "BS-RoFormer anvuew (vocals)", "bs_roformer_anvuew_fp16.onnx",
@@ -91,7 +105,8 @@ std::vector<EnsembleMember> ModelCatalogue::getUltraVocalMembers()
 
 std::vector<ModelInfo> ModelCatalogue::getAllModels()
 {
-    return {getSixStemModel(), getBsRoFormerAnvuew(), getMelBandRoFormerKim(), getKimVocal2()};
+    return {getSixStemModel(), getBsRoFormerAnvuew(), getMelBandRoFormerKim(),
+            getHtDemucs(),     getScnetXl(),          getKimVocal2()};
 }
 
 std::optional<ModelInfo> ModelCatalogue::findModel(const juce::String& modelId)
@@ -144,9 +159,52 @@ std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const ju
     return std::nullopt;
 }
 
+std::optional<SpectrogramModelParameters> ModelCatalogue::getSpectrogramParameters(const juce::String& modelId)
+{
+    // Fallbacks matching each file's metadata_props (Unblend's unblend/metadata.yaml and onnx.md, and
+    // web/unblend/src/constants.ts): n_fft 4096, hop 1024, normalised STFT, 44.1 kHz stereo, the four
+    // MUSDB stems in Demucs' order, chunks overlapping by a quarter (split_overlap 0.25).
+    SpectrogramModelParameters p;
+    p.modelId = modelId;
+    p.fftSize = 4096;
+    p.hopSize = 1024;
+    p.winLength = 4096;
+    p.normalized = true;
+    p.numChannels = 2;
+    p.sources = {"drums", "bass", "other", "vocals"};
+    p.numStems = 4;
+    p.splitOverlap = 0.25;
+    p.addInstrumental = true;
+
+    if (modelId == htDemucsId)
+    {
+        p.family = SpectrogramFamily::htDemucs;
+        p.window = dsp::StftWindow::hann;
+        p.segmentSamples = 343980; // 7.8 s; le = 336 frames of 2048 bins
+        p.trackNormalization = true;
+        return p;
+    }
+    if (modelId == scnetXlId)
+    {
+        p.family = SpectrogramFamily::scnet;
+        p.window = dsp::StftWindow::rectangular; // plain SCNet: stft_window "none"
+        p.segmentSamples = 485100;               // + 1300 zeros = 486400: 476 frames of 2049 bins
+        p.trackNormalization = false;
+        return p;
+    }
+    return std::nullopt;
+}
+
+bool ModelCatalogue::canUseGpu(const juce::String& modelId)
+{
+    // SCNet's dual-path trunk is LSTMs: slow on WebGPU and not supported by Core ML's MLProgram, so
+    // SCNet XL stays on the CPU for now (revisit with a GPU-friendly export).
+    return modelId != scnetXlId;
+}
+
 InferenceOptions ModelCatalogue::getInferenceOptions(const juce::String& modelId)
 {
-    if (getRoFormerParameters(modelId).has_value())
+    if (getRoFormerParameters(modelId).has_value() || getSpectrogramParameters(modelId).has_value())
         return InferenceOptions::forLargeCpuModel();
     return {};
 }
@@ -154,7 +212,7 @@ InferenceOptions ModelCatalogue::getInferenceOptions(const juce::String& modelId
 InferenceOptions ModelCatalogue::getInferenceOptions(const juce::String& modelId, ExecutionProvider provider,
                                                      const juce::File& coreMLCacheFolder)
 {
-    if (provider == ExecutionProvider::cpu)
+    if (provider == ExecutionProvider::cpu || !canUseGpu(modelId))
         return getInferenceOptions(modelId);
     return InferenceOptions::forLargeGpuModel(provider, coreMLCacheFolder);
 }
@@ -162,7 +220,7 @@ InferenceOptions ModelCatalogue::getInferenceOptions(const juce::String& modelId
 juce::Result ModelCatalogue::describeModel(const ModelInfo& model, double& sampleRate, std::vector<Stem>& stems)
 {
     stems.clear();
-    // Both separators run at 44.1 kHz (MdxSeparator / RoFormerSeparator::getSampleRate()).
+    // Every separator runs at 44.1 kHz (MdxSeparator, RoFormerSeparator, SpectrogramSeparator).
     sampleRate = 44100.0;
 
     if (const auto mdx = getMdxParameters(model.id))
@@ -174,6 +232,9 @@ juce::Result ModelCatalogue::describeModel(const ModelInfo& model, double& sampl
 
     if (const auto roformer = getRoFormerParameters(model.id))
         return roformer->getStems(stems);
+
+    if (const auto spectrogram = getSpectrogramParameters(model.id))
+        return spectrogram->getStems(stems);
 
     return juce::Result::fail("The " + model.displayName + " model can't be run yet.");
 }
@@ -200,6 +261,18 @@ std::unique_ptr<Separator> ModelCatalogue::createSeparator(const ModelInfo& mode
     {
         std::unique_ptr<RoFormerSeparator> separator;
         if (const auto created = RoFormerSeparator::create(bytes, *roformer, options, separator); created.failed())
+        {
+            setError(error, created);
+            return nullptr;
+        }
+        return separator;
+    }
+
+    if (const auto spectrogram = getSpectrogramParameters(model.id))
+    {
+        std::unique_ptr<SpectrogramSeparator> separator;
+        if (const auto created = SpectrogramSeparator::create(bytes, *spectrogram, options, separator);
+            created.failed())
         {
             setError(error, created);
             return nullptr;
@@ -240,7 +313,8 @@ std::vector<ModelInfo> ModelCatalogue::getModelsFor(StemQuality quality)
 {
     switch (quality)
     {
-        case StemQuality::fast: return {getSixStemModel()};
+        case StemQuality::fast: return {getHtDemucs()};
+        case StemQuality::balanced: return {getScnetXl()};
         case StemQuality::ultra: return {getSixStemModel(), getBsRoFormerAnvuew(), getMelBandRoFormerKim()};
     }
     return {};
@@ -250,7 +324,8 @@ std::vector<ModelCatalogue::PipelineMember> ModelCatalogue::getPipelineFor(StemQ
 {
     switch (quality)
     {
-        case StemQuality::fast: return {PipelineMember{getSixStemModel(), false, {}}};
+        case StemQuality::fast: return {PipelineMember{getHtDemucs(), false, {}}};
+        case StemQuality::balanced: return {PipelineMember{getScnetXl(), false, {}}};
         case StemQuality::ultra:
         {
             // BS-RoFormer SW gives drums, bass, guitar, piano and other; its own vocals are left out so the
