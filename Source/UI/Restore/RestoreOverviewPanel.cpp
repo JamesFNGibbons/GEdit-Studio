@@ -176,7 +176,7 @@ void RestoreOverviewPanel::paint(juce::Graphics& g)
         const auto& row = rows[i];
         auto area = list.removeFromTop(theme::restoreOverviewRowHeight).withTrimmedBottom(4);
         const auto card = area.toFloat();
-        g.setColour(static_cast<int>(i) == hoverRow ? theme::cardHover : theme::restoreCard);
+        g.setColour(static_cast<int>(i) == hoverRow ? theme::panelRaised : theme::restoreCard);
         g.fillRoundedRectangle(card, theme::cornerRadius * 2.0f);
         g.setColour(theme::restoreCardOutline);
         g.drawRoundedRectangle(card.reduced(0.5f), theme::cornerRadius * 2.0f, 1.0f);
