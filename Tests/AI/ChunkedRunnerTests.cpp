@@ -420,6 +420,128 @@ public:
             expectLessThan(toDb(maxError(stems[1], input, 0, input.getNumSamples())), -90.0f);
             expectEquals(context.getProgress(), 1.0);
         }
+
+        testOutOfOrder();
+    }
+
+    /** A model whose output depends on the whole chunk, non-linearly, so any mistake in how chunks
+        are joined shows: stem 0 = tanh(1.7 x) + the chunk's mean, stem 1 = x * x - the chunk's first
+        sample. */
+    static juce::Result nonLinearModel(const juce::AudioBuffer<float>& chunk,
+                                       std::vector<juce::AudioBuffer<float>>& stems)
+    {
+        for (int ch = 0; ch < chunk.getNumChannels(); ++ch)
+        {
+            double sum = 0.0;
+            for (int i = 0; i < chunk.getNumSamples(); ++i)
+                sum += static_cast<double>(chunk.getSample(ch, i));
+            const auto mean = static_cast<float>(sum / static_cast<double>(chunk.getNumSamples()));
+            const auto first = chunk.getSample(ch, 0);
+            for (int i = 0; i < chunk.getNumSamples(); ++i)
+            {
+                const auto x = chunk.getSample(ch, i);
+                stems[0].setSample(ch, i, std::tanh(1.7f * x) + mean);
+                stems[1].setSample(ch, i, x * x - first);
+            }
+        }
+        return juce::Result::ok();
+    }
+
+    void testOutOfOrder()
+    {
+        beginTest("Out of order: starting at any chunk and wrapping round gives exactly the in-order output");
+        {
+            struct Case
+            {
+                int chunkLength, numOverlap, length;
+                ChunkWindow window;
+            };
+            const Case cases[] = {
+                {1000, 2, 9876, ChunkWindow::fade},  // the RoFormers' overlap
+                {1000, 4, 7777, ChunkWindow::hann},  // more chunks reach each stretch
+                {999, 4, 5003, ChunkWindow::fade},   // the step doesn't divide the chunk
+                {1000, 2, 1500, ChunkWindow::fade},  // too short to pad
+                {1000, 1, 4321, ChunkWindow::fade},  // butt-joined
+                {1024, 3, 20000, ChunkWindow::hann}, // many chunks
+            };
+
+            for (const auto& c : cases)
+            {
+                ChunkSettings settings;
+                settings.chunkLength = c.chunkLength;
+                settings.numOverlap = c.numOverlap;
+                settings.numStems = 2;
+                settings.window = c.window;
+                const auto input = makeNoise(c.length, c.length);
+
+                ChunkedRunner inOrder(settings);
+                std::vector<juce::AudioBuffer<float>> expected;
+                core::JobContext context;
+                expect(inOrder.run(input, nonLinearModel, expected, context).wasOk());
+
+                ChunkedRunner rotated(settings);
+                const auto numChunks = rotated.getNumChunks(c.length);
+                for (int firstChunk = 0; firstChunk < numChunks; ++firstChunk)
+                {
+                    std::vector<juce::AudioBuffer<float>> got(2, juce::AudioBuffer<float>(2, c.length));
+                    std::vector<int> timesWritten(static_cast<size_t>(c.length), 0);
+                    std::vector<int> firstWrites;
+
+                    const ChunkedRunner::ReadInputAt read =
+                        [&input, &c](juce::AudioBuffer<float>& dest, int destStart, int position, int count)
+                    {
+                        for (int ch = 0; ch < 2; ++ch)
+                            for (int i = 0; i < count; ++i)
+                                dest.setSample(ch, destStart + i,
+                                               position + i < c.length ? input.getSample(ch, position + i) : 0.0f);
+                        return juce::Result::ok();
+                    };
+                    const ChunkedRunner::WriteStemsAt write =
+                        [&got, &timesWritten, &firstWrites](const std::vector<juce::AudioBuffer<float>>& stems,
+                                                            int startSample, int position, int count)
+                    {
+                        firstWrites.push_back(position);
+                        for (size_t s = 0; s < 2; ++s)
+                            for (int ch = 0; ch < 2; ++ch)
+                                got[s].copyFrom(ch, position, stems[s], ch, startSample, count);
+                        for (int i = 0; i < count; ++i)
+                            ++timesWritten[static_cast<size_t>(position + i)];
+                        return juce::Result::ok();
+                    };
+
+                    core::JobContext rotatedContext;
+                    const auto result =
+                        rotated.runFrom(2, c.length, firstChunk, read, nonLinearModel, write, rotatedContext);
+                    expect(result.wasOk(), result.getErrorMessage());
+                    expectEquals(rotatedContext.getProgress(), 1.0);
+
+                    // Every sample written once ...
+                    int notOnce = 0;
+                    for (const auto times : timesWritten)
+                        if (times != 1)
+                            ++notOnce;
+                    expectEquals(notOnce, 0);
+
+                    // ... bit-identical to the in-order run ...
+                    int different = 0;
+                    for (size_t s = 0; s < 2; ++s)
+                        for (int ch = 0; ch < 2; ++ch)
+                            for (int i = 0; i < c.length; ++i)
+                                if (!juce::exactlyEqual(got[s].getSample(ch, i), expected[s].getSample(ch, i)))
+                                    ++different;
+                    expectEquals(different, 0);
+
+                    // ... starting where the chunk asked for finishes its stretch, not before.
+                    const auto firstStretch = firstChunk * rotated.getStep() - rotated.getPadding(c.length);
+                    if (!firstWrites.empty())
+                        expectGreaterOrEqual(firstWrites.front(), juce::jmax(0, firstStretch));
+                }
+
+                // getChunkAt: the chunk that finishes a sample.
+                expectEquals(rotated.getChunkAt(0, c.length), 0);
+                expectEquals(rotated.getChunkAt(c.length - 1, c.length), numChunks - 1);
+            }
+        }
     }
 };
 

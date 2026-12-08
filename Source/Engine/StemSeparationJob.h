@@ -24,6 +24,7 @@
 
 #include "AI/InferenceSession.h"
 #include "AI/ProviderSelector.h"
+#include "AI/Separation/ProviderFallbackSeparator.h"
 #include "AI/Stems.h"
 #include "Core/Jobs/Job.h"
 
@@ -80,6 +81,26 @@ public:
     /** The next `numSamples` samples of stem `index` (into separationStarted's `stems`), exactly as
         written to its file: `audio` from `startSample`, two channels. */
     virtual void stemWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, int numSamples) = 0;
+
+    /** `numSamples` samples of stem `index` for positions [position, position + numSamples) of the
+        stem, from `startSample` of `audio`: as stemWritten(), but anywhere, in any order (a
+        separation that starts at the playhead and wraps round). Each sample arrives once per
+        attempt. */
+    virtual void stemRangeWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample,
+                                  juce::int64 position, int numSamples)
+    {
+        juce::ignoreUnused(index, audio, startSample, position, numSamples);
+    }
+
+    /** What the separation is doing now, and on which engine (`onGpu`): a session being created
+        (preparing), a GPU's first chunk being checked (checking), or separating. May come before
+        separationStarted(). */
+    virtual void phaseChanged(ai::SeparationPhase phase, bool onGpu) { juce::ignoreUnused(phase, onGpu); }
+
+    /** A GPU failed part-way and the separation starts again from the beginning on the next engine
+        (ai::ProviderFallbackSeparator): stemWritten() starts again from sample 0 of each stem, with
+        the same stems, length and rate (separationStarted() isn't called again). */
+    virtual void separationRestarted() {}
 };
 
 /** Where stems are cached and which separator makes them. The defaults are the app's; tests replace
@@ -95,14 +116,22 @@ struct StemSeparationOptions
     SeparatorFactory makeSeparator; // empty: the catalogue's model
     juce::String modelId;           // cache key when makeSeparator is set; else the catalogue's id
 
-    /** Where the catalogue's models run (ignored when makeSeparator is set). automatic benchmarks
-        each model on first use where GPU acceleration is available (ai::ProviderSelector); the app
-        passes ai::AccelerationSettings::get(). */
+    /** Where the catalogue's models run (ignored when makeSeparator is set). automatic runs each
+        model on the GPU first where GPU acceleration is available, checking its first chunk and
+        falling back to Core ML, then the CPU (ai::ProviderFallbackSeparator); the app passes
+        ai::AccelerationSettings::get(). */
     ai::AccelerationMode acceleration = ai::AccelerationMode::cpuOnly;
 
     /** Where acceleration decisions and Core ML's compiled models are kept. Empty: the default
         io::AccelerationCache folder. */
     juce::File accelerationCacheFolder;
+
+    /** Where to separate first, in seconds into the file ("instant stems" from the playhead): the
+        separation does from here to the end, then wraps round to the start, and the live previews
+        fill in from here (StemSeparationObserver::stemRangeWritten). The stem files are identical
+        either way. 0, a separator that can't start elsewhere (Ultra's pipeline, MDX-Net), or a file
+        not at the model's rate (44.1 kHz): in order from the start. */
+    double startSeconds = 0.0;
 
     /** Told about each stem as it is written (live previews). Optional. */
     std::shared_ptr<StemSeparationObserver> observer;
@@ -152,25 +181,32 @@ public:
         each model is read. Worker thread. */
     static juce::Result makeCatalogueSeparator(ai::StemQuality quality, std::unique_ptr<ai::Separator>& separator);
 
-    /** Inference options by model id; a model that isn't listed gets the catalogue's
-        (ai::ModelCatalogue::getInferenceOptions()). */
-    using InferenceOptionsByModel = std::map<juce::String, ai::InferenceOptions>;
+    /** How the catalogue's models run in one job. */
+    struct CatalogueRun
+    {
+        /** cpuOnly: every model on the CPU, as makeCatalogueSeparator(quality, separator) does.
+            automatic (where GPU acceleration is available): each model GPU first, wrapped in an
+            ai::ProviderFallbackSeparator over ai::ProviderSelector::getTryOrder(), which records
+            what worked and what failed in the io::AccelerationCache. Nothing is benchmarked. */
+        ai::AccelerationMode acceleration = ai::AccelerationMode::cpuOnly;
 
-    /** makeCatalogueSeparator() running each model with its entry in `optionsByModel` (from
-        chooseProviders()). Worker thread. */
+        /** Where decisions and Core ML's compiled models are kept; empty: the default folder. */
+        juce::File accelerationCacheFolder;
+
+        /** Told what each model is doing (worker thread). Optional. */
+        std::function<void(ai::SeparationPhase, ai::ExecutionProvider)> phaseChanged;
+
+        /** Providers that failed during this job, by model id, so a separation that starts again
+            skips them even if their failure couldn't be stored. Optional. */
+        std::shared_ptr<std::map<juce::String, std::vector<ai::ExecutionProvider>>> failed;
+    };
+
+    /** makeCatalogueSeparator() running the models as `run` says. Worker thread. */
     static juce::Result makeCatalogueSeparator(ai::StemQuality quality, std::unique_ptr<ai::Separator>& separator,
-                                               const InferenceOptionsByModel& optionsByModel);
+                                               const CatalogueRun& run);
 
-    /** Chooses where each installed model `quality` needs runs (ai::SeparatorBenchmark::chooseOptions
-        with `mode` and the io::AccelerationCache in `cacheFolder`, or the default one when it is
-        empty) and fills `optionsByModel`. A model that hasn't been benchmarked yet is measured now,
-        with the status "Optimising Separation for this Mac..." and the benchmark's progress on
-        `context`. In cpuOnly mode, or where GPU acceleration isn't available, nothing is measured and
-        `optionsByModel` stays empty. Returns ok, core::Job::cancelledResult(), or a failure if a
-        decision couldn't be stored. Worker thread. */
-    static juce::Result chooseProviders(ai::StemQuality quality, ai::AccelerationMode mode,
-                                        const juce::File& cacheFolder, core::JobContext& context,
-                                        InferenceOptionsByModel& optionsByModel);
+    /** How many times a separation starts again after a GPU failed part-way, before giving up. */
+    static constexpr int maxAttempts = 3;
 
     /** "GEdit Studio Stems" next to the settings file. Any thread. */
     static juce::File getDefaultCacheFolder();

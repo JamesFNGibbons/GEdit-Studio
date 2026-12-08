@@ -273,7 +273,7 @@ juce::Result SeparatorBenchmark::chooseOptions(const ModelInfo& model, const io:
     if (!ModelCatalogue::canUseGpu(model.id))
         return juce::Result::ok(); // the CPU, without benchmarking a GPU it would not use
 
-    const BenchmarkLimits limits;
+    const auto limits = BenchmarkLimits::forThisComputer();
     const auto fileName = model.fileName;
     const auto measure = makeMeasure(
         model, [&store, fileName](juce::MemoryBlock& bytes) { return store.read(fileName, bytes); }, cache, limits,

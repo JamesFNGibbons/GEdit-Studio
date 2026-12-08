@@ -129,6 +129,10 @@ Ort::Session makeSession(std::span<const std::byte> model, ExecutionProvider pro
         options.DisableCpuMemArena();
     if (settings.useDeviceAllocatorForInitializers)
         options.AddConfigEntry(kOrtSessionOptionsUseDeviceAllocatorForInitializers, "1");
+    if (!settings.enableMemoryPattern)
+        options.DisableMemPattern();
+    if (settings.disablePrepacking)
+        options.AddConfigEntry(kOrtSessionOptionsConfigDisablePrepacking, "1");
 
     if (provider != ExecutionProvider::cpu)
     {
@@ -313,6 +317,11 @@ InferenceOptions InferenceOptions::forLargeGpuModel(ExecutionProvider provider, 
     options.coreMLModelCacheDirectory = coreMLCacheDirectory;
     options.webGpuPreferredLayout = WebGpuLayout::nchw;
     options.webGpuGraphCapture = false;
+    // Memory (see the header): forLargeCpuModel() already sends the weights to the device allocator
+    // and turns the CPU arena off; on the GPU the memory pattern planner only duplicates the
+    // provider's buffers, and on WebGPU the CPU's pre-packed weight copies are never used.
+    options.enableMemoryPattern = false;
+    options.disablePrepacking = provider == ExecutionProvider::webGpu;
     return options;
 }
 

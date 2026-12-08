@@ -53,6 +53,10 @@ namespace gedit::ai
     falls back to the CPU, or whose footprint is already over the budget once it is created (before
     anything runs), fails.
 
+    Separation no longer runs this before separating (it goes GPU first and checks the first real
+    chunk: ai::ProviderFallbackSeparator); the full benchmark stays for tools and diagnostics, with
+    the machine's adaptive budget (FootprintBudget).
+
     Static only. Worker thread (inside a core::Job). */
 struct SeparatorBenchmark
 {

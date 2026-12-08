@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -140,7 +140,19 @@ public:
     juce::Result separateStream(int length, const MixReader& readMix, const StemWriter& writeStems,
                                 const std::atomic<bool>* cancel, const Progress& progress) override;
 
+    /** From the chunk that finishes `firstSample` to the end, then from the start
+        (ChunkedRunner::runFrom): the same results as separateStream(), sooner where it matters. */
+    bool canSeparateFrom() const override { return true; }
+    juce::Result separateFrom(int length, int firstSample, const MixRangeReader& readMix,
+                              const StemRangeWriter& writeStems, const std::atomic<bool>* cancel,
+                              const Progress& progress) override;
+
 private:
+    /** separateStream() (readInOrder and writeInOrder set) or separateFrom() (readAt and writeAt). */
+    juce::Result runChunks(int length, int firstSample, const MixReader* readInOrder, const StemWriter* writeInOrder,
+                           const MixRangeReader* readAt, const StemRangeWriter* writeAt,
+                           const std::atomic<bool>* cancel, const Progress& progress);
+
     RoFormerParameters params;
     Network network;
     juce::String provider;

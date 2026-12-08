@@ -640,55 +640,68 @@ bool MainComponent::separateTrack(const juce::Uuid& trackId, ai::StemQuality qua
     engine::StemSeparationOptions stemOptions;
     stemOptions.observer = preview;
     stemOptions.acceleration = ai::AccelerationSettings::get(settings);
+
+    // "Instant stems": separate from where the playhead is in this source first, when it is over one
+    // of the track's clips of it, then wrap round to the start.
+    const auto playhead = engine.getPositionBeats();
+    for (const auto& clip : track->clips)
+        if (clip.sourceId == source->id && playhead >= clip.timelineStartBeats && playhead < edit.getClipEndBeats(clip))
+        {
+            stemOptions.startSeconds = std::max(0.0, edit.clipBeatToSourceSeconds(clip, playhead));
+            break;
+        }
     const auto safe = juce::Component::SafePointer<MainComponent>(this);
-    stemJob = jobQueue.add(std::make_unique<engine::StemSeparationJob>(
-                               std::move(job),
-                               [safe, preview](engine::StemSeparationResult result)
-                               {
-                                   if (safe == nullptr)
-                                       return;
-                                   safe->stemJob = 0;
-                                   safe->endStemAudition();
-                                   // No preview when the stems came from the cache (nothing was
-                                   // separated), or when it failed or was cancelled.
-                                   if (result.result.failed() || !preview->hasStarted())
-                                       if (safe->stemsPanel.getStemPreviewList().getPreview() == preview)
-                                           safe->stemsPanel.setStemPreview(nullptr);
-                                   if (result.result.failed())
-                                   {
-                                       safe->stemsPanel.setBusy(false);
-                                       safe->statusBar.clearProgress();
-                                       if (!core::Job::isCancelledResult(result.result))
-                                       {
-                                           safe->stemsPanel.setStatus(result.result.getErrorMessage(), true);
-                                           safe->statusBar.setMessage("Stem separation failed: " +
-                                                                      result.result.getErrorMessage());
-                                       }
-                                       else
-                                       {
-                                           safe->stemsPanel.setStatus("Cancelled.");
-                                           safe->statusBar.setMessage("Stem separation cancelled");
-                                       }
-                                       return;
-                                   }
-                                   std::vector<std::pair<juce::String, juce::File>> files;
-                                   for (const auto& stem : result.stems)
-                                       files.emplace_back(ai::getStemName(stem.stem), stem.file);
-                                   safe->importStems(safe->stemTrack, std::move(files));
-                               },
-                               std::move(stemOptions)),
-                           {},
-                           [safe, progressLabel](double progress, const juce::String& status)
-                           {
-                               // Progress always arrives before completion, while stemJob is still set.
-                               if (safe == nullptr || safe->stemJob == 0)
-                                   return;
-                               // The one-off GPU benchmark says so; otherwise "Separating <file>...".
-                               const auto label = status.startsWith("Optimising") ? status : progressLabel;
-                               safe->stemsPanel.setStatus(label);
-                               safe->stemsPanel.setProgress(static_cast<float>(progress));
-                               safe->statusBar.setProgress(label, static_cast<float>(progress));
-                           });
+    stemJob = jobQueue.add(
+        std::make_unique<engine::StemSeparationJob>(
+            std::move(job),
+            [safe, preview](engine::StemSeparationResult result)
+            {
+                if (safe == nullptr)
+                    return;
+                safe->stemJob = 0;
+                safe->endStemAudition();
+                // No preview when the stems came from the cache (nothing was
+                // separated), or when it failed or was cancelled.
+                if (result.result.failed() || !preview->hasStarted())
+                    if (safe->stemsPanel.getStemPreviewList().getPreview() == preview)
+                        safe->stemsPanel.setStemPreview(nullptr);
+                if (result.result.failed())
+                {
+                    safe->stemsPanel.setBusy(false);
+                    safe->statusBar.clearProgress();
+                    if (!core::Job::isCancelledResult(result.result))
+                    {
+                        safe->stemsPanel.setStatus(result.result.getErrorMessage(), true);
+                        safe->statusBar.setMessage("Stem separation failed: " + result.result.getErrorMessage());
+                    }
+                    else
+                    {
+                        safe->stemsPanel.setStatus("Cancelled.");
+                        safe->statusBar.setMessage("Stem separation cancelled");
+                    }
+                    return;
+                }
+                std::vector<std::pair<juce::String, juce::File>> files;
+                for (const auto& stem : result.stems)
+                    files.emplace_back(ai::getStemName(stem.stem), stem.file);
+                safe->importStems(safe->stemTrack, std::move(files));
+            },
+            std::move(stemOptions)),
+        {},
+        [safe, progressLabel](double progress, const juce::String& status)
+        {
+            // Progress always arrives before completion, while stemJob is still set.
+            if (safe == nullptr || safe->stemJob == 0)
+                return;
+            // The phase and engine ("Preparing the GPU...", "Separating on the
+            // GPU, 4.2x real time"); otherwise "Separating <file>...".
+            const bool phaseStatus = status.startsWith("Preparing") || status.startsWith("Checking the GPU") ||
+                                     status.startsWith("Separating on") || status.startsWith("Loading the model");
+            const auto label = phaseStatus ? status : progressLabel;
+            safe->stemsPanel.setStatus(label);
+            safe->stemsPanel.setProgress(static_cast<float>(progress));
+            safe->statusBar.setProgress(label, static_cast<float>(progress));
+        });
     return true;
 }
 
@@ -707,12 +720,15 @@ bool MainComponent::auditionStem(size_t stem, juce::int64 startSample)
     if (preview == nullptr)
         return false;
     const auto rate = preview->getSampleRate();
-    auto source = preview->createAudition(stem);
-    if (source == nullptr || rate <= 0.0)
+    // Within a stretch that is separated now (the stretches may start anywhere when separating from
+    // the playhead): the one clicked, else the next ready one. The source ends where it ends.
+    const auto range = preview->getAudibleRange(stem, startSample);
+    if (!range.has_value() || rate <= 0.0)
         return false;
-
-    // Within what is separated now: the source ends there.
-    const auto start = juce::jlimit(juce::int64{0}, source->getTotalLength() - 1, startSample);
+    const auto start = range->contains(startSample) ? startSample : range->start;
+    auto source = preview->createAudition(stem, start);
+    if (source == nullptr)
+        return false;
     if (!engine.previewSource(std::move(source), rate, static_cast<double>(start) / rate))
         return false;
     stemAuditionSerial = engine.getPreviewSerial();

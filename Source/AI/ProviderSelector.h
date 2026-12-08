@@ -45,7 +45,7 @@ namespace gedit::ai
 /** Whether models may run on the GPU. */
 enum class AccelerationMode
 {
-    automatic, ///< each model runs where an on-device benchmark found it fastest (GPU or CPU)
+    automatic, ///< each model runs on the GPU when it can (checked on its first chunk), else the CPU
     cpuOnly    ///< every model runs on the CPU
 };
 
@@ -99,11 +99,37 @@ juce::String toString(ExecutionProvider provider);
 /** The provider toString() wrote as `text`, or nullopt. Any thread. */
 std::optional<ExecutionProvider> executionProviderFromString(const juce::String& text);
 
+/** How much the process footprint may grow for one model on the GPU. A fixed 3 GB rejected WebGPU
+    for BS-RoFormer SW on a 16 GB M4 (it needs about 5.1 GB, and runs 3.3x faster than the CPU), so
+    the budget adapts to the machine: the larger of minimumBytes and half of what the computer has
+    left (physical memory less the app's current footprint), capped at maximumBytes.
+    core::MemoryGuard (1.5 GB free system-wide) is still checked before every chunk, so the budget
+    never pushes the computer into swap by itself. Static only. */
+struct FootprintBudget
+{
+    static constexpr std::int64_t minimumBytes = std::int64_t{3} * 1024 * 1024 * 1024;
+    static constexpr std::int64_t maximumBytes = std::int64_t{8} * 1024 * 1024 * 1024;
+
+    /** max(minimumBytes, (physicalBytes - footprintBytes) / 2), capped at maximumBytes. An unknown
+        physical size gives minimumBytes; an unknown footprint counts as 0. Any thread. */
+    static std::int64_t compute(std::optional<std::int64_t> physicalBytes, std::optional<std::int64_t> footprintBytes);
+
+    /** compute() for this computer now (juce::SystemStats' memory size and
+        core::MemoryGuard::queryProcessFootprintBytes()). Any thread except the audio thread. */
+    static std::int64_t forThisComputer();
+
+private:
+    FootprintBudget() = delete;
+};
+
 /** What the benchmark allows a GPU candidate. */
 struct BenchmarkLimits
 {
     /** The most the process footprint may grow while the candidate is created and run. */
-    std::int64_t footprintBudgetBytes = std::int64_t{3} * 1024 * 1024 * 1024;
+    std::int64_t footprintBudgetBytes = FootprintBudget::minimumBytes;
+
+    /** The defaults with FootprintBudget::forThisComputer() as the budget. */
+    static BenchmarkLimits forThisComputer();
 
     /** The largest difference from the CPU's output allowed, as RMS(candidate - cpu) / RMS(cpu):
         0.1 is -20 dB, generous enough for fp16 arithmetic on the GPU and far below a broken result. */
@@ -143,18 +169,23 @@ struct CandidateResult
     juce::String reason; ///< why it was rejected; empty when accepted
 };
 
-/** The benchmark's outcome for one model, as stored in its decision file. */
+/** Where one model runs, as stored in its decision file: written by the GPU-first separation
+    (ProviderSelector::recordTrying / recordSuccess / recordFailure) or by the full benchmark
+    (ProviderSelector::choose). */
 struct ProviderDecision
 {
-    /** Bumped when the benchmark changes enough that old decisions should be redone. */
-    static constexpr int formatVersion = 1;
+    /** Bumped when the way decisions are made changes enough that old ones should be redone.
+        2: GPU first, checked on the first real chunk. Version 1 files (the up-front benchmark with a
+        fixed 3 GB budget, which chose the CPU for BS-RoFormer SW only because WebGPU needed more
+        memory than that) are ignored, so those models try the GPU again. */
+    static constexpr int formatVersion = 2;
 
     ExecutionProvider provider = ExecutionProvider::cpu; ///< where the model runs
     juce::String runtimeVersion;                         ///< ONNX Runtime's version when it was decided
-    std::vector<CandidateResult> candidates;             ///< every provider measured, CPU included
+    std::vector<CandidateResult> candidates;             ///< every provider measured or tried, CPU included
     std::vector<ExecutionProvider> badProviders;         ///< failed or crashed: never tried again for this model
-    std::optional<ExecutionProvider> testing;            ///< being measured; still set after a crash
-    bool complete = false;                               ///< false: the benchmark didn't finish
+    std::optional<ExecutionProvider> testing;            ///< being measured or checked; still set after a crash
+    bool complete = false; ///< true once a provider has been settled on (it ran and its output was sound)
 
     juce::var toVar() const;
 
@@ -162,9 +193,18 @@ struct ProviderDecision
     static std::optional<ProviderDecision> fromVar(const juce::var& value);
 };
 
-/** Chooses where each model runs, by measuring it on this computer once and remembering the answer.
+/** Chooses where each model runs and remembers it.
 
-    In AccelerationMode::automatic, on a computer where GPU acceleration is available, the first use
+    GPU first (what separation uses): getTryOrder() gives the providers to try, the GPU ones first
+    (WebGPU, then Core ML) and the CPU last, leaving out any that failed or crashed for the model
+    before. ai::ProviderFallbackSeparator goes down that list: it creates the session, checks the
+    first real chunk's output, and on any failure moves to the next provider, recording each step
+    here (recordTrying() before a GPU session is created, recordSuccess() once its first output
+    passed the check, recordFailure() when it failed), so a provider that fails or crashes the app
+    is never tried again for the model. Nothing is measured up front.
+
+    The full benchmark (choose(), below) is no longer on the separation path; it stays for tools
+    and tests. In AccelerationMode::automatic, on a computer where GPU acceleration is available, the first use
     of a model runs a benchmark: one chunk of noise through the model on the CPU (the reference, when
     there is memory for it) and on each GPU candidate in turn (WebGPU, then Core ML), with
     core::MemoryGuard::check() before each. A candidate is rejected if its session can't be created
@@ -254,9 +294,47 @@ public:
         when the catalogue has no hash for it. Any thread. */
     static juce::String getCacheKey(const ModelInfo& model);
 
-    /** Forgets the decision for `model` and its Core ML cache ("Re-test"), so the next use benchmarks
-        again. Any thread except the audio thread. */
+    /** Forgets the decision for `model` and its Core ML cache ("Re-test"), so the next use tries the
+        GPU again from the start. Any thread except the audio thread. */
     static juce::Result forget(const ModelInfo& model, const io::AccelerationCache& cache);
+
+    // --- GPU first ------------------------------------------------------------------------------
+
+    /** The providers to try for a model, in order: in cpuOnly mode, or where GPU acceleration isn't
+        available, just the CPU. Otherwise environment.gpuCandidates (WebGPU, then Core ML) less the
+        providers `stored` marks bad (or was testing when the app stopped: it crashed), the provider
+        `stored` settled on (if any, and still a candidate) moved to the front, and the CPU last.
+        `stored` from another ONNX Runtime version should be passed as nullopt. Any thread. */
+    static std::vector<ExecutionProvider> getTryOrder(AccelerationMode mode, const Environment& environment,
+                                                      const std::optional<ProviderDecision>& stored);
+
+    /** getTryOrder() with the decision stored for `key` (if it is for environment.runtimeVersion).
+        Any thread except the audio thread. */
+    static std::vector<ExecutionProvider> getTryOrder(const juce::String& key, AccelerationMode mode,
+                                                      const Environment& environment,
+                                                      const io::AccelerationCache& cache);
+
+    /** Notes in `key`'s decision that `provider` is about to be tried (its session created and first
+        chunk checked), so a crash meanwhile marks it bad. A write that fails only loses that
+        protection, so it is ignored. Any thread except the audio thread. */
+    static void recordTrying(const juce::String& key, ExecutionProvider provider, const juce::String& runtimeVersion,
+                             const io::AccelerationCache& cache);
+
+    /** Undoes recordTrying() when the attempt ended with no verdict (cancelled, low on memory), so
+        the provider isn't taken for one that crashed. Any thread except the audio thread. */
+    static void recordAbandoned(const juce::String& key, const juce::String& runtimeVersion,
+                                const io::AccelerationCache& cache);
+
+    /** Notes that `provider` ran the model and its output passed the check: the decision becomes
+        complete with `provider`. Any thread except the audio thread. */
+    static juce::Result recordSuccess(const juce::String& key, ExecutionProvider provider,
+                                      const juce::String& runtimeVersion, const io::AccelerationCache& cache);
+
+    /** Notes that `provider` failed for the model (`reason` kept for the record): it is marked bad,
+        and if it was the settled provider the decision is no longer complete. Any thread except the
+        audio thread. */
+    static juce::Result recordFailure(const juce::String& key, ExecutionProvider provider, const juce::String& reason,
+                                      const juce::String& runtimeVersion, const io::AccelerationCache& cache);
 
 private:
     ProviderSelector() = delete;

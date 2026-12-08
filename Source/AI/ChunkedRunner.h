@@ -150,7 +150,41 @@ public:
     juce::Result runStream(int numChannels, int length, const ReadInput& readInput, const ProcessChunk& process,
                            const WriteStems& writeOutput, core::JobContext& context);
 
+    /** Fills `numSamples` samples of `dest` from `destStart` with input samples [position,
+        position + numSamples) (zeros past the end), in any order. Return a failed Result to stop. */
+    using ReadInputAt =
+        std::function<juce::Result(juce::AudioBuffer<float>& dest, int destStart, int position, int numSamples)>;
+
+    /** Takes finished output for samples [position, position + numSamples) of every stem, at
+        `startSample` of the matching buffer in `stems` (owned by the runner, valid during the
+        call). Each sample is written exactly once, in any order. Return a failed Result to stop. */
+    using WriteStemsAt = std::function<juce::Result(const std::vector<juce::AudioBuffer<float>>& stems, int startSample,
+                                                    int position, int numSamples)>;
+
+    /** The chunk whose finished output includes input sample `sample` of an input `length` long:
+        where a run should start to have that sample early. Any thread. */
+    int getChunkAt(int sample, int length) const noexcept;
+
+    /** runStream() starting at chunk `firstChunk` (clamped) and wrapping round: chunks firstChunk to
+        the last, then 0 to firstChunk - 1, so the output from firstChunk's stretch on is ready first
+        ("instant stems" from the playhead). The output is bit-identical to runStream()'s, written
+        at its positions out of order.
+
+        How: from firstChunk on, the overlap-add starts fresh, which is exactly the in-order sum
+        for every stretch no earlier chunk reaches; the stretches of the first few chunks (those the
+        chunks before firstChunk still reach: ceil(chunkLength / step) - 1 of them) aren't written
+        then, and those chunks' raw outputs are kept (one chunk of outputs each: 28 MB for
+        BS-RoFormer SW). After the wrap, chunks 0 to firstChunk - 1 run in order from a fresh sum
+        and the kept outputs are added again in order, without another model call, so every sum
+        is made in the same order as in runStream(). The input is read where it is needed (once per
+        chunk, and the overlap again after the wrap). Worker thread. */
+    juce::Result runFrom(int numChannels, int length, int firstChunk, const ReadInputAt& readInput,
+                         const ProcessChunk& process, const WriteStemsAt& writeOutput, core::JobContext& context);
+
 private:
+    juce::Result runOrdered(int numChannels, int length, int firstChunk, const ReadInputAt& readInput,
+                            const ProcessChunk& process, const WriteStemsAt& writeOutput, core::JobContext& context);
+
     ChunkSettings settings;
     int step = 1;
     std::vector<float> window;
@@ -162,6 +196,7 @@ private:
     std::vector<double> weights; // window sums for padded positions [chunkStart, chunkStart + chunkLength)
     std::vector<juce::AudioBuffer<float>> sums; // overlap-added output, positions as `weights`
     juce::AudioBuffer<float> history;           // input samples [historyStart, historyStart + historyCount)
+    std::vector<std::vector<juce::AudioBuffer<float>>> held; // runFrom(): kept chunk outputs
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ChunkedRunner)
 };

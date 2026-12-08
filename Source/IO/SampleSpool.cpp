@@ -72,12 +72,22 @@ SampleSpool::~SampleSpool()
 
 juce::Result SampleSpool::append(const juce::AudioBuffer<float>& buffer, int startSample, int numSamples)
 {
+    return writeAt(written, buffer, startSample, numSamples);
+}
+
+juce::Result SampleSpool::writeAt(juce::int64 startFrame, const juce::AudioBuffer<float>& buffer, int startSample,
+                                  int numSamples)
+{
     if (numSamples <= 0)
         return juce::Result::ok();
     if (stream == nullptr)
         return juce::Result::fail("The preview file " + file.getFullPathName() + " is closed.");
-    if (startSample < 0 || startSample + numSamples > buffer.getNumSamples())
+    if (startSample < 0 || startSample + numSamples > buffer.getNumSamples() || startFrame < 0)
         return juce::Result::fail("Audio of the wrong size was written to a preview file.");
+
+    const auto frameBytes = static_cast<juce::int64>(static_cast<size_t>(channels) * sizeof(float));
+    if (!stream->setPosition(startFrame * frameBytes))
+        return juce::Result::fail("Couldn't write to " + file.getFullPathName() + ".");
 
     const auto numChannels = static_cast<size_t>(channels);
     const auto count = static_cast<size_t>(numSamples);
@@ -107,7 +117,7 @@ juce::Result SampleSpool::append(const juce::AudioBuffer<float>& buffer, int sta
     if (const auto status = stream->getStatus(); status.failed())
         return juce::Result::fail("Couldn't write to " + file.getFullPathName() + ": " + status.getErrorMessage());
 
-    written += numSamples;
+    written = std::max(written, startFrame + numSamples);
     frames.store(written, std::memory_order_release);
     return juce::Result::ok();
 }

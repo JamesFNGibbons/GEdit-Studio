@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -330,6 +330,25 @@ juce::Result RoFormerSeparator::separate(const juce::AudioBuffer<float>& mix,
 juce::Result RoFormerSeparator::separateStream(int numSamples, const MixReader& readMix, const StemWriter& writeStems,
                                                const std::atomic<bool>* cancel, const Progress& progress)
 {
+    if (!readMix || !writeStems)
+        return juce::Result::fail("The separation was set up wrongly.");
+    return runChunks(numSamples, 0, &readMix, &writeStems, nullptr, nullptr, cancel, progress);
+}
+
+juce::Result RoFormerSeparator::separateFrom(int numSamples, int firstSample, const MixRangeReader& readMix,
+                                             const StemRangeWriter& writeStems, const std::atomic<bool>* cancel,
+                                             const Progress& progress)
+{
+    if (!readMix || !writeStems)
+        return juce::Result::fail("The separation was set up wrongly.");
+    return runChunks(numSamples, firstSample, nullptr, nullptr, &readMix, &writeStems, cancel, progress);
+}
+
+juce::Result RoFormerSeparator::runChunks(int numSamples, int firstSample, const MixReader* readInOrder,
+                                          const StemWriter* writeInOrder, const MixRangeReader* readAt,
+                                          const StemRangeWriter* writeAt, const std::atomic<bool>* cancel,
+                                          const Progress& progress)
+{
     const auto isCancelled = [cancel] { return cancel != nullptr && cancel->load(); };
 
     if (const auto valid = params.validate(); valid.failed())
@@ -338,7 +357,8 @@ juce::Result RoFormerSeparator::separateStream(int numSamples, const MixReader& 
         return juce::Result::fail("Stem separation needs a stereo mix.");
     if (!network)
         return juce::Result::fail("The separation model isn't loaded.");
-    if (numSamples < 0 || !readMix || !writeStems)
+    const bool inOrder = readInOrder != nullptr && writeInOrder != nullptr;
+    if (numSamples < 0 || (!inOrder && (readAt == nullptr || writeAt == nullptr)))
         return juce::Result::fail("The separation was set up wrongly.");
 
     const int numChannels = params.numChannels;
@@ -353,6 +373,13 @@ juce::Result RoFormerSeparator::separateStream(int numSamples, const MixReader& 
     dsp::Istft istft(params.fftSize, params.hopSize);
     dsp::Spectrogram spectrum;
 
+    // Memory (checked for the GPU work): every buffer here is made once per run and reused for every
+    // chunk, never per chunk. The STFT of one chunk (`spectrum`, about 19 MB for BS-RoFormer SW) is
+    // the only spectrogram that exists: it is overwritten by the next chunk, and no chunk's spectrum
+    // outlives its own process() call. The network's outputs are written in place (the session gets
+    // `outReal` / `outImag` already sized and fills them without a copy, see create()), and the
+    // inputs are passed without copying (TensorView). The tensors are float32: the fp16 models take
+    // and return float32 (only their weights are fp16), so there is no conversion to avoid.
     // Planar [C, F, T] per real / imaginary part, as the graph takes it; outputs [S, C, F, T].
     const auto plane = static_cast<size_t>(numChannels) * static_cast<size_t>(numBins) * static_cast<size_t>(numFrames);
     std::vector<float> real(plane), imag(plane), outReal(numStems * plane), outImag(numStems * plane),
@@ -408,7 +435,7 @@ juce::Result RoFormerSeparator::separateStream(int numSamples, const MixReader& 
 
     const auto read = [&](juce::AudioBuffer<float>& dest, int destStart, int count) -> juce::Result
     {
-        if (const auto loaded = readMix(dest, destStart, count); loaded.failed() || !params.outputComplement)
+        if (const auto loaded = (*readInOrder)(dest, destStart, count); loaded.failed() || !params.outputComplement)
             return loaded;
         if (pending.getNumSamples() < pendingCount + count)
             pending.setSize(numChannels, pendingCount + count, true, false, true);
@@ -421,7 +448,7 @@ juce::Result RoFormerSeparator::separateStream(int numSamples, const MixReader& 
     const auto write = [&](const std::vector<juce::AudioBuffer<float>>& stems, int start, int count) -> juce::Result
     {
         if (!params.outputComplement)
-            return writeStems(stems, start, count);
+            return (*writeInOrder)(stems, start, count);
         if (count > pendingCount || stems.empty())
             return juce::Result::fail("The separation got ahead of its input.");
 
@@ -446,7 +473,41 @@ juce::Result RoFormerSeparator::separateStream(int numSamples, const MixReader& 
         }
         pendingCount -= count;
         written += count;
-        return writeStems(outputs, 0, count);
+        return (*writeInOrder)(outputs, 0, count);
+    };
+
+    // Out of order (separateFrom()): the complement reads the mix for exactly the samples written,
+    // the same samples the in-order run keeps in `pending`, so the results are identical.
+    juce::AudioBuffer<float> mixRange;
+    const auto writeRange = [&](const std::vector<juce::AudioBuffer<float>>& stems, int start, int position,
+                                int count) -> juce::Result
+    {
+        if (!params.outputComplement)
+            return (*writeAt)(stems, start, position, count);
+        if (stems.empty())
+            return juce::Result::fail("The separation model returned no stems.");
+
+        outputs.resize(numStems + 1);
+        for (auto& output : outputs)
+            if (output.getNumChannels() != numChannels || output.getNumSamples() < count)
+                output.setSize(numChannels, count, false, false, true);
+        if (mixRange.getNumChannels() != numChannels || mixRange.getNumSamples() < count)
+            mixRange.setSize(numChannels, count, false, false, true);
+        if (const auto loaded = (*readAt)(mixRange, 0, position, count); loaded.failed())
+            return loaded;
+        for (size_t s = 0; s < numStems; ++s)
+            for (int c = 0; c < numChannels; ++c)
+                outputs[s].copyFrom(c, 0, stems[s], c, start, count);
+        for (int c = 0; c < numChannels; ++c)
+        {
+            const auto* in = mixRange.getReadPointer(c);
+            const auto* first = stems.front().getReadPointer(c, start);
+            auto* out = outputs[numStems].getWritePointer(c);
+            for (int i = 0; i < count; ++i)
+                out[i] = in[i] - first[i];
+        }
+        written += count;
+        return (*writeAt)(outputs, 0, position, count);
     };
 
     ChunkSettings settings;
@@ -465,7 +526,10 @@ juce::Result RoFormerSeparator::separateStream(int numSamples, const MixReader& 
     contextPointer = &context;
 
     ChunkedRunner runner(settings);
-    if (const auto ran = runner.runStream(numChannels, numSamples, read, process, write, context); ran.failed())
+    const auto ran = inOrder ? runner.runStream(numChannels, numSamples, read, process, write, context)
+                             : runner.runFrom(numChannels, numSamples, runner.getChunkAt(firstSample, numSamples),
+                                              *readAt, process, writeRange, context);
+    if (ran.failed())
         return isCancelled() ? core::Job::cancelledResult() : ran;
     if (params.outputComplement && written != numSamples)
         return juce::Result::fail("The separation model returned audio of the wrong length.");

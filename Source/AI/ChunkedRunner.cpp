@@ -140,6 +140,48 @@ juce::Result ChunkedRunner::runStream(int numChannels, int length, const ReadInp
                                       const ProcessChunk& process, const WriteStems& writeOutput,
                                       core::JobContext& context)
 {
+    if (!readInput || !writeOutput)
+        return juce::Result::fail("The separation model's chunk settings are invalid.");
+
+    // In order from the first chunk, the input is read and the output written strictly in order.
+    int nextRead = 0;
+    const ReadInputAt readAt =
+        [&readInput, &nextRead](juce::AudioBuffer<float>& dest, int destStart, int position, int count)
+    {
+        if (position != nextRead)
+            return juce::Result::fail("The chunked run read its input out of order.");
+        nextRead += count;
+        return readInput(dest, destStart, count);
+    };
+    const WriteStemsAt writeAt =
+        [&writeOutput](const std::vector<juce::AudioBuffer<float>>& stems, int startSample, int position, int count)
+    {
+        juce::ignoreUnused(position);
+        return writeOutput(stems, startSample, count);
+    };
+    return runOrdered(numChannels, length, 0, readAt, process, writeAt, context);
+}
+
+juce::Result ChunkedRunner::runFrom(int numChannels, int length, int firstChunk, const ReadInputAt& readInput,
+                                    const ProcessChunk& process, const WriteStemsAt& writeOutput,
+                                    core::JobContext& context)
+{
+    return runOrdered(numChannels, length, firstChunk, readInput, process, writeOutput, context);
+}
+
+int ChunkedRunner::getChunkAt(int sample, int length) const noexcept
+{
+    const auto numChunks = getNumChunks(length);
+    if (numChunks <= 0)
+        return 0;
+    // Chunk i finishes padded positions [i * step, (i + 1) * step).
+    return juce::jlimit(0, numChunks - 1, (juce::jlimit(0, length - 1, sample) + getPadding(length)) / step);
+}
+
+juce::Result ChunkedRunner::runOrdered(int numChannels, int length, int firstChunkWanted, const ReadInputAt& readInput,
+                                       const ProcessChunk& process, const WriteStemsAt& writeOutput,
+                                       core::JobContext& context)
+{
     const auto chunkLength = settings.chunkLength;
     const auto numStems = settings.numStems;
 
@@ -171,51 +213,62 @@ juce::Result ChunkedRunner::runStream(int numChannels, int length, const ReadInp
     const auto pad = getPadding(length);
     const auto paddedLength = length + 2 * pad;
     const auto numChunks = getNumChunks(length);
+    const auto firstChunk = juce::jlimit(0, numChunks - 1, firstChunkWanted);
 
-    for (int index = 0; index < numChunks; ++index)
+    // How many chunks reach into one chunk's finished stretch: numOverlap when step divides the
+    // chunk length. The first reach - 1 chunks from firstChunk are kept for after the wrap.
+    const auto reach = (chunkLength + step - 1) / step;
+    const auto heldCount = firstChunk > 0 ? juce::jmin(reach - 1, numChunks - firstChunk) : 0;
+    held.resize(static_cast<size_t>(heldCount));
+    for (auto& outputs : held)
     {
-        if (context.isCancelled())
-            return core::Job::cancelledResult();
+        outputs.resize(static_cast<size_t>(numStems));
+        for (auto& output : outputs)
+            output.setSize(numChannels, chunkLength, false, false, true);
+    }
 
-        // Stop cleanly, before the next chunk's buffers and inference, if the computer is short of
-        // memory rather than pushing it into swap.
-        if (const auto memory = core::MemoryGuard::check(); memory.failed())
-            return memory;
-
+    // Reads chunk `index` of the padded signal into `chunk`, completed past its end like MSST does.
+    const auto readChunk = [&](int index) -> juce::Result
+    {
         const auto start = index * step;
         const auto segment = juce::jmin(chunkLength, paddedLength - start); // real (or border) samples
 
         // The input this chunk reads: from start - pad on, or from the samples the end padding
         // reflects (length - 1 - pad on); up to its last real sample, or the samples the start
         // padding reflects (up to pad). Drop what no chunk reads any more and read what is new.
+        const auto keepFrom = juce::jmax(0, juce::jmin(start - pad, length - 1 - pad));
+        const auto needEnd = juce::jmin(length, juce::jmax(start - pad + segment, pad + 1));
+
+        // Nothing held, or a jump back (the wrap of runFrom()): start the window afresh.
+        if (historyCount == 0 || keepFrom < historyStart)
         {
-            const auto keepFrom = juce::jmax(0, juce::jmin(start - pad, length - 1 - pad));
-            const auto needEnd = juce::jmin(length, juce::jmax(start - pad + segment, pad + 1));
-
-            const auto drop = juce::jlimit(0, historyCount, keepFrom - historyStart);
-            if (drop > 0)
-            {
-                for (int ch = 0; ch < numChannels; ++ch)
-                {
-                    auto* data = history.getWritePointer(ch);
-                    std::copy(data + drop, data + historyCount, data);
-                }
-                historyStart += drop;
-                historyCount -= drop;
-            }
-
-            const auto count = needEnd - (historyStart + historyCount);
-            if (count > 0)
-            {
-                if (history.getNumSamples() < historyCount + count)
-                    history.setSize(numChannels, historyCount + count, true, false, true);
-                if (const auto loaded = readInput(history, historyCount, count); loaded.failed())
-                    return loaded;
-                historyCount += count;
-            }
+            historyStart = keepFrom;
+            historyCount = 0;
         }
 
-        // The chunk: the padded signal read on the fly, completed past its end like MSST does.
+        const auto drop = juce::jlimit(0, historyCount, keepFrom - historyStart);
+        if (drop > 0)
+        {
+            for (int ch = 0; ch < numChannels; ++ch)
+            {
+                auto* data = history.getWritePointer(ch);
+                std::copy(data + drop, data + historyCount, data);
+            }
+            historyStart += drop;
+            historyCount -= drop;
+        }
+
+        const auto count = needEnd - (historyStart + historyCount);
+        if (count > 0)
+        {
+            if (history.getNumSamples() < historyCount + count)
+                history.setSize(numChannels, historyCount + count, true, false, true);
+            if (const auto loaded = readInput(history, historyCount, historyStart + historyCount, count);
+                loaded.failed())
+                return loaded;
+            historyCount += count;
+        }
+
         const auto reflectTail = segment > chunkLength / 2;
         for (int ch = 0; ch < numChannels; ++ch)
         {
@@ -230,15 +283,16 @@ juce::Result ChunkedRunner::runStream(int numChannels, int length, const ReadInp
             for (int j = segment; j < chunkLength; ++j)
                 dest[j] = reflectTail ? dest[dsp::reflectIndex(j, segment)] : 0.0f;
         }
+        return juce::Result::ok();
+    };
 
-        const auto result = process(chunk, chunkStems);
-        if (result.failed())
-            return result;
-        if (static_cast<int>(chunkStems.size()) != numStems)
-            return juce::Result::fail("The separation model returned the wrong number of stems.");
-        for (const auto& stem : chunkStems)
-            if (stem.getNumChannels() != numChannels || stem.getNumSamples() != chunkLength)
-                return juce::Result::fail("The separation model returned audio of the wrong size.");
+    // Adds chunk `index`'s `outputs` into the sums and, with `emit`, writes the stretch no later
+    // chunk reaches; then moves the sums on to chunk index + 1. Called for consecutive indices.
+    const auto accumulate = [&](int index, const std::vector<juce::AudioBuffer<float>>& outputs,
+                                bool emit) -> juce::Result
+    {
+        const auto start = index * step;
+        const auto segment = juce::jmin(chunkLength, paddedLength - start);
 
         // This chunk's window, with the outer halves of the edge chunks at full weight.
         std::copy(window.begin(), window.end(), chunkWindow.begin());
@@ -256,7 +310,7 @@ juce::Result ChunkedRunner::runStream(int numChannels, int length, const ReadInp
         for (int s = 0; s < numStems; ++s)
             for (int ch = 0; ch < numChannels; ++ch)
             {
-                const auto* source = chunkStems[static_cast<size_t>(s)].getReadPointer(ch);
+                const auto* source = outputs[static_cast<size_t>(s)].getReadPointer(ch);
                 auto* dest = sums[static_cast<size_t>(s)].getWritePointer(ch);
                 for (int j = from; j < to; ++j)
                     dest[j] += source[j] * chunkWindow[static_cast<size_t>(j)];
@@ -268,7 +322,7 @@ juce::Result ChunkedRunner::runStream(int numChannels, int length, const ReadInp
         // those samples by their window sums and hand them on.
         const auto isFinal = index == numChunks - 1;
         const auto emitTo = juce::jmin(isFinal ? segment : step, pad + length - start);
-        if (emitTo > from)
+        if (emit && emitTo > from)
         {
             for (int j = from; j < emitTo; ++j)
             {
@@ -278,7 +332,7 @@ juce::Result ChunkedRunner::runStream(int numChannels, int length, const ReadInp
                     for (int ch = 0; ch < numChannels; ++ch)
                         sum.getWritePointer(ch)[j] *= scale;
             }
-            if (const auto written = writeOutput(sums, from, emitTo - from); written.failed())
+            if (const auto written = writeOutput(sums, from, start + from - pad, emitTo - from); written.failed())
                 return written;
         }
 
@@ -294,10 +348,72 @@ juce::Result ChunkedRunner::runStream(int numChannels, int length, const ReadInp
                     std::fill(data + chunkLength - step, data + chunkLength, 0.0f);
                 }
         }
+        return juce::Result::ok();
+    };
 
-        context.setProgress(static_cast<double>(index + 1) / static_cast<double>(numChunks));
+    int done = 0;
+    const auto runChunk = [&](int index, bool emit, std::vector<juce::AudioBuffer<float>>* keep) -> juce::Result
+    {
+        if (context.isCancelled())
+            return core::Job::cancelledResult();
+
+        // Stop cleanly, before the next chunk's buffers and inference, if the computer is short of
+        // memory rather than pushing it into swap.
+        if (const auto memory = core::MemoryGuard::check(); memory.failed())
+            return memory;
+
+        if (const auto loaded = readChunk(index); loaded.failed())
+            return loaded;
+
+        const auto result = process(chunk, chunkStems);
+        if (result.failed())
+            return result;
+        if (static_cast<int>(chunkStems.size()) != numStems)
+            return juce::Result::fail("The separation model returned the wrong number of stems.");
+        for (const auto& stem : chunkStems)
+            if (stem.getNumChannels() != numChannels || stem.getNumSamples() != chunkLength)
+                return juce::Result::fail("The separation model returned audio of the wrong size.");
+
+        if (keep != nullptr)
+            for (size_t s = 0; s < chunkStems.size(); ++s)
+                for (int ch = 0; ch < numChannels; ++ch)
+                    (*keep)[s].copyFrom(ch, 0, chunkStems[s], ch, 0, chunkLength);
+
+        if (const auto added = accumulate(index, chunkStems, emit); added.failed())
+            return added;
+
+        ++done;
+        context.setProgress(static_cast<double>(done) / static_cast<double>(numChunks));
+        return juce::Result::ok();
+    };
+
+    // From firstChunk to the end. The first heldCount chunks' own stretches still lack the chunks
+    // before firstChunk: they are kept and written after the wrap.
+    for (int index = firstChunk; index < numChunks; ++index)
+    {
+        const auto h = index - firstChunk;
+        const bool isHeld = h < heldCount;
+        if (const auto ran = runChunk(index, !isHeld, isHeld ? &held[static_cast<size_t>(h)] : nullptr); ran.failed())
+            return ran;
     }
 
+    if (firstChunk > 0)
+    {
+        // The wrap: from the start, in order and from a fresh sum, exactly as runStream() would ...
+        std::fill(weights.begin(), weights.end(), 0.0);
+        for (auto& sum : sums)
+            sum.clear();
+        for (int index = 0; index < firstChunk; ++index)
+            if (const auto ran = runChunk(index, true, nullptr); ran.failed())
+                return ran;
+
+        // ... then the kept chunks added again in order, finishing their stretches.
+        for (int h = 0; h < heldCount; ++h)
+            if (const auto added = accumulate(firstChunk + h, held[static_cast<size_t>(h)], true); added.failed())
+                return added;
+    }
+
+    held.clear();
     return juce::Result::ok();
 }
 

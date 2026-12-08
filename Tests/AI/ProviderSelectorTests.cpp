@@ -131,6 +131,8 @@ public:
         testDecisionCache();
         testJudgeAndPick();
         testChoose();
+        testFootprintBudget();
+        testGpuFirst();
     }
 
 private:
@@ -667,6 +669,137 @@ private:
                                                          cache, cancelling, limits, &cancel, {}, choice);
             expect(core::Job::isCancelledResult(result));
             expect(!ProviderSelector::getStoredDecision(modelKey, "1.32.0", cache).has_value());
+            folder.deleteRecursively();
+        }
+    }
+
+    void testFootprintBudget()
+    {
+        beginTest("The footprint budget is half of what is left, between 3 and 8 GB");
+        {
+            using Budget = FootprintBudget;
+            // Unknown memory: the floor.
+            expectEquals(Budget::compute(std::nullopt, std::nullopt), Budget::minimumBytes);
+            expectEquals(Budget::compute(std::int64_t{0}, std::nullopt), Budget::minimumBytes);
+            // 16 GB with the app at 1 GB: half of 15 GB = 7.5 GB, enough for WebGPU's 5.1 GB.
+            expectEquals(Budget::compute(16 * gigabyte, 1 * gigabyte), 15 * gigabyte / 2);
+            expect(Budget::compute(16 * gigabyte, 1 * gigabyte) > 5 * gigabyte);
+            // An unknown footprint counts as nothing: half of 16 GB.
+            expectEquals(Budget::compute(16 * gigabyte, std::nullopt), 8 * gigabyte);
+            // 8 GB with 2 GB used: half of 6 is 3 GB, the floor anyway.
+            expectEquals(Budget::compute(8 * gigabyte, 2 * gigabyte), Budget::minimumBytes);
+            // Little left: never below the floor.
+            expectEquals(Budget::compute(8 * gigabyte, 7 * gigabyte), Budget::minimumBytes);
+            expectEquals(Budget::compute(8 * gigabyte, 20 * gigabyte), Budget::minimumBytes);
+            // 64 GB: capped.
+            expectEquals(Budget::compute(64 * gigabyte, 1 * gigabyte), Budget::maximumBytes);
+            // This computer: always within the bounds.
+            const auto here = Budget::forThisComputer();
+            expect(here >= Budget::minimumBytes && here <= Budget::maximumBytes);
+            expect(BenchmarkLimits::forThisComputer().footprintBudgetBytes >= Budget::minimumBytes);
+        }
+    }
+
+    void testGpuFirst()
+    {
+        const auto webGpu = ExecutionProvider::webGpu;
+        const auto coreml = ExecutionProvider::coreml;
+        const auto cpu = ExecutionProvider::cpu;
+        using Order = std::vector<ExecutionProvider>;
+
+        beginTest("GPU first: WebGPU, then Core ML, then the CPU, unless cpuOnly or no GPU");
+        {
+            expect(ProviderSelector::getTryOrder(AccelerationMode::automatic, makeEnvironment(), std::nullopt) ==
+                   Order{webGpu, coreml, cpu});
+            expect(ProviderSelector::getTryOrder(AccelerationMode::cpuOnly, makeEnvironment(), std::nullopt) ==
+                   Order{cpu});
+            expect(ProviderSelector::getTryOrder(AccelerationMode::automatic, makeEnvironment(false), std::nullopt) ==
+                   Order{cpu});
+
+            auto onlyCoreML = makeEnvironment();
+            onlyCoreML.gpuCandidates = {coreml};
+            expect(ProviderSelector::getTryOrder(AccelerationMode::automatic, onlyCoreML, std::nullopt) ==
+                   Order{coreml, cpu});
+        }
+
+        beginTest("GPU first: bad and crashed providers are skipped, the settled one goes first");
+        {
+            ProviderDecision decision;
+            decision.runtimeVersion = "1.32.0";
+            decision.badProviders = {webGpu};
+            expect(ProviderSelector::getTryOrder(AccelerationMode::automatic, makeEnvironment(), decision) ==
+                   Order{coreml, cpu});
+
+            decision.badProviders.clear();
+            decision.testing = coreml; // it was being tried when the app stopped
+            expect(ProviderSelector::getTryOrder(AccelerationMode::automatic, makeEnvironment(), decision) ==
+                   Order{webGpu, cpu});
+
+            decision.testing.reset();
+            decision.provider = coreml;
+            decision.complete = true;
+            expect(ProviderSelector::getTryOrder(AccelerationMode::automatic, makeEnvironment(), decision) ==
+                   Order{coreml, webGpu, cpu});
+        }
+
+        beginTest("GPU first: outcomes are recorded and read back; old version 1 decisions are ignored");
+        {
+            const auto folder = makeTempFolder();
+            const io::AccelerationCache cache(folder);
+            const auto environment = makeEnvironment();
+            const auto order = [&]
+            { return ProviderSelector::getTryOrder(modelKey, AccelerationMode::automatic, environment, cache); };
+
+            // A version 1 decision (the old benchmark chose the CPU for memory): ignored.
+            {
+                auto* object = new juce::DynamicObject();
+                object->setProperty("format", 1);
+                object->setProperty("provider", "cpu");
+                object->setProperty("runtimeVersion", "1.32.0");
+                object->setProperty("complete", true);
+                juce::Array<juce::var> bad;
+                bad.add("webGpu");
+                object->setProperty("badProviders", bad);
+                expect(cache.writeDecision(modelKey, juce::var(object)).wasOk());
+            }
+            expect(order() == Order{webGpu, coreml, cpu});
+
+            // Trying WebGPU, then a crash: it is skipped next time.
+            ProviderSelector::recordTrying(modelKey, webGpu, "1.32.0", cache);
+            expect(order() == Order{coreml, cpu});
+
+            // Trying it and giving up (cancelled) undoes that.
+            ProviderSelector::recordAbandoned(modelKey, "1.32.0", cache);
+            expect(order() == Order{webGpu, coreml, cpu});
+
+            // WebGPU fails, Core ML works: Core ML first, WebGPU never again.
+            ProviderSelector::recordTrying(modelKey, webGpu, "1.32.0", cache);
+            expect(ProviderSelector::recordFailure(modelKey, webGpu, "Its output wasn't a number.", "1.32.0", cache)
+                       .wasOk());
+            ProviderSelector::recordTrying(modelKey, coreml, "1.32.0", cache);
+            expect(ProviderSelector::recordSuccess(modelKey, coreml, "1.32.0", cache).wasOk());
+            expect(order() == Order{coreml, cpu});
+
+            const auto stored = ProviderSelector::getStoredDecision(modelKey, "1.32.0", cache);
+            expect(stored.has_value());
+            if (stored.has_value())
+            {
+                expect(stored->provider == coreml);
+                expect(stored->complete);
+                expect(!stored->testing.has_value());
+                expect(stored->badProviders == Order{webGpu});
+            }
+
+            // Core ML fails later: back to the CPU, not complete.
+            expect(ProviderSelector::recordFailure(modelKey, coreml, "Failed part-way", "1.32.0", cache).wasOk());
+            expect(order() == Order{cpu});
+            expect(!ProviderSelector::getStoredDecision(modelKey, "1.32.0", cache).has_value());
+
+            // Another ONNX Runtime: decided again.
+            auto newer = environment;
+            newer.runtimeVersion = "1.33.0";
+            expect(ProviderSelector::getTryOrder(modelKey, AccelerationMode::automatic, newer, cache) ==
+                   Order{webGpu, coreml, cpu});
             folder.deleteRecursively();
         }
     }
