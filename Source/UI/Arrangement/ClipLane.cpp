@@ -25,6 +25,7 @@
 #include "DSP/Primitives/Fade.h"
 #include "Engine/AudioEngine.h"
 #include "UI/Mixer/TrackMixControls.h"
+#include "UI/Restore/RestoreRegions.h"
 #include "UI/SourceThumbnails.h"
 
 namespace gedit::ui
@@ -53,7 +54,8 @@ enum MenuIds
     menuFadeOutLinear,
     menuFadeOutEqualPower,
     menuRemoveFades,
-    menuStemsFirst = 50, // to menuStemsFirst + 10 (addStemMenuItems)
+    menuStemsFirst = 50,   // to menuStemsFirst + 10 (addStemMenuItems)
+    menuRestoreFirst = 70, // to menuRestoreFirst + 2 (addRestoreMenuItems)
     menuColourBase = 100
 };
 } // namespace
@@ -340,6 +342,31 @@ void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double display
                 g, source->file,
                 juce::Rectangle<int>(ix1, static_cast<int>(body.getY()), ix2 - ix1, static_cast<int>(body.getHeight())),
                 s1, s2, gain);
+
+            // Problems the restoration analysis found in this file: a faint band over the waveform and
+            // a tick along its bottom (click it to move the playhead there).
+            if (restoreRegions != nullptr)
+                if (const auto* regions = restoreRegions->find(source->file))
+                {
+                    const auto markerHeight = static_cast<float>(theme::restoreMarkerHeight);
+                    for (const auto& [from, to] : *regions)
+                    {
+                        if (static_cast<double>(to) <= c.sourceStartSeconds ||
+                            static_cast<double>(from) >= c.sourceEndSeconds)
+                            continue;
+                        const auto bx1 = juce::jmax(
+                            body.getX(),
+                            static_cast<float>(zoom.beatToX(timing.sourceSecondsToBeat(shown, static_cast<double>(from)))));
+                        const auto bx2 = juce::jmin(
+                            body.getRight(),
+                            static_cast<float>(zoom.beatToX(timing.sourceSecondsToBeat(shown, static_cast<double>(to)))));
+                        const auto width = juce::jmax(2.0f, bx2 - bx1);
+                        g.setColour(theme::restoreMarkerFill);
+                        g.fillRect(juce::Rectangle<float>(bx1, body.getY(), width, body.getHeight()));
+                        g.setColour(theme::restoreMarker);
+                        g.fillRect(juce::Rectangle<float>(bx1, body.getBottom() - markerHeight, width, markerHeight));
+                    }
+                }
         }
     }
 
@@ -350,6 +377,20 @@ void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double display
     auto textArea = title.withLeft(textLeft).withRight(title.getRight() - 3.0f);
     if (textArea.getWidth() > 10.0f)
     {
+        // "R": the clip plays a restored version of its file.
+        if (const auto* clipSource = edit.findSourceOfClip(c);
+            clipSource != nullptr && clipSource->isRestored() && textArea.getWidth() > 40.0f)
+        {
+            const auto size = static_cast<float>(theme::restoreRestoredBadgeSize);
+            const auto badge = textArea.removeFromRight(size).withSizeKeepingCentre(size, size);
+            textArea.removeFromRight(3.0f);
+            g.setColour(theme::restoreRestoredBadge);
+            g.fillRoundedRectangle(badge, theme::cornerRadius);
+            g.setColour(theme::textOnAccent);
+            g.setFont(theme::font(theme::restoreSmallHeight - 1.0f, true));
+            g.drawText("R", badge, juce::Justification::centred, false);
+        }
+
         g.setColour(theme::textOnAccent);
         if (std::abs(c.gainDb) > 0.05f && textArea.getWidth() > 90.0f)
         {
@@ -654,6 +695,10 @@ juce::String ClipLane::getTooltip()
     if (drag != Drag::none)
         return {};
 
+    if (problemMarkerAt(getMouseXYRelative().toFloat()))
+        return "A problem the restoration analysis found here (clicks, crackle, clipping...): click to move the "
+               "playhead to it. Fix it in the Restore view below.";
+
     switch (hitTestClips(getMouseXYRelative().toFloat()).zone)
     {
         case Zone::fadeIn:
@@ -675,6 +720,34 @@ juce::String ClipLane::getTooltip()
         case Zone::empty: return "Click to set the insert marker, drag to select time. Drop audio files here.";
     }
     return {};
+}
+
+std::optional<double> ClipLane::problemMarkerAt(juce::Point<float> p) const
+{
+    if (restoreRegions == nullptr)
+        return std::nullopt;
+    const auto hit = hitTestClips(p);
+    if (hit.clip == nullptr || hit.zone != Zone::body)
+        return std::nullopt;
+
+    // Near the bottom of the waveform, as paintClip draws it.
+    const auto trackArea = getTrackBounds(hit.track).toFloat();
+    const auto waveBottom = trackArea.getY() + trackArea.getHeight() - 4.0f;
+    if (p.y < waveBottom - static_cast<float>(theme::restoreMarkerHitPx) || p.y > waveBottom + 2.0f)
+        return std::nullopt;
+
+    const auto& clip = *hit.clip;
+    const auto* source = edit.findSourceOfClip(clip);
+    if (source == nullptr)
+        return std::nullopt;
+    const auto seconds = edit.clipBeatToSourceSeconds(clip, zoom.xToBeat(static_cast<double>(p.x)));
+    // A few pixels either side count, so a narrow marker can be hit.
+    const auto tolerance =
+        std::abs(edit.clipBeatToSourceSeconds(clip, zoom.xToBeat(static_cast<double>(p.x) + 3.0)) - seconds);
+    if (const auto region = restoreRegions->regionAt(source->file, seconds, tolerance))
+        return edit.sourceSecondsToClipBeat(clip,
+                                            juce::jmax(static_cast<double>(region->first), clip.sourceStartSeconds));
+    return std::nullopt;
 }
 
 void ClipLane::setPositionFromClick(double beat)
@@ -745,6 +818,14 @@ void ClipLane::mouseDown(const juce::MouseEvent& e)
         {
             onDropAreaMenu();
         }
+        return;
+    }
+
+    // A problem-region marker: the playhead goes to the problem.
+    if (const auto marker = problemMarkerAt(e.position))
+    {
+        editorState.setInsertMarkerBeats(*marker);
+        engine.setPositionBeats(*marker);
         return;
     }
 
@@ -1128,6 +1209,7 @@ void ClipLane::showClipMenu(const model::Clip& clip, double beat)
     {
         m.addSeparator();
         addStemMenuItems(m, *stemActions, *track, menuStemsFirst);
+        addRestoreMenuItems(m, *stemActions, *track, menuRestoreFirst);
     }
 
     juce::Component::SafePointer<ClipLane> safe(this);
@@ -1139,7 +1221,8 @@ void ClipLane::showClipMenu(const model::Clip& clip, double beat)
                         auto& self = *safe;
 
                         if (self.stemActions != nullptr && self.edit.findTrack(trackId) != nullptr &&
-                            handleStemMenuResult(*self.stemActions, trackId, result, menuStemsFirst))
+                            (handleStemMenuResult(*self.stemActions, trackId, result, menuStemsFirst) ||
+                             handleRestoreMenuResult(*self.stemActions, trackId, result, menuRestoreFirst)))
                             return;
 
                         if (result >= menuColourBase)

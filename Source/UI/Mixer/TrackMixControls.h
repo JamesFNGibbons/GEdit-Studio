@@ -101,7 +101,22 @@ struct StemMenuActions
         separate;
     /** Stop the separation that is running. */
     std::function<void()> cancel;
+
+    // Restoration, offered next to it (addRestoreMenuItems). Without showRestore it is left out.
+    /** Open the bottom panel's Restore view on the track ("Restore..."). */
+    std::function<void(const juce::Uuid& trackId)> showRestore;
+    /** Whether the track's audio has a restored version: nullopt if not, else whether its clips play it. */
+    std::function<std::optional<bool>(const juce::Uuid& trackId)> getRestoredState;
+    /** Play the restored (true) or original (false) version of the track's audio. */
+    std::function<void(const juce::Uuid& trackId, bool restored)> useRestored;
 };
+
+/** Add "Restore..." and, when the track's audio has a restored version, "Use Original" or "Use
+    Restored" to `menu`. Uses the item ids `firstId` to firstId + 2; pass a result to
+    handleRestoreMenuResult. Does nothing without `actions.showRestore`. */
+void addRestoreMenuItems(juce::PopupMenu& menu, const StemMenuActions& actions, const model::Track& track, int firstId);
+/** Act on a menu result if it is one of addRestoreMenuItems' items (returns true then). */
+bool handleRestoreMenuResult(const StemMenuActions& actions, const juce::Uuid& trackId, int result, int firstId);
 
 /** Add the "Separate Stems" submenu for `track` to `menu`: the Stems panel's choice, then a submenu per
     quality (Fast, Balanced, Ultra) with Vocals + Instrumental, all its stems and the panel's stems. With a separation running it is a disabled item saying so, plus "Cancel Stem

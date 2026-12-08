@@ -130,7 +130,8 @@ enum TrackMenuIds
     menuRename = 1,
     menuInsertTrack,
     menuDeleteTrack,
-    menuStemsFirst = 50, // to menuStemsFirst + 10 (addStemMenuItems)
+    menuStemsFirst = 50,   // to menuStemsFirst + 10 (addStemMenuItems)
+    menuRestoreFirst = 70, // to menuRestoreFirst + 2 (addRestoreMenuItems)
     menuColourBase = 100
 };
 
@@ -256,6 +257,37 @@ bool handleStemMenuResult(const StemMenuActions& actions, const juce::Uuid& trac
     return true;
 }
 
+void addRestoreMenuItems(juce::PopupMenu& menu, const StemMenuActions& actions, const model::Track& track, int firstId)
+{
+    if (!actions.showRestore)
+        return;
+    menu.addItem(firstId, "Restore" + juce::String::fromUTF8("\xe2\x80\xa6"), !track.clips.empty());
+    if (const auto restored = actions.getRestoredState ? actions.getRestoredState(track.id) : std::nullopt;
+        restored.has_value() && actions.useRestored)
+    {
+        if (*restored)
+            menu.addItem(firstId + 1, "Use Original");
+        else
+            menu.addItem(firstId + 2, "Use Restored");
+    }
+}
+
+bool handleRestoreMenuResult(const StemMenuActions& actions, const juce::Uuid& trackId, int result, int firstId)
+{
+    if (result < firstId || result > firstId + 2)
+        return false;
+    if (result == firstId)
+    {
+        if (actions.showRestore)
+            actions.showRestore(trackId);
+    }
+    else if (actions.useRestored)
+    {
+        actions.useRestored(trackId, result == firstId + 2);
+    }
+    return true;
+}
+
 bool deleteSelectedTracks(model::Edit& edit, model::EditorState& editorState)
 {
     const auto ids = editorState.getSelectedTracks();
@@ -299,6 +331,7 @@ void showTrackMenu(model::Edit& edit, model::EditorState& editorState, const juc
     {
         m.addSeparator();
         addStemMenuItems(m, *stems, *track, menuStemsFirst);
+        addRestoreMenuItems(m, *stems, *track, menuRestoreFirst);
     }
     m.addSeparator();
     m.addItem(menuInsertTrack, "Insert Audio Track");
@@ -310,7 +343,8 @@ void showTrackMenu(model::Edit& edit, model::EditorState& editorState, const juc
                     {
                         if (result == 0 || edit.findTrack(trackId) == nullptr)
                             return;
-                        if (handleStemMenuResult(stemActions, trackId, result, menuStemsFirst))
+                        if (handleStemMenuResult(stemActions, trackId, result, menuStemsFirst) ||
+                            handleRestoreMenuResult(stemActions, trackId, result, menuRestoreFirst))
                             return;
                         if (result >= menuColourBase)
                         {
