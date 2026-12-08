@@ -114,6 +114,11 @@ MainComponent::MainComponent()
     for (auto* c : std::initializer_list<juce::Component*>{&browser, &arrangement, &detail})
         studioPanel->addAndMakeVisible(c);
     studioPanel->addChildComponent(mixer);
+    studioPanel->addChildComponent(devices);
+    // Clicking the master strip, a track's "FX" badge or dropping a device on a track header shows the
+    // device view (the selection already says which chain).
+    mixer.onMasterClicked = [this] { showDevices(); };
+    arrangement.onShowDevices = [this] { showDevices(); };
 
     overviewVisible = settings.getBool(overviewVisibleKey, true);
     overviewHeight = juce::jmax(overviewMinimumHeight, settings.getInt(overviewHeightKey, ui::theme::overviewHeight));
@@ -166,11 +171,19 @@ MainComponent::MainComponent()
         browserWidth = juce::jlimit(160, juce::jmax(160, getWidth() / 2), panelSizeAtDragStart + dx);
         resized();
     };
-    detailDivider->onDragStart = [this] { panelSizeAtDragStart = mixerVisible ? mixerHeight : detailHeight; };
+    // The bottom panel showing: the mixer, else the device view, else the clip detail view.
+    detailDivider->onDragStart = [this]
+    {
+        panelSizeAtDragStart = mixerVisible ? mixerHeight : devicesVisible ? devicesHeight : detailHeight;
+    };
     detailDivider->onDrag = [this](int dy)
     {
-        const auto minimum = mixerVisible ? ui::MixerView::minimumHeight : ui::ClipDetailView::minimumHeight;
-        (mixerVisible ? mixerHeight : detailHeight) =
+        const auto minimum = mixerVisible     ? ui::MixerView::minimumHeight
+                             : devicesVisible ? ui::theme::deviceViewMinimumHeight
+                                              : ui::ClipDetailView::minimumHeight;
+        (mixerVisible     ? mixerHeight
+         : devicesVisible ? devicesHeight
+                          : detailHeight) =
             juce::jlimit(minimum, juce::jmax(minimum, getHeight() / 2), panelSizeAtDragStart - dy);
         resized();
     };
@@ -321,6 +334,16 @@ bool MainComponent::showStudio()
     return true;
 }
 
+void MainComponent::showDevices()
+{
+    showStudio();
+    if (devicesVisible && !mixerVisible)
+        return;
+    devicesVisible = true;
+    mixerVisible = false;
+    resized();
+}
+
 // --- layout ---------------------------------------------------------------------------------
 void MainComponent::paint(juce::Graphics& g) { g.fillAll(ui::theme::background); }
 
@@ -372,14 +395,18 @@ void MainComponent::layoutStudio()
         overviewDivider->setBounds(area.removeFromTop(ui::theme::panelGap * 2));
     }
 
-    // The bottom panel: the mixer or the clip detail view.
+    // The bottom panel: the mixer, the device view or the clip detail view.
+    const bool showDeviceView = devicesVisible && !mixerVisible;
     mixer.setVisible(mixerVisible);
-    detail.setVisible(detailVisible && !mixerVisible);
-    detailDivider->setVisible(mixerVisible || detailVisible);
-    if (mixerVisible || detailVisible)
+    devices.setVisible(showDeviceView);
+    detail.setVisible(detailVisible && !mixerVisible && !showDeviceView);
+    detailDivider->setVisible(mixerVisible || showDeviceView || detailVisible);
+    if (mixerVisible || showDeviceView || detailVisible)
     {
-        auto& panel = mixerVisible ? static_cast<juce::Component&>(mixer) : detail;
-        const auto wanted = mixerVisible ? mixerHeight : detailHeight;
+        auto& panel = mixerVisible     ? static_cast<juce::Component&>(mixer)
+                      : showDeviceView ? static_cast<juce::Component&>(devices)
+                                       : static_cast<juce::Component&>(detail);
+        const auto wanted = mixerVisible ? mixerHeight : showDeviceView ? devicesHeight : detailHeight;
         // Never squeeze the arrangement below its minimum.
         const auto height = juce::jmax(
             0, juce::jmin(wanted, area.getHeight() - ui::ArrangementView::minimumHeight - ui::theme::panelGap * 2));
@@ -1633,7 +1660,8 @@ void MainComponent::getAllCommands(juce::Array<juce::CommandID>& commands)
                        cmdRedo,          cmdZoomIn,        cmdZoomOut,         cmdZoomFit,         cmdToggleBrowser,
                        cmdToggleDetail,  cmdToggleFollow,  cmdToggleMetronome, cmdSearch,          cmdWaveZoomIn,
                        cmdWaveZoomOut,   cmdWaveZoomReset, cmdTrackFill,       cmdToggleQuantise,  cmdInsertTrack,
-                       cmdDeleteTrack,   cmdToggleMixer,   cmdToggleOverview,  cmdOverviewFollows, cmdSettings});
+                       cmdDeleteTrack,   cmdToggleMixer,   cmdToggleOverview,  cmdOverviewFollows, cmdSettings,
+                       cmdToggleDevices});
     for (int id = cmdSectionFirst; id <= cmdSectionLast; ++id)
         commands.add(id);
 }
@@ -1791,8 +1819,17 @@ void MainComponent::getCommandInfo(juce::CommandID id, juce::ApplicationCommandI
             break;
         case cmdToggleDetail:
             info.setInfo("Clip Detail", "Show or hide the clip detail view", "View", 0);
-            info.setTicked(detailVisible && !mixerVisible);
+            info.setTicked(detailVisible && !mixerVisible && !devicesVisible);
             info.addDefaultKeypress('l', cmd | MK::altModifier);
+            break;
+        case cmdToggleDevices:
+            info.setInfo("Devices",
+                         "Show the selected track's devices (or the master's) in place of the clip detail view "
+                         "(Shift-Tab switches between them)",
+                         "View", 0);
+            info.setTicked(devicesVisible && !mixerVisible);
+            info.addDefaultKeypress(juce::KeyPress::tabKey, MK::shiftModifier);
+            info.addDefaultKeypress('d', cmd | MK::altModifier);
             break;
         case cmdToggleFollow:
             info.setInfo("Follow Playhead", "Scroll the arrangement to follow playback", "View", 0);
@@ -1920,12 +1957,29 @@ bool MainComponent::perform(const InvocationInfo& info)
                 browserVisible = !browserVisible;
             resized();
             break;
-        case cmdToggleDetail:
-            if (showStudio() && detailVisible && !mixerVisible)
+        case cmdToggleDevices:
+            // Shift-Tab: the clip detail view and the device view swap places (like Ableton).
+            if (showStudio() && devicesVisible && !mixerVisible)
                 break;
-            if (mixerVisible)
+            if (devicesVisible && !mixerVisible)
+            {
+                devicesVisible = false;
+                detailVisible = true;
+            }
+            else
+            {
+                devicesVisible = true;
+                mixerVisible = false;
+            }
+            resized();
+            break;
+        case cmdToggleDetail:
+            if (showStudio() && detailVisible && !mixerVisible && !devicesVisible)
+                break;
+            if (mixerVisible || devicesVisible)
             {
                 mixerVisible = false; // switch the bottom panel back to the clip
+                devicesVisible = false;
                 detailVisible = true;
             }
             else
@@ -2038,6 +2092,7 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
             m.addSeparator();
             add(cmdToggleBrowser);
             add(cmdToggleDetail);
+            add(cmdToggleDevices);
             add(cmdToggleMixer);
             add(cmdToggleOverview);
             add(cmdOverviewFollows);

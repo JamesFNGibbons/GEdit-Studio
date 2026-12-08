@@ -319,6 +319,9 @@ inline const juce::Colour eqCurveFill{0x26ffa53d};
 inline const juce::Colour eqCurveBandDot{0xffeef1f5};
 inline const juce::Colour trackDevicesBadge{0xffffa53d}; // the "FX" mark on a track header with devices
 constexpr int deviceViewHeaderHeight = 22;
+/** The device view's height in the bottom panel by default, and the least it can be dragged to. */
+constexpr int deviceViewPreferredHeight = 240;
+constexpr int deviceViewMinimumHeight = 170;
 constexpr int deviceBrowserWidth = 170;
 constexpr int deviceBrowserCollapsedWidth = 22;
 constexpr int deviceBrowserRowHeight = 22;
