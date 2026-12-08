@@ -276,6 +276,7 @@ MainComponent::MainComponent()
     jobQueue.addListener(this);
     decodeQueue.addListener(this);
     editorState.addChangeListener(this);
+    editorState.onSourceBeatsWanted = [this](const juce::Uuid& sourceId) { detectSourceBeats(sourceId); };
 
     commandManager.registerAllCommandsForTarget(this);
     commandManager.setFirstCommandTarget(this);
@@ -315,6 +316,7 @@ MainComponent::~MainComponent()
     juce::MenuBarModel::setMacMainMenu(nullptr);
 #endif
     editorState.removeChangeListener(this);
+    editorState.onSourceBeatsWanted = nullptr;
     edit.removeListener(this);
     engine.stop();
     juce::LookAndFeel::setDefaultLookAndFeel(nullptr);
@@ -1449,6 +1451,9 @@ void MainComponent::analysisFinished(const juce::Uuid& sourceId, const juce::Fil
     if (source == nullptr || source->file != file)
         return; // removed or replaced meanwhile
 
+    // The beats and transients, for warp markers (issue #34).
+    editorState.setSourceBeats(sourceId, {analysis.trackedBeatTimes, analysis.transientTimes});
+
     const auto* primary = edit.getPrimarySource();
     const bool isPrimary = primary != nullptr && primary->id == sourceId;
 
@@ -1496,6 +1501,36 @@ void MainComponent::analysisFinished(const juce::Uuid& sourceId, const juce::Fil
     statusBar.setMessage(message);
     if (isPrimary && edit.getTracks().size() == 1)
         arrangement.zoomToFit();
+}
+
+void MainComponent::detectSourceBeats(const juce::Uuid& sourceId)
+{
+    const auto* source = edit.findSource(sourceId);
+    if (source == nullptr)
+    {
+        editorState.sourceBeatsFailed(sourceId);
+        return;
+    }
+
+    const auto file = source->file;
+    auto job = std::make_unique<engine::AnalysisJob>(audioFormats, &analysisCache, file);
+    const auto result = job->getResult();
+    juce::Component::SafePointer<MainComponent> safe(this);
+    jobQueue.add(std::move(job),
+                 [safe, result, sourceId, file](const juce::Result& outcome)
+                 {
+                     if (safe == nullptr)
+                         return;
+                     const auto* found = safe->edit.findSource(sourceId);
+                     if (outcome.failed() || found == nullptr || found->file != file)
+                     {
+                         safe->editorState.sourceBeatsFailed(sourceId);
+                         if (outcome.failed() && !core::Job::isCancelledResult(outcome))
+                             safe->statusBar.setMessage("Couldn't detect the beats: " + outcome.getErrorMessage());
+                         return;
+                     }
+                     safe->editorState.setSourceBeats(sourceId, {result->trackedBeatTimes, result->transientTimes});
+                 });
 }
 
 // --- export and background jobs --------------------------------------------------------------

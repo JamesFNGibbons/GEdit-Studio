@@ -338,10 +338,44 @@ void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double display
                 juce::jlimit(0.05f, 64.0f, juce::Decibels::decibelsToGain(c.gainDb) * editorState.getWaveformZoom());
 
             g.setColour(waveColour);
-            thumbnails.drawRange(
-                g, source->file,
-                juce::Rectangle<int>(ix1, static_cast<int>(body.getY()), ix2 - ix1, static_cast<int>(body.getHeight())),
-                s1, s2, gain);
+            const auto bodyY = static_cast<int>(body.getY());
+            const auto bodyHeight = static_cast<int>(body.getHeight());
+            if (!model::ClipTiming::isWarped(c) || c.warpMarkers.empty())
+            {
+                thumbnails.drawRange(g, source->file, juce::Rectangle<int>(ix1, bodyY, ix2 - ix1, bodyHeight), s1, s2,
+                                     gain);
+            }
+            else
+            {
+                // Warp markers (issue #34): each stretch between them plays at its own rate, so it is
+                // drawn into its own columns.
+                timing.forEachSegment(
+                    shown,
+                    [&](const model::ClipTiming::Segment& segment)
+                    {
+                        const auto xa = juce::jmax(ix1, juce::roundToInt(zoom.beatToX(timing.sourceSecondsToBeat(
+                                                            shown, segment.sourceStartSeconds))));
+                        const auto xb = juce::jmin(ix2, juce::roundToInt(zoom.beatToX(timing.sourceSecondsToBeat(
+                                                            shown, segment.sourceEndSeconds))));
+                        if (xb <= xa)
+                            return;
+                        thumbnails.drawRange(g, source->file, juce::Rectangle<int>(xa, bodyY, xb - xa, bodyHeight),
+                                             timing.beatToSourceSeconds(shown, zoom.xToBeat(xa)),
+                                             timing.beatToSourceSeconds(shown, zoom.xToBeat(xb)), gain);
+                    });
+
+                // And a tiny tick on the waveform's top edge at each marker.
+                g.setColour(theme::warpClipTick);
+                for (const auto& m : c.warpMarkers)
+                {
+                    if (m.sourceSeconds < c.sourceStartSeconds || m.sourceSeconds > c.sourceEndSeconds)
+                        continue;
+                    const auto x = static_cast<float>(zoom.beatToX(timing.sourceSecondsToBeat(shown, m.sourceSeconds)));
+                    if (x >= static_cast<float>(wx1) && x <= static_cast<float>(wx2))
+                        g.fillRect(
+                            juce::Rectangle<float>(std::round(x) - 0.5f, body.getY(), 1.0f, theme::warpClipTickHeight));
+                }
+            }
 
             // Problems the restoration analysis found in this file: a faint band over the waveform and
             // a tick along its bottom (click it to move the playhead there).

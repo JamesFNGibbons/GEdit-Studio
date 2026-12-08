@@ -27,6 +27,7 @@
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
+#include <cstddef>
 #include <optional>
 
 namespace gedit::engine
@@ -47,12 +48,20 @@ class RestoreRegions;
       (snapping to the grid while quantise is on, unless Cmd is held),
     - a draggable first-downbeat marker ("1.1.1") that moves the source's grid (the project grid
       for the first source),
-    - the playhead, mapped into source time, while the focused clip is the one playing.
+    - the playhead, mapped into source time, while the focused clip is the one playing,
+    - for a warped clip (issue #34): the waveform drawn through its warp map (WarpMarkerLayout), so
+      warped stretches visibly stretch and squeeze against a steady grid; its warp markers as small
+      yellow handles on the waveform's top edge; and the detected transients and beats, faintly, as
+      guides for placing them.
 
     Every drag is folded into a single undo step via Edit::beginGesture/endGesture.
     Mouse: wheel scrolls, Cmd+wheel or pinch zooms around the pointer, dragging empty space
-    scrolls, double-click zooms to fit. */
-class SampleEditor : public juce::Component, private juce::Timer
+    scrolls, Shift+double-click (or Shift+Z) zooms to fit. On a warped clip, double-click adds a
+    warp marker (onto a transient if one is near), dragging a marker moves its beat (the audio
+    stretches either side; it snaps to the grid while quantise is on, unless Cmd is held), Alt-drag
+    slides the audio under it, and right-click offers Delete on a marker, or Auto-Warp and Clear
+    elsewhere. On an unwarped clip double-click still zooms to fit. */
+class SampleEditor : public juce::Component, private juce::Timer, public juce::TooltipClient
 {
 public:
     SampleEditor(model::Edit&, model::EditorState&, engine::AudioEngine&, SourceThumbnails&);
@@ -81,6 +90,11 @@ public:
     void mouseDoubleClick(const juce::MouseEvent&) override;
     void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     void mouseMagnify(const juce::MouseEvent&, float scaleFactor) override;
+    void mouseExit(const juce::MouseEvent&) override;
+    /** Shift+Z zooms to fit. */
+    bool keyPressed(const juce::KeyPress&) override;
+    /** What the pointer is over: a warp marker, the first-beat marker, or the editor in general. */
+    juce::String getTooltip() override;
 
 private:
     enum class Target
@@ -89,6 +103,7 @@ private:
         clipStart,
         clipEnd,
         firstBeat,
+        warpMarker,
         scroll
     };
 
@@ -109,13 +124,26 @@ private:
     juce::Rectangle<int> getRulerArea() const { return getLocalBounds().removeFromTop(rulerHeight); }
     juce::Rectangle<int> getWaveArea() const { return getLocalBounds().withTrimmedTop(rulerHeight); }
 
+    // The horizontal axis is in display seconds (see WarpMarkerLayout): source seconds for an
+    // unwarped clip, the clip's warped beat line for a warped one. viewStart/viewEnd are display
+    // seconds; secondsToX and xToSeconds take and give source seconds.
+    double toDisplay(double sourceSeconds) const;
+    double fromDisplay(double display) const;
+    float displayToX(double display) const;
+    double xToDisplay(float x) const;
     float secondsToX(double seconds) const;
     double xToSeconds(float x) const;
     void setViewRange(double start, double end);
-    void zoomAround(double anchorSeconds, double factor);
+    void zoomAround(double anchorDisplay, double factor);
 
     Target hitTestTarget(juce::Point<float>) const;
+    /** The warp marker whose handle is under `p`, if the clip is warped. */
+    std::optional<std::size_t> warpMarkerAt(juce::Point<float> p) const;
     void updateCursor(Target);
+    /** Right-click: Delete on a marker; Auto-Warp and Clear Warp Markers elsewhere. */
+    void showWarpMenu(std::optional<std::size_t> marker);
+    /** Draw the source's waveform from viewStart to viewEnd into `area`, through the warp map. */
+    void drawWaveform(juce::Graphics&, juce::Rectangle<int> area) const;
 
     /** Source-time position of the playhead if the focused clip is playing, else nullopt. */
     std::optional<double> computePlayheadSeconds() const;
@@ -123,6 +151,9 @@ private:
     void paintGrid(juce::Graphics&) const;
     void paintRegion(juce::Graphics&, const model::Clip&) const;
     void paintFirstBeatMarker(juce::Graphics&) const;
+    /** The detected transients and beats, faintly (warped clips only). */
+    void paintWarpGuides(juce::Graphics&, const model::Clip&) const;
+    void paintWarpMarkers(juce::Graphics&, const model::Clip&) const;
     void paintScrollIndicator(juce::Graphics&) const;
 
     model::Edit& edit;
@@ -143,6 +174,16 @@ private:
     double dragStartValue = 0.0;   // the dragged value at mouse-down
     double dragOtherEdge = 0.0;    // the clip edge not being dragged
     double dragViewStart = 0.0, dragViewEnd = 0.0;
+    double dragStartDisplay = 0.0; // pointer position in display seconds at mouse-down
+
+    // Warp-marker drag state: the marker, the clip as it was at mouse-down (its mapping places the
+    // pointer), and whether Alt slides the audio instead of moving the beat.
+    std::size_t dragMarker = 0;
+    std::optional<model::Clip> dragClip;
+    bool dragSlidesAudio = false;
+    std::optional<std::size_t> hoverMarker;
+    // The source whose beats were last asked for, so a failed analysis isn't retried on every repaint.
+    juce::Uuid beatsRequestedFor;
 
     std::optional<double> playheadSeconds;
     const RestoreRegions* restoreRegions = nullptr;

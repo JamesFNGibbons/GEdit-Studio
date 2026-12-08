@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -26,6 +26,7 @@
 
 #include "Detail/TestHelpers.h"
 
+#include <cmath>
 #include <vector>
 
 namespace gedit::io
@@ -46,6 +47,10 @@ public:
         if (bpm > 0.0)
             for (int i = 0; i < 600; ++i)
                 a.beatTimes.push_back(a.firstBeatSeconds - 60.0 / bpm + i * 60.0 / bpm);
+        if (bpm > 0.0)
+            for (int i = 0; i < 300; ++i)
+                a.trackedBeatTimes.push_back(a.firstBeatSeconds + i * 60.0 / bpm + 0.001 * std::sin(i * 0.1));
+        a.transientTimes = {0.0123456789, 0.25, 1.0 / 3.0, 7.77};
         a.downbeatFromAccents = true;
         a.downbeatConfidence = 0.3333333333333333;
         a.audioStartSeconds = 0.011609977324263039;
@@ -65,6 +70,8 @@ public:
                    a.tempoCandidates[i].score == b.tempoCandidates[i].score);
         expect(a.firstBeatSeconds == b.firstBeatSeconds);
         expect(a.beatTimes == b.beatTimes);
+        expect(a.trackedBeatTimes == b.trackedBeatTimes);
+        expect(a.transientTimes == b.transientTimes);
         expect(a.downbeatFromAccents == b.downbeatFromAccents);
         expect(a.downbeatConfidence == b.downbeatConfidence);
         expect(a.audioStartSeconds == b.audioStartSeconds);

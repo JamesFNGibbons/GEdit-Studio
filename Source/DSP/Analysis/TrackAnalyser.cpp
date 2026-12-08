@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -22,6 +22,7 @@
 
 #include "DSP/Analysis/TrackAnalyser.h"
 
+#include "DSP/Analysis/BeatFollower.h"
 #include "DSP/Analysis/FeatureExtractor.h"
 
 namespace gedit::dsp::analysis
@@ -101,11 +102,14 @@ juce::Result TrackAnalyser::analyse(const juce::AudioBuffer<float>& audio, doubl
         if (grid.isValid())
         {
             analysis.firstBeatSeconds = grid.firstDownbeatSeconds;
+            analysis.trackedBeatTimes = BeatFollower::followBeats(*features, grid);
             analysis.beatTimes = std::move(grid.beatTimes);
             analysis.downbeatFromAccents = grid.downbeatFromAccents;
             analysis.downbeatConfidence = grid.downbeatConfidence;
         }
     }
+
+    analysis.transientTimes = BeatFollower::findTransients(*features);
 
     if (options.detectKey)
     {

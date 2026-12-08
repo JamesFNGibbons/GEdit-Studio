@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -40,7 +40,7 @@ namespace gedit::dsp::analysis
 /** The version of the analysis output. Results cached on disk (io::AnalysisCache) are keyed by it, so **bump it
     whenever a change to the analysers changes what they find for the same audio** (a new detector, a tuned threshold,
     a fixed bug), or the app keeps showing results from the old code. */
-inline constexpr int analyserVersion = 1;
+inline constexpr int analyserVersion = 2;
 
 /** Settings for TrackAnalyser. */
 struct AnalysisOptions
@@ -76,6 +76,13 @@ struct TrackAnalysis
 
     /** Grid beats from 0 s to the end of the audio. */
     std::vector<double> beatTimes;
+
+    /** The beats where the music really has them, following any tempo drift (BeatFollower), in seconds: what
+        auto-warp pins to the grid (issue #34). Beats with no clear attack are missing. */
+    std::vector<double> trackedBeatTimes;
+
+    /** Clear onsets, in seconds (BeatFollower::findTransients): shown as guides for placing warp markers. */
+    std::vector<double> transientTimes;
 
     /** True when bar 1 was placed from beat accents, false when it is simply the first audible beat. */
     bool downbeatFromAccents = false;

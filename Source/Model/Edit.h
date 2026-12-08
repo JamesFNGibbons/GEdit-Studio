@@ -27,6 +27,7 @@
 #include "ClipTiming.h"
 #include "Source.h"
 #include "Track.h"
+#include "WarpMarkers.h"
 
 #include <juce_data_structures/juce_data_structures.h>
 
@@ -390,8 +391,39 @@ public:
         be warped, but plays at source speed until the tempo is known. Undoable. */
     void setClipWarp(const juce::Uuid& id, bool warp);
     /** Replace a clip's warp markers (issue #34). They are sorted, and anchors that don't move forward
-        in both source time and beats are dropped. Undoable. */
+        in both source time and beats (by WarpMarkers' minimum gaps) are dropped. Undoable. */
     void setClipWarpMarkers(const juce::Uuid& id, std::vector<WarpMarker> markers);
+
+    // --- warp markers (issue #34) ----------------------------------------------------------------
+    // Markers stay strictly increasing in both source seconds and beats (see WarpMarkers): an edit that
+    // would cross or touch a neighbour is limited short of it, or rejected. They only act while the
+    // clip is warped. Each is undoable; wrap a drag in beginGesture()/endGesture().
+
+    /** Add a warp marker to a warped clip at a position in its source (seconds), on the beat it plays
+        on now, so nothing moves until it is dragged. A clip without markers at or beyond its edges first
+        gets anchors there (WarpMarkers::addEdgeAnchors), so a drag stretches only between neighbours.
+        Returns the new marker's index, or nullopt if the clip isn't warped or a marker is too close. */
+    std::optional<int> addWarpMarker(const juce::Uuid& id, double sourceSeconds);
+    /** Move marker `index` so it plays at `timelineBeat`; the audio either side stretches to fit (see
+        WarpMarkers::beatForTimelinePosition). It stops short of its neighbours, and a marker the clip's
+        start pins doesn't move. A longer clip is cut back at the next clip on its track. */
+    void moveWarpMarkerToBeat(const juce::Uuid& id, int index, double timelineBeat);
+    /** Move the position in the source under marker `index` (Alt-drag): its beat stays, so the audio
+        slides under it. Limited to between its neighbours. */
+    void moveWarpMarkerSource(const juce::Uuid& id, int index, double sourceSeconds);
+    /** Remove marker `index`. */
+    void removeWarpMarker(const juce::Uuid& id, int index);
+    /** Remove every marker of a clip: it goes back to a constant stretch from its source's tempo. */
+    void clearWarpMarkers(const juce::Uuid& id);
+    /** "Auto-Warp from Beats": lock a drifting recording (a live drummer, vinyl speed drift) to the
+        grid. `beatTimes` are the clip's source's detected beats, in source seconds, following its drift
+        (dsp::analysis::TrackAnalysis::trackedBeatTimes). The clip is warped and its markers replaced:
+        one every `beatsPerMarker` detected beats (4: a bar; 1: every beat, for heavy drift), counted
+        from the beat nearest its source's bar 1, each on its whole beat, plus anchors at the clip's
+        edges (WarpMarkers::markersFromBeats). The clip then moves by less than half a beat so the beats
+        land on the project grid. Needs the source's tempo. Returns how many markers were placed (0:
+        nothing changed). */
+    int autoWarpClip(const juce::Uuid& id, const std::vector<double>& beatTimes, int beatsPerMarker = 4);
     /** Transpose a clip by whole semitones, limited to +/- Clip::maxTransposeSemitones. Undoable. */
     void setClipTranspose(const juce::Uuid& id, int semitones);
     /** Fine-tune a clip's pitch in cents, limited to +/- Clip::maxCents. Undoable. */
@@ -467,6 +499,10 @@ private:
     static Track makeTrack(const State&, const juce::String& name);
     /** The chain `target` names in `s`, or nullptr for an unknown track. */
     static EffectChainState* chainIn(State& s, const ChainTarget& target);
+    /** A warp-marker change: runs `change` on the clip (with the project's timing) as one undoable
+        step, then keeps its track in order (a clip that got longer is cut back at the next one). */
+    void changeWarpMarkers(const juce::Uuid& id, const juce::String& actionName,
+                           const std::function<void(Clip&, const ClipTiming&)>& change);
 
     State state;
 

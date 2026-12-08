@@ -26,6 +26,8 @@
 #include "Engine/DeviceChain.h"
 
 #include <cmath>
+#include <cstdint>
+#include <cstring>
 
 namespace gedit::engine
 {
@@ -90,6 +92,15 @@ int slotFor(size_t trackIndex, const ArrangementRenderer::Options& options, cons
     else if (trackIndex < options.trackSlots.size())
         slot = options.trackSlots[trackIndex];
     return juce::isPositiveAndBelow(slot, static_cast<int>(scratch.tracks.size())) ? slot : -1;
+}
+
+/** Folds a value into a hash (Region::mappingId): its exact bits, so any change gives another id. */
+std::uint64_t mixHash(std::uint64_t hash, double value) noexcept
+{
+    std::uint64_t bits = 0;
+    std::memcpy(&bits, &value, sizeof bits);
+    hash ^= bits + 0x9e3779b97f4a7c15ull + (hash << 6) + (hash >> 2);
+    return hash * 0x100000001b3ull;
 }
 
 /** The running devices of a snapshot track, or null. */
@@ -273,6 +284,36 @@ ArrangementSnapshot::create(const std::vector<model::Source>& sources, const std
             cur.sourceStartSeconds -= before * cur.playbackRate;
             cur.timelineStartSeconds -= before;
             setFade(cur.fadeInSeconds, cur.fadeInShape, before + incoming, shape);
+        }
+
+        // Runs of one warped clip's regions: one voice plays a run straight through (see
+        // Region::warpSegment), so every region of it is stretched if any is, and they share an id
+        // for the whole mapping.
+        for (size_t first = 0; first < track.regions.size();)
+        {
+            auto end = first + 1;
+            while (end < track.regions.size() && regionClips[end] == regionClips[first])
+                ++end;
+
+            const auto& head = track.regions[first];
+            auto id = mixHash(mixHash(0xcbf29ce484222325ull, head.pitchScale), head.preserveFormants ? 1.0 : 0.0);
+            id = mixHash(id, static_cast<double>(head.sourceIndex));
+            bool anyStretched = false;
+            for (auto k = first; k < end; ++k)
+            {
+                const auto& r = track.regions[k];
+                id = mixHash(mixHash(mixHash(id, r.sourceStartSeconds), r.timelineStartSeconds), r.playbackRate);
+                anyStretched = anyStretched || r.stretched;
+            }
+            for (auto k = first; k < end; ++k)
+            {
+                auto& r = track.regions[k];
+                r.warpSegment = static_cast<int>(k - first);
+                r.warpSegments = static_cast<int>(end - first);
+                r.mappingId = id;
+                r.stretched = anyStretched;
+            }
+            first = end;
         }
 
         s->tracks.push_back(std::move(track));
@@ -501,19 +542,64 @@ struct SourceReader final : dsp::Stretcher::SampleSource
         position += numSamples;
     }
 
+    /** For a warped clip's run of regions (Region::warpSegment): the stretch follows the region the
+        input has reached. Rubber Band applies a ratio to the input it analyses next, which trails what
+        has been read by about the lead-in, so the ratio changes when that point crosses a marker. */
+    int prepareRead(dsp::Stretcher& target, int numSamples) noexcept override
+    {
+        if (run == nullptr || runLength <= 1)
+            return numSamples;
+
+        const auto analysed = static_cast<double>(position - trail);
+        auto k = juce::jlimit(0, runLength - 1, *segment);
+        while (k + 1 < runLength && analysed >= startSampleOf(k + 1))
+            ++k;
+        while (k > 0 && analysed < startSampleOf(k))
+            --k;
+        *segment = k;
+        target.setTimeRatio(outputRate / (sourceRate * run[k].playbackRate));
+
+        // Read no further than the next marker, so the change lands on it.
+        if (k + 1 < runLength)
+        {
+            const auto toNext = static_cast<int>(std::ceil(startSampleOf(k + 1) - analysed));
+            if (toNext >= 1)
+                return juce::jmin(numSamples, toNext);
+        }
+        return numSamples;
+    }
+
+    /** Follow a warped clip's run of `count` regions from `first` (see prepareRead). */
+    void followRun(const ArrangementSnapshot::Region* first, int count, double sourceSampleRate,
+                   double outputSampleRate, int analysisTrail, int& segmentHint) noexcept
+    {
+        run = first;
+        runLength = count;
+        sourceRate = sourceSampleRate;
+        outputRate = outputSampleRate;
+        trail = analysisTrail;
+        segment = &segmentHint;
+    }
+
     const float* left;
     const float* right;
     int length;
     juce::int64& position;
+
+private:
+    double startSampleOf(int k) const noexcept { return run[k].sourceStartSeconds * sourceRate; }
+
+    const ArrangementSnapshot::Region* run = nullptr;
+    int runLength = 0;
+    double sourceRate = 44100.0, outputRate = 44100.0;
+    int trail = 0;
+    int* segment = nullptr;
 };
 
 bool playsRegion(const StretchVoice& v, int owner, const ArrangementSnapshot::Region& r) noexcept
 {
-    return v.owner == owner && v.clipId == r.clipId && v.sourceIndex == r.sourceIndex &&
-           juce::exactlyEqual(v.sourceStartSeconds, r.sourceStartSeconds) &&
-           juce::exactlyEqual(v.timelineStartSeconds, r.timelineStartSeconds) &&
-           juce::exactlyEqual(v.playbackRate, r.playbackRate) && juce::exactlyEqual(v.pitchScale, r.pitchScale) &&
-           v.preserveFormants == r.preserveFormants;
+    // The mapping id covers the run's positions, rates, pitch and formants.
+    return v.owner == owner && v.clipId == r.clipId && v.sourceIndex == r.sourceIndex && v.mappingId == r.mappingId;
 }
 
 /** The stretch voice playing a region: the one already playing it, or the least recently used one
@@ -539,6 +625,8 @@ StretchVoice* voiceFor(RenderScratch& scratch, int owner, const ArrangementSnaps
     spare->playbackRate = r.playbackRate;
     spare->pitchScale = r.pitchScale;
     spare->preserveFormants = r.preserveFormants;
+    spare->mappingId = r.mappingId;
+    spare->warpSegment = r.warpSegment;
     spare->nextTimelineSample = -1.0; // primed on first use
     return spare;
 }
@@ -586,7 +674,10 @@ void ArrangementRenderer::renderRegions(const ArrangementSnapshot::Track& track,
         if (voice != nullptr)
         {
             const auto first = t0 + i0;
-            if (!(std::abs(voice->nextTimelineSample - first) < 1.0e-6))
+            // Within a warped clip's run the next region carries straight on from the last (their
+            // edges may round to neighbouring samples).
+            const auto continuity = r.warpSegment > 0 ? 1.0 + 1.0e-6 : 1.0e-6;
+            if (!(std::abs(voice->nextTimelineSample - first) < continuity))
             {
                 // A new region, a seek or a loop wrap: start again from the source position under
                 // `first`. The stretcher's lead-in comes from the audio before it, so it starts cleanly.
@@ -598,9 +689,16 @@ void ArrangementRenderer::renderRegions(const ArrangementSnapshot::Track& track,
                 const auto leadIn = voice->stretcher.reset(timeRatio, pitch, r.preserveFormants);
                 voice->readPosition =
                     static_cast<juce::int64>(std::llround(sourceSeconds * source->sampleRate)) - leadIn;
+                voice->warpSegment = r.warpSegment;
             }
 
             SourceReader reader(srcL, srcR, srcLen, voice->readPosition);
+            // A warped clip's run: the regions sit together in the track, this one warpSegment along.
+            const auto index = static_cast<int>(&r - track.regions.data());
+            if (r.warpSegments > 1 && r.warpSegment <= index &&
+                index - r.warpSegment + r.warpSegments <= static_cast<int>(track.regions.size()))
+                reader.followRun(&r - r.warpSegment, r.warpSegments, source->sampleRate, sr,
+                                 voice->stretcher.getLeadIn(), voice->warpSegment);
             const auto piece =
                 juce::jmax(1, juce::jmin(scratch.stretchBuffer.getNumSamples(), voice->stretcher.getMaxBlockSize()));
             float* stretched[] = {scratch.stretchBuffer.getWritePointer(0), scratch.stretchBuffer.getWritePointer(1)};

@@ -27,7 +27,11 @@
 #include <juce_events/juce_events.h>
 
 #include <cmath>
+#include <functional>
+#include <map>
 #include <optional>
+#include <utility>
+#include <vector>
 
 namespace gedit::model
 {
@@ -177,6 +181,60 @@ public:
     bool isFollowEnabled() const noexcept { return followPlayhead; }
     void setFollowEnabled(bool b) { set(followPlayhead, b); }
 
+    // --- detected beats per source (issue #34): auto-warp and the sample editor's guides --------
+    /** What the analysis found in a source's audio, in source seconds. Not part of the document: it
+        is detected again (or read from the analysis cache) when needed. */
+    struct SourceBeats
+    {
+        std::vector<double> beats;      ///< the beats, following any tempo drift (for auto-warp)
+        std::vector<double> transients; ///< clear onsets (guides for placing warp markers)
+    };
+
+    /** A source's detected beats, or nullptr if they aren't known yet (see requestSourceBeats). */
+    const SourceBeats* getSourceBeats(const juce::Uuid& sourceId) const
+    {
+        const auto it = sourceBeats.find(sourceId);
+        return it != sourceBeats.end() ? &it->second : nullptr;
+    }
+
+    /** Store a source's detected beats (the app does, when an analysis finishes), run whatever was
+        waiting for them, and tell the views. */
+    void setSourceBeats(const juce::Uuid& sourceId, SourceBeats beats)
+    {
+        sourceBeats[sourceId] = std::move(beats);
+        auto waiting = std::move(pendingBeats[sourceId]);
+        pendingBeats.erase(sourceId);
+        for (auto& callback : waiting)
+            if (callback)
+                callback();
+        sendChangeMessage();
+    }
+
+    /** The analysis of a source's beats failed: forget what was waiting for them, so a later request
+        tries again. */
+    void sourceBeatsFailed(const juce::Uuid& sourceId) { pendingBeats.erase(sourceId); }
+
+    /** Ask for a source's beats: `onReady` runs once they are stored, straight away if they already
+        are (and never if the analysis fails). The analysis is started at most once at a time per
+        source, through onSourceBeatsWanted. */
+    void requestSourceBeats(const juce::Uuid& sourceId, std::function<void()> onReady = {})
+    {
+        if (getSourceBeats(sourceId) != nullptr)
+        {
+            if (onReady)
+                onReady();
+            return;
+        }
+        const bool started = pendingBeats.count(sourceId) > 0;
+        pendingBeats[sourceId].push_back(std::move(onReady));
+        if (!started && onSourceBeatsWanted)
+            onSourceBeatsWanted(sourceId);
+    }
+
+    /** Set by the app: start detecting a source's beats, then call setSourceBeats (or
+        sourceBeatsFailed). Message thread. */
+    std::function<void(const juce::Uuid& sourceId)> onSourceBeatsWanted;
+
 private:
     template <typename T>
     void set(T& member, T value)
@@ -201,6 +259,8 @@ private:
     double insertMarkerBeats = 0.0;
     bool followPlayhead = true;
     float waveformZoom = 1.0f;
+    std::map<juce::Uuid, SourceBeats> sourceBeats;
+    std::map<juce::Uuid, std::vector<std::function<void()>>> pendingBeats;
 };
 
 } // namespace gedit::model

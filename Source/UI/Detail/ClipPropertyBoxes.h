@@ -23,6 +23,7 @@
 #pragma once
 
 #include "Model/Edit.h"
+#include "Model/EditorState.h"
 #include "UI/Widgets/ColourSwatch.h"
 #include "UI/Widgets/KeyChip.h"
 #include "UI/Widgets/NumberBox.h"
@@ -129,15 +130,16 @@ private:
 
 //==============================================================================================
 /** "Warp / Pitch" box (issues #32 and #33): the clip's Warp switch with its source's original tempo,
-    its transposition in semitones and cents, formant preservation, and the key it plays in (the
-    source's detected key moved by the transposition, with its Camelot code). Every change goes through
-    Edit, so it is undoable; a drag on a number is one undo step. */
+    its transposition in semitones and cents, formant preservation, its warp markers (issue #34: Auto-Warp
+    places them from the source's detected beats, Clear removes them, and the count is shown) and the key
+    it plays in (the source's detected key moved by the transposition, with its Camelot code). Every
+    change goes through Edit, so it is undoable; a drag on a number is one undo step. */
 class WarpBox : public PropertyBox
 {
 public:
-    static constexpr int preferredWidth = 170;
+    static constexpr int preferredWidth = 220;
 
-    explicit WarpBox(model::Edit&);
+    WarpBox(model::Edit&, model::EditorState&);
     /** Show this clip's values (call on every edit/selection change; safe mid-drag). */
     void update(const model::Clip&);
 
@@ -148,9 +150,12 @@ private:
     void wrapInGesture(NumberBox&, const juce::String& name);
 
     model::Edit& edit;
+    model::EditorState& editorState;
     std::optional<juce::Uuid> clipId;
 
-    juce::TextButton warpButton, formantsButton;
+    juce::TextButton warpButton, formantsButton, autoWarpButton, clearMarkersButton;
+    juce::String markerCount;
+    juce::Rectangle<int> markerCountArea;
     NumberBox transposeBox, centsBox;
     KeyChip keyChip;
     juce::String originalTempo;

@@ -44,7 +44,7 @@ class SourceThumbnails;
 
     Left: compact "Clip" (name, colour, gain) and "Sample" (file facts, BPM, ÷2/×2, Start/End,
     Set 1.1.1, first-beat nudge) and "Warp / Pitch" (warp, transpose, cents, formants and the
-    resulting key) property boxes. Right: the SampleEditor with the whole source
+    resulting key, plus the warp markers' Auto-Warp, Clear and count) property boxes. Right: the SampleEditor with the whole source
     waveform, grid, the clip's region handles and the first-downbeat marker.
 
     Shows a dim hint when no clip is focused. Follows Edit (including undo/redo), EditorState and

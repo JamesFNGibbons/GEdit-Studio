@@ -21,12 +21,18 @@
  */
 
 #include "SampleEditor.h"
+#include "WarpMarkerLayout.h"
+
 #include "Engine/AudioEngine.h"
 #include "UI/Restore/RestoreRegions.h"
 #include "UI/SourceThumbnails.h"
 #include "UI/Theme.h"
 
+#include <algorithm>
 #include <cmath>
+#include <iterator>
+#include <utility>
+#include <vector>
 
 namespace gedit::ui
 {
@@ -49,6 +55,7 @@ SampleEditor::SampleEditor(model::Edit& e, model::EditorState& s, engine::AudioE
       thumbnails(t)
 {
     setOpaque(true);
+    setWantsKeyboardFocus(true); // for Shift+Z
     refresh();
     startTimerHz(30);
 }
@@ -80,6 +87,17 @@ void SampleEditor::refresh()
         shownSourceLength = getSourceLength();
         zoomToFit();
     }
+
+    // A warped clip shows its source's transients and beats as guides: detect them if needed (once).
+    if (const auto* clip = getClip(); WarpMarkerLayout::drawsWarped(clip) &&
+                                      WarpMarkerLayout::beatsFor(edit, editorState, clip->sourceId) == nullptr &&
+                                      beatsRequestedFor != clip->sourceId)
+    {
+        beatsRequestedFor = clip->sourceId;
+        editorState.requestSourceBeats(clip->sourceId);
+    }
+    if (hoverMarker && (getClip() == nullptr || *hoverMarker >= getClip()->warpMarkers.size()))
+        hoverMarker.reset();
     repaint();
 }
 
@@ -114,41 +132,89 @@ model::BeatGrid SampleEditor::getSourceGrid() const
 
 void SampleEditor::zoomToFit()
 {
-    viewStart = 0.0;
-    viewEnd = juce::jmax(minViewSpanSeconds, getSourceLength());
+    viewStart = toDisplay(0.0);
+    viewEnd = juce::jmax(viewStart + minViewSpanSeconds, toDisplay(getSourceLength()));
     repaint();
 }
 
 //==============================================================================================
 // Coordinates
-float SampleEditor::secondsToX(double seconds) const
+double SampleEditor::toDisplay(double sourceSeconds) const
 {
-    const auto span = viewEnd - viewStart;
-    return static_cast<float>((seconds - viewStart) / span * static_cast<double>(getWidth()));
+    return WarpMarkerLayout::toDisplay(getClip(), edit.getClipTiming(), sourceSeconds);
 }
 
-double SampleEditor::xToSeconds(float x) const
+double SampleEditor::fromDisplay(double display) const
+{
+    return WarpMarkerLayout::fromDisplay(getClip(), edit.getClipTiming(), display);
+}
+
+float SampleEditor::displayToX(double display) const
+{
+    const auto span = viewEnd - viewStart;
+    return static_cast<float>((display - viewStart) / span * static_cast<double>(getWidth()));
+}
+
+double SampleEditor::xToDisplay(float x) const
 {
     const auto width = juce::jmax(1, getWidth());
     return viewStart + static_cast<double>(x) / static_cast<double>(width) * (viewEnd - viewStart);
 }
 
+float SampleEditor::secondsToX(double seconds) const { return displayToX(toDisplay(seconds)); }
+
+double SampleEditor::xToSeconds(float x) const { return fromDisplay(xToDisplay(x)); }
+
 void SampleEditor::setViewRange(double start, double end)
 {
-    const auto length = juce::jmax(minViewSpanSeconds, getSourceLength());
-    const auto span = juce::jlimit(minViewSpanSeconds, length, end - start);
-    viewStart = juce::jlimit(0.0, length - span, start);
+    // The whole source, on the display axis.
+    const auto first = toDisplay(0.0);
+    const auto last = juce::jmax(first + minViewSpanSeconds, toDisplay(getSourceLength()));
+    const auto span = juce::jlimit(minViewSpanSeconds, last - first, end - start);
+    viewStart = juce::jlimit(first, last - span, start);
     viewEnd = viewStart + span;
     repaint();
 }
 
-void SampleEditor::zoomAround(double anchorSeconds, double factor)
+void SampleEditor::zoomAround(double anchorDisplay, double factor)
 {
     const auto span = viewEnd - viewStart;
-    const auto fraction = (anchorSeconds - viewStart) / span;
+    const auto fraction = (anchorDisplay - viewStart) / span;
     const auto newSpan = span * factor;
-    const auto newStart = anchorSeconds - fraction * newSpan;
+    const auto newStart = anchorDisplay - fraction * newSpan;
     setViewRange(newStart, newStart + newSpan);
+}
+
+void SampleEditor::drawWaveform(juce::Graphics& g, juce::Rectangle<int> area) const
+{
+    const auto file = getSourceFile();
+    const auto zoom = editorState.getWaveformZoom();
+    const auto from = fromDisplay(viewStart), to = fromDisplay(viewEnd);
+    const auto* clip = getClip();
+    if (!WarpMarkerLayout::drawsWarped(clip) || clip->warpMarkers.empty())
+    {
+        // Display seconds are source seconds.
+        thumbnails.drawRange(g, file, area, from, to, zoom);
+        return;
+    }
+
+    // Between markers the warp map is linear: draw each stretch into its own columns.
+    const auto& markers = clip->warpMarkers;
+    auto next = std::upper_bound(markers.begin(), markers.end(), from,
+                                 [](double s, const model::WarpMarker& m) { return s < m.sourceSeconds; });
+    auto a = from;
+    while (a < to)
+    {
+        const auto b = next != markers.end() && next->sourceSeconds < to ? next->sourceSeconds : to;
+        const auto x0 = juce::roundToInt(secondsToX(a));
+        const auto x1 = juce::roundToInt(secondsToX(b));
+        if (x1 > x0)
+            thumbnails.drawRange(g, file, juce::Rectangle<int>(x0, area.getY(), x1 - x0, area.getHeight()), a, b, zoom);
+        if (next == markers.end() || b >= to)
+            break;
+        a = b;
+        ++next;
+    }
 }
 
 //==============================================================================================
@@ -189,10 +255,16 @@ void SampleEditor::paint(juce::Graphics& g)
     // Waveform: whole source dim, then the clip region again in the clip's colour.
     const auto waveArea = wave.reduced(0, 3).withTrimmedBottom(scrollIndicatorHeight);
     g.setColour(theme::textDim.withAlpha(0.75f));
-    thumbnails.drawRange(g, getSourceFile(), waveArea, viewStart, viewEnd, editorState.getWaveformZoom());
+    drawWaveform(g, waveArea);
 
     if (clip != nullptr)
         paintRegion(g, *clip);
+
+    if (WarpMarkerLayout::drawsWarped(clip))
+    {
+        paintWarpGuides(g, *clip);
+        paintWarpMarkers(g, *clip);
+    }
 
     paintProblemRegions(g);
 
@@ -217,7 +289,11 @@ void SampleEditor::paint(juce::Graphics& g)
 
 void SampleEditor::paintGrid(juce::Graphics& g) const
 {
-    const auto grid = getSourceGrid();
+    // On the display axis: a warped clip's beat line runs at its source's own tempo, so the grid stays
+    // steady and the warped audio moves against it.
+    const auto sourceGrid = getSourceGrid();
+    const model::BeatGrid grid(sourceGrid.getBpm(), toDisplay(sourceGrid.getFirstBeatSeconds()),
+                               sourceGrid.getBeatsPerBar());
     const auto width = static_cast<float>(getWidth());
     if (width <= 0.0f)
         return;
@@ -251,7 +327,7 @@ void SampleEditor::paintGrid(juce::Graphics& g) const
     for (auto i = first; i <= last; ++i)
     {
         const auto beat = i * stepBeats;
-        const auto x = std::round(secondsToX(grid.beatToSeconds(static_cast<double>(beat))));
+        const auto x = std::round(displayToX(grid.beatToSeconds(static_cast<double>(beat))));
         const bool isBar = positiveMod(beat, beatsPerBar) == 0;
 
         g.setColour(isBar ? theme::gridBar : theme::gridBeat);
@@ -286,7 +362,7 @@ void SampleEditor::paintRegion(juce::Graphics& g, const model::Clip& clip) const
         juce::Graphics::ScopedSaveState save(g);
         g.reduceClipRegion(juce::Rectangle<float>(x0, top, x1 - x0, height).getSmallestIntegerContainer());
         g.setColour(clip.colour);
-        thumbnails.drawRange(g, getSourceFile(), waveArea, viewStart, viewEnd, editorState.getWaveformZoom());
+        drawWaveform(g, waveArea);
     }
 
     // Dim everything outside the region.
@@ -301,9 +377,12 @@ void SampleEditor::paintRegion(juce::Graphics& g, const model::Clip& clip) const
     g.fillRect(juce::Rectangle<float>(x1 - 1.0f, top, 1.5f, height));
 
     constexpr float flagW = 7.0f, flagH = 9.0f;
+    // A warped clip's top edge holds its warp markers, so its flags go to the bottom.
+    const auto flagTop =
+        WarpMarkerLayout::drawsWarped(&clip) ? top + height - flagH - static_cast<float>(scrollIndicatorHeight) : top;
     juce::Path flagPath;
-    flagPath.addTriangle(x0, top, x0 + flagW, top + flagH * 0.5f, x0, top + flagH);
-    flagPath.addTriangle(x1, top, x1 - flagW, top + flagH * 0.5f, x1, top + flagH);
+    flagPath.addTriangle(x0, flagTop, x0 + flagW, flagTop + flagH * 0.5f, x0, flagTop + flagH);
+    flagPath.addTriangle(x1, flagTop, x1 - flagW, flagTop + flagH * 0.5f, x1, flagTop + flagH);
     g.fillPath(flagPath);
 }
 
@@ -334,16 +413,82 @@ void SampleEditor::paintFirstBeatMarker(juce::Graphics& g) const
     g.drawText("1.1.1", label, juce::Justification::centred, false);
 }
 
+void SampleEditor::paintWarpGuides(juce::Graphics& g, const model::Clip& clip) const
+{
+    const auto* beats = WarpMarkerLayout::beatsFor(edit, editorState, clip.sourceId);
+    if (beats == nullptr)
+        return;
+
+    const auto wave = getWaveArea().withTrimmedBottom(scrollIndicatorHeight).toFloat();
+    const auto from = fromDisplay(viewStart), to = fromDisplay(viewEnd);
+    const auto visible = [&](const std::vector<double>& times)
+    {
+        return std::make_pair(std::lower_bound(times.begin(), times.end(), from),
+                              std::upper_bound(times.begin(), times.end(), to));
+    };
+
+    // Transients: faint lines through the waveform, if they aren't too dense to read.
+    const auto [firstTransient, endTransient] = visible(beats->transients);
+    if (std::distance(firstTransient, endTransient) < getWidth() / 4)
+    {
+        g.setColour(theme::warpTransient);
+        for (auto it = firstTransient; it != endTransient; ++it)
+            g.fillRect(juce::Rectangle<float>(std::round(secondsToX(*it)), wave.getY(), 1.0f, wave.getHeight()));
+    }
+
+    // Detected beats: small ticks in the marker band, where auto-warp would pin them.
+    const auto [firstBeat, endBeat] = visible(beats->beats);
+    if (std::distance(firstBeat, endBeat) < getWidth() / 3)
+    {
+        g.setColour(theme::warpBeatGuide);
+        const auto tickHeight = static_cast<float>(theme::warpMarkerStripHeight) * 0.5f;
+        for (auto it = firstBeat; it != endBeat; ++it)
+            g.fillRect(juce::Rectangle<float>(std::round(secondsToX(*it)), wave.getY(), 1.0f, tickHeight));
+    }
+}
+
+void SampleEditor::paintWarpMarkers(juce::Graphics& g, const model::Clip& clip) const
+{
+    const auto wave = getWaveArea().withTrimmedBottom(scrollIndicatorHeight).toFloat();
+    const auto width = static_cast<float>(getWidth());
+    const auto w = theme::warpMarkerHandleWidth, h = theme::warpMarkerHandleHeight;
+
+    for (std::size_t i = 0; i < clip.warpMarkers.size(); ++i)
+    {
+        const auto x = secondsToX(clip.warpMarkers[i].sourceSeconds);
+        if (x < -w || x > width + w)
+            continue;
+        const bool active = (hoverMarker && *hoverMarker == i) || (dragTarget == Target::warpMarker && dragMarker == i);
+
+        g.setColour(active ? theme::warpMarkerActive : theme::warpMarkerLine);
+        g.fillRect(juce::Rectangle<float>(x - 0.5f, wave.getY(), 1.0f, wave.getHeight()));
+
+        // A small tab on the top edge with a point at the marker, as in Ableton.
+        juce::Path handle;
+        const auto top = wave.getY();
+        handle.startNewSubPath(x - w * 0.5f, top);
+        handle.lineTo(x + w * 0.5f, top);
+        handle.lineTo(x + w * 0.5f, top + h * 0.55f);
+        handle.lineTo(x, top + h);
+        handle.lineTo(x - w * 0.5f, top + h * 0.55f);
+        handle.closeSubPath();
+        g.setColour(active ? theme::warpMarkerActive : theme::warpMarker);
+        g.fillPath(handle);
+    }
+}
+
 void SampleEditor::paintScrollIndicator(juce::Graphics& g) const
 {
-    const auto length = getSourceLength();
+    // In display seconds, so it matches the view.
+    const auto first = toDisplay(0.0);
+    const auto length = toDisplay(getSourceLength()) - first;
     if (length <= 0.0 || (viewEnd - viewStart) >= length - 1.0e-6)
         return; // fully zoomed out: nothing to show
 
     const auto width = static_cast<double>(getWidth());
     const auto bar = getLocalBounds().removeFromBottom(scrollIndicatorHeight).toFloat();
-    const auto x0 = static_cast<float>(viewStart / length * width);
-    const auto x1 = static_cast<float>(viewEnd / length * width);
+    const auto x0 = static_cast<float>((viewStart - first) / length * width);
+    const auto x1 = static_cast<float>((viewEnd - first) / length * width);
     g.setColour(theme::control);
     g.fillRect(bar);
     g.setColour(theme::textDim);
@@ -365,6 +510,9 @@ SampleEditor::Target SampleEditor::hitTestTarget(juce::Point<float> p) const
         return Target::scroll;
     }
 
+    if (warpMarkerAt(p))
+        return Target::warpMarker;
+
     if (const auto* clip = getClip())
     {
         const auto dStart = std::abs(p.x - secondsToX(clip->sourceStartSeconds));
@@ -383,13 +531,45 @@ void SampleEditor::updateCursor(Target t)
     {
         case Target::clipStart:
         case Target::clipEnd:
-        case Target::firstBeat: setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); break;
+        case Target::firstBeat:
+        case Target::warpMarker: setMouseCursor(juce::MouseCursor::LeftRightResizeCursor); break;
         case Target::scroll:
         case Target::none: setMouseCursor(juce::MouseCursor::NormalCursor); break;
     }
 }
 
-void SampleEditor::mouseMove(const juce::MouseEvent& e) { updateCursor(hitTestTarget(e.position)); }
+std::optional<std::size_t> SampleEditor::warpMarkerAt(juce::Point<float> p) const
+{
+    const auto* clip = getClip();
+    if (!WarpMarkerLayout::drawsWarped(clip))
+        return std::nullopt;
+    // The handles sit in a band at the top of the waveform.
+    const auto top = static_cast<float>(getWaveArea().getY());
+    if (p.y < top || p.y > top + static_cast<float>(theme::warpMarkerStripHeight))
+        return std::nullopt;
+    return WarpMarkerLayout::markerNear(
+        clip->warpMarkers, [this](double seconds) { return secondsToX(seconds); }, p.x, theme::warpMarkerGrabPx);
+}
+
+void SampleEditor::mouseMove(const juce::MouseEvent& e)
+{
+    const auto marker = warpMarkerAt(e.position);
+    if (marker != hoverMarker)
+    {
+        hoverMarker = marker;
+        repaint(); // the handle and its line
+    }
+    updateCursor(hitTestTarget(e.position));
+}
+
+void SampleEditor::mouseExit(const juce::MouseEvent&)
+{
+    if (hoverMarker)
+    {
+        hoverMarker.reset();
+        repaint();
+    }
+}
 
 void SampleEditor::paintProblemRegions(juce::Graphics& g) const
 {
@@ -428,6 +608,15 @@ std::optional<double> SampleEditor::problemMarkerAt(juce::Point<float> p) const
 
 void SampleEditor::mouseDown(const juce::MouseEvent& e)
 {
+    // Right-click: the warp-marker menu.
+    if (e.mods.isPopupMenu())
+    {
+        dragTarget = Target::none;
+        if (getClip() != nullptr && e.position.y >= static_cast<float>(rulerHeight))
+            showWarpMenu(warpMarkerAt(e.position));
+        return;
+    }
+
     // A problem-region marker: the playhead goes there, on the focused clip (if it plays that part).
     if (const auto marker = problemMarkerAt(e.position))
     {
@@ -444,6 +633,7 @@ void SampleEditor::mouseDown(const juce::MouseEvent& e)
 
     dragTarget = hitTestTarget(e.position);
     dragStartSeconds = xToSeconds(e.position.x);
+    dragStartDisplay = xToDisplay(e.position.x);
     dragViewStart = viewStart;
     dragViewEnd = viewEnd;
 
@@ -469,6 +659,23 @@ void SampleEditor::mouseDown(const juce::MouseEvent& e)
             edit.beginGesture("Move First Beat");
             inGesture = true;
             break;
+
+        case Target::warpMarker:
+        {
+            const auto marker = warpMarkerAt(e.position);
+            if (clip == nullptr || !marker)
+            {
+                dragTarget = Target::none;
+                return;
+            }
+            dragMarker = *marker;
+            dragClip = *clip;
+            dragSlidesAudio = e.mods.isAltDown();
+            edit.beginGesture("Move Warp Marker");
+            inGesture = true;
+            repaint();
+            break;
+        }
 
         case Target::scroll:
         case Target::none: break;
@@ -516,6 +723,34 @@ void SampleEditor::mouseDrag(const juce::MouseEvent& e)
             break;
         }
 
+        case Target::warpMarker:
+        {
+            if (!clipId || !dragClip || dragMarker >= dragClip->warpMarkers.size())
+                return;
+            // Measured on the clip as it was at mouse-down, so the marker follows the pointer exactly.
+            const auto timing = edit.getClipTiming();
+            const auto& before = *dragClip;
+            const auto& marker = before.warpMarkers[dragMarker];
+            const auto secondsPerBeat = timing.sourceSecondsPerBeat(before);
+            const auto moved = xToDisplay(e.position.x) - dragStartDisplay; // display seconds
+            const auto index = static_cast<int>(dragMarker);
+            if (dragSlidesAudio)
+            {
+                // Alt: the marker keeps its beat and the audio slides under it with the pointer.
+                const auto source = timing.warpBeatToSourceSeconds(before, marker.beat - moved / secondsPerBeat);
+                edit.moveWarpMarkerSource(*clipId, index, source);
+            }
+            else
+            {
+                // Its beat moves with the pointer, on the grid while quantise is on (Cmd: freely).
+                auto beat = timing.sourceSecondsToBeat(before, marker.sourceSeconds) + moved / secondsPerBeat;
+                if (!e.mods.isCommandDown())
+                    beat = editorState.snap(beat);
+                edit.moveWarpMarkerToBeat(*clipId, index, beat);
+            }
+            break;
+        }
+
         case Target::scroll:
         {
             const auto secondsPerPixel =
@@ -537,10 +772,115 @@ void SampleEditor::mouseUp(const juce::MouseEvent& e)
         edit.endGesture();
     }
     dragTarget = Target::none;
+    dragClip.reset();
     updateCursor(hitTestTarget(e.position));
+    repaint();
 }
 
-void SampleEditor::mouseDoubleClick(const juce::MouseEvent&) { zoomToFit(); }
+void SampleEditor::mouseDoubleClick(const juce::MouseEvent& e)
+{
+    // Shift+double-click zooms to fit; so does a double-click on the ruler or on an unwarped clip,
+    // which can't take markers.
+    const auto* clip = getClip();
+    if (e.mods.isShiftDown() || e.position.y < static_cast<float>(rulerHeight) || !WarpMarkerLayout::drawsWarped(clip))
+    {
+        zoomToFit();
+        return;
+    }
+    if (warpMarkerAt(e.position))
+        return;
+
+    // A new warp marker under the pointer, on a transient if one is near.
+    auto seconds = juce::jlimit(0.0, getSourceLength(), xToSeconds(e.position.x));
+    if (const auto* beats = WarpMarkerLayout::beatsFor(edit, editorState, clip->sourceId))
+    {
+        const auto tolerance = std::abs(xToSeconds(e.position.x + theme::warpTransientSnapPx) - seconds);
+        seconds = WarpMarkerLayout::snapToTransient(seconds, beats->transients, tolerance);
+    }
+    edit.addWarpMarker(clip->id, seconds);
+}
+
+bool SampleEditor::keyPressed(const juce::KeyPress& key)
+{
+    const auto mods = key.getModifiers();
+    const auto isZ = juce::CharacterFunctions::toLowerCase(key.getTextCharacter()) == 'z' ||
+                     juce::CharacterFunctions::toLowerCase(static_cast<juce::juce_wchar>(key.getKeyCode())) == 'z';
+    if (isZ && mods.isShiftDown() && !mods.isCommandDown() && !mods.isAltDown())
+    {
+        zoomToFit();
+        return true;
+    }
+    return false;
+}
+
+juce::String SampleEditor::getTooltip()
+{
+    const auto* clip = getClip();
+    if (clip == nullptr)
+        return {};
+    if (hoverMarker)
+        return "Warp marker: drag to move its beat (the audio stretches either side; Cmd to move it off the grid), "
+               "Alt-drag to slide the audio under it, right-click to delete it";
+    if (WarpMarkerLayout::drawsWarped(clip))
+        return "Sample editor: double-click to add a warp marker, right-click to Auto-Warp from the beats or clear "
+               "the markers. Drag the region handles or the 1.1.1 marker; Cmd+wheel zooms, Shift+double-click or "
+               "Shift+Z zooms to fit";
+    return "Sample editor: drag the region handles or the 1.1.1 marker; Cmd+wheel zooms, double-click or Shift+Z "
+           "zooms to fit. Right-click to Auto-Warp the clip from its beats";
+}
+
+void SampleEditor::showWarpMenu(std::optional<std::size_t> marker)
+{
+    const auto* clip = getClip();
+    if (clip == nullptr || !clipId)
+        return;
+    const auto id = *clipId;
+    juce::Component::SafePointer<SampleEditor> safe(this);
+    juce::PopupMenu menu;
+
+    if (marker && WarpMarkerLayout::drawsWarped(clip))
+    {
+        const auto index = static_cast<int>(*marker);
+        menu.addItem("Delete Warp Marker", true, false,
+                     [safe, id, index]
+                     {
+                         if (safe != nullptr)
+                             safe->edit.removeWarpMarker(id, index);
+                     });
+    }
+    else
+    {
+        const auto* source = getSource();
+        const bool tempoKnown = source != nullptr && source->bpm > 0.0;
+        const auto beatsPerBar = edit.getBeatGrid().getBeatsPerBar();
+        menu.addItem("Auto-Warp from Beats", tempoKnown, false,
+                     [safe, id, beatsPerBar]
+                     {
+                         if (safe != nullptr)
+                             WarpMarkerLayout::autoWarp(safe->edit, safe->editorState, id, beatsPerBar);
+                     });
+        menu.addItem("Auto-Warp Every Beat (Heavy Drift)", tempoKnown, false,
+                     [safe, id]
+                     {
+                         if (safe != nullptr)
+                             WarpMarkerLayout::autoWarp(safe->edit, safe->editorState, id, 1);
+                     });
+        menu.addItem("Clear Warp Markers", !clip->warpMarkers.empty(), false,
+                     [safe, id]
+                     {
+                         if (safe != nullptr)
+                             safe->edit.clearWarpMarkers(id);
+                     });
+        menu.addSeparator();
+        menu.addItem("Zoom to Fit", true, false,
+                     [safe]
+                     {
+                         if (safe != nullptr)
+                             safe->zoomToFit();
+                     });
+    }
+    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition());
+}
 
 void SampleEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel)
 {
@@ -551,7 +891,7 @@ void SampleEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWh
         // Cmd+wheel zooms around the pointer; wheel up zooms in.
         const auto amount =
             static_cast<double>(std::abs(wheel.deltaY) > std::abs(wheel.deltaX) ? wheel.deltaY : wheel.deltaX);
-        zoomAround(xToSeconds(e.position.x), std::exp(-amount * 2.0));
+        zoomAround(xToDisplay(e.position.x), std::exp(-amount * 2.0));
         return;
     }
 
@@ -566,7 +906,7 @@ void SampleEditor::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWh
 void SampleEditor::mouseMagnify(const juce::MouseEvent& e, float scaleFactor)
 {
     if (scaleFactor > 0.0f)
-        zoomAround(xToSeconds(e.position.x), 1.0 / static_cast<double>(scaleFactor));
+        zoomAround(xToDisplay(e.position.x), 1.0 / static_cast<double>(scaleFactor));
 }
 
 //==============================================================================================

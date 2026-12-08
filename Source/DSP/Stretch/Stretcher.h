@@ -65,6 +65,16 @@ public:
         /** Write the next `numSamples` input samples of each channel to `channels[0..numChannels)`
             (silence past the end of the audio). Called from inside process(), so real-time safe. */
         virtual void read(float* const* channels, int numChannels, int numSamples) noexcept = 0;
+        /** Called before each read() with the number of input samples the stretcher wants next:
+            returns how many to read now (at least 1, at most that). A source whose stretch changes
+            part-way (a clip's warp markers) reads up to the change and calls setTimeRatio() on
+            `target` there, so the stream carries on without starting again. Called from inside
+            process(), so real-time safe. By default the whole amount is read at the current ratio. */
+        virtual int prepareRead(Stretcher& target, int numSamples) noexcept
+        {
+            juce::ignoreUnused(target);
+            return numSamples;
+        }
     };
 
     /** The most channels a stretcher handles. */
@@ -92,6 +102,12 @@ public:
         keeps the timbre of voices when the pitch moves. Returns getLeadIn(). Audio thread; doesn't
         allocate. */
     int reset(double newTimeRatio, double newPitchScale, bool preserveFormants) noexcept;
+
+    /** Change the time ratio mid-stream, without starting again (Rubber Band's real-time mode allows
+        it at any time): the stretch changes smoothly from the input fed after this call, with no
+        click. Nothing happens if the ratio is unchanged. Audio thread (typically from a SampleSource's
+        prepareRead()); doesn't allocate. */
+    void setTimeRatio(double newTimeRatio) noexcept;
 
     /** Write `numSamples` (at most the prepared maxBlockSize) stretched samples to `output` (one
         pointer per prepared channel), pulling as much input from `source` as that takes. Writes
