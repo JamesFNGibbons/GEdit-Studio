@@ -29,6 +29,7 @@
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <array>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <span>
@@ -70,7 +71,8 @@ inline constexpr double antiClickFadeSeconds = 0.003;
     Warped and transposed clips (issues #32 and #33): a region plays its source at `playbackRate`
     (source seconds per timeline second, from model::ClipTiming) and `pitchScale`. Its times and fades
     are in timeline seconds; source times are in source seconds. A clip with warp markers becomes one
-    region per stretch of constant rate, joined without fades. */
+    region per stretch of constant rate, joined without fades, and played by one continuous stretch
+    voice (see Region::warpSegment). */
 struct ArrangementSnapshot
 {
     /** A source the arrangement uses. Regions refer to it by its index in `sources`. */
@@ -105,8 +107,19 @@ struct ArrangementSnapshot
         double pitchScale = 1.0;
         bool preserveFormants = false;
         /** Played through a dsp::Stretcher (the rate isn't 1 or the pitch is shifted); otherwise read
-            straight from the source, as before stretching existed. */
+            straight from the source, as before stretching existed. The regions of one clip with warp
+            markers are all stretched if any is. */
         bool stretched = false;
+
+        /** A clip with warp markers (issue #34) plays as a run of regions in a row, one per stretch of
+            constant rate: this region's place in its run, and the run's length (1 for any other clip).
+            One stretch voice plays the whole run and changes its ratio as its input reaches each
+            marker, rather than starting again, so markers don't click. */
+        int warpSegment = 0;
+        int warpSegments = 1;
+        /** Identifies the run's whole mapping (each region's source start, timeline start and rate,
+            the pitch and formants): a stretch voice keeps playing it only while this is unchanged. */
+        std::uint64_t mappingId = 0;
 
         /** Seconds of timeline the region covers. */
         double getTimelineLengthSeconds() const noexcept
@@ -197,6 +210,10 @@ struct StretchVoice
     double playbackRate = 1.0;
     double pitchScale = 1.0;
     bool preserveFormants = false;
+    /** The Region::mappingId of the region (or run of a warped clip's regions) it plays. */
+    std::uint64_t mappingId = 0;
+    /** Which region of that run its input is in (a hint for the next search). */
+    int warpSegment = 0;
 
     /** The timeline sample its next output sample plays at; anything else (a seek, a loop wrap) re-primes it. */
     double nextTimelineSample = -1.0;

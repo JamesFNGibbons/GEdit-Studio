@@ -125,6 +125,16 @@ int Stretcher::reset(double newTimeRatio, double newPitchScale, bool preserveFor
     return leadIn;
 }
 
+void Stretcher::setTimeRatio(double newTimeRatio) noexcept
+{
+    const auto ratio = std::isfinite(newTimeRatio) ? juce::jlimit(minTimeRatio, maxTimeRatio, newTimeRatio) : 1.0;
+    if (juce::exactlyEqual(ratio, timeRatio))
+        return;
+    timeRatio = ratio;
+    if (stretcher != nullptr)
+        stretcher->setTimeRatio(timeRatio);
+}
+
 void Stretcher::process(float* const* output, int numSamples, SampleSource& source) noexcept
 {
     int done = 0;
@@ -162,7 +172,9 @@ void Stretcher::process(float* const* output, int numSamples, SampleSource& sour
             // grow its buffers).
             const auto required =
                 static_cast<int>(juce::jmin(stretcher->getSamplesRequired(), static_cast<size_t>(maxInput)));
-            const auto n = juce::jmax(1, required);
+            const auto wanted = juce::jmax(1, required);
+            // The source may stop short where its stretch changes (and change it there).
+            const auto n = juce::jlimit(1, wanted, source.prepareRead(*this, wanted));
             source.read(inputBuffer.getArrayOfWritePointers(), channels, n);
             stretcher->process(inputBuffer.getArrayOfReadPointers(), static_cast<size_t>(n), false);
         }
