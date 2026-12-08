@@ -35,6 +35,7 @@
 #include "IO/AudioStreamWriter.h"
 #include "IO/ContentHash.h"
 #include "IO/ModelStore.h"
+#include "IO/SampleSpool.h"
 
 #include <juce_events/juce_events.h>
 
@@ -560,6 +561,167 @@ ai::ExecutionProvider getProviderFromDescription(const juce::String& description
     return ai::ExecutionProvider::cpu;
 }
 
+/** "Instant stems": separates from `firstSample` to the end first, then from the start
+    (ai::Separator::separateFrom), for a source at the model's rate. The separator reads the mix
+    anywhere and writes its stems out of order, so:
+    - the mix is decoded once into a raw float scratch spool (the decoder only reads in order);
+    - each produced stem goes into its own scratch spool at its place (io::SampleSpool::writeAt), and
+      the previews get each stretch as it comes (StemSeparationObserver::stemRangeWritten);
+    - at the end the spools are read in order through the same StemOutput the in-order path uses,
+      so the stem files are identical to an in-order run's.
+    The spools are deleted with their objects. The separator is released before the files are
+    assembled. */
+juce::Result separateFromPlayhead(std::unique_ptr<ai::Separator>& separator, io::AudioFormats& formats,
+                                  io::AudioStreamReader& source, int firstSample, const std::vector<ai::Stem>& produced,
+                                  const std::vector<ai::Stem>& wanted, const std::vector<SeparatedStem>& files,
+                                  const juce::File& audioFile, StemSeparationObserver* observer, bool& observerStarted,
+                                  SeparationStatus& status, core::JobContext& context)
+{
+    const auto length = source.getLength();
+    const auto sourceRate = source.getSampleRate();
+    const auto scratch =
+        juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("GEdit Studio Separation");
+    const auto prefix = juce::Uuid().toString();
+
+    // The mix, decoded once.
+    auto error = juce::Result::ok();
+    const auto mixSpool = io::SampleSpool::create(scratch.getChildFile(prefix + "-mix.f32"), 2, error);
+    if (mixSpool == nullptr)
+        return error;
+    {
+        juce::AudioBuffer<float> block(2, blockSize);
+        for (int at = 0; at < length;)
+        {
+            if (context.isCancelled())
+                return core::Job::cancelledResult();
+            const auto count = std::min(blockSize, length - at);
+            if (const auto loaded = source.read(block, 0, count); loaded.failed())
+                return loaded;
+            if (const auto kept = mixSpool->append(block, 0, count); kept.failed())
+                return kept;
+            at += count;
+        }
+    }
+
+    // A spool per produced stem.
+    std::vector<std::shared_ptr<io::SampleSpool>> stemSpools;
+    for (size_t p = 0; p < produced.size(); ++p)
+    {
+        auto spool = io::SampleSpool::create(
+            scratch.getChildFile(prefix + "-" + juce::String(static_cast<int>(p)) + ".f32"), 2, error);
+        if (spool == nullptr)
+            return error;
+        stemSpools.push_back(std::move(spool));
+    }
+
+    // Each previewed stem: a produced stem, or (with vocals and instrumental both made) the source
+    // minus the vocals, as StemOutput writes the instrumental.
+    struct Previewed
+    {
+        size_t from = 0;
+        bool complement = false;
+    };
+    std::vector<Previewed> previewed;
+    {
+        const auto indexOf = [&produced](ai::Stem stem)
+        { return static_cast<size_t>(std::find(produced.begin(), produced.end(), stem) - produced.begin()); };
+        const auto vocals = indexOf(ai::Stem::vocals);
+        const bool complementary = vocals < produced.size() && indexOf(ai::Stem::instrumental) < produced.size();
+        for (const auto stem : wanted)
+        {
+            Previewed entry;
+            entry.complement = complementary && stem == ai::Stem::instrumental;
+            entry.from = entry.complement ? vocals : indexOf(stem);
+            previewed.push_back(entry);
+        }
+    }
+
+    io::SampleSpool::Reader mixReader(mixSpool), previewMix(mixSpool);
+    const ai::Separator::MixRangeReader readAt =
+        [&mixReader](juce::AudioBuffer<float>& dest, int destStart, int position, int count)
+    {
+        mixReader.read(position, dest, destStart, count); // zeros past the end
+        return juce::Result::ok();
+    };
+
+    juce::AudioBuffer<float> difference;
+    const ai::Separator::StemRangeWriter writeAt = [&](const std::vector<juce::AudioBuffer<float>>& stems, int start,
+                                                       int position, int count) -> juce::Result
+    {
+        if (stems.size() != produced.size())
+            return juce::Result::fail("The separator returned the wrong number of stems.");
+        const auto n = std::min(count, length - position);
+        if (n <= 0 || position < 0)
+            return juce::Result::ok();
+
+        for (size_t p = 0; p < produced.size(); ++p)
+        {
+            if (stems[p].getNumChannels() != 2 || start < 0 || start + n > stems[p].getNumSamples())
+                return juce::Result::fail("The separator returned audio of the wrong size.");
+            if (const auto kept = stemSpools[p]->writeAt(position, stems[p], start, n); kept.failed())
+                return kept;
+        }
+
+        if (observer != nullptr)
+            for (size_t i = 0; i < previewed.size(); ++i)
+            {
+                const auto& entry = previewed[i];
+                if (entry.from >= stems.size())
+                    continue;
+                if (!entry.complement)
+                {
+                    observer->stemRangeWritten(i, stems[entry.from], start, position, n);
+                    continue;
+                }
+                if (difference.getNumSamples() < n)
+                    difference.setSize(2, n);
+                previewMix.read(position, difference, 0, n);
+                for (int c = 0; c < 2; ++c)
+                {
+                    auto* d = difference.getWritePointer(c);
+                    const auto* v = stems[entry.from].getReadPointer(c, start);
+                    for (int k = 0; k < n; ++k)
+                        d[k] -= v[k];
+                }
+                observer->stemRangeWritten(i, difference, 0, position, n);
+            }
+        return juce::Result::ok();
+    };
+
+    if (observer != nullptr && !observerStarted)
+        observer->separationStarted(wanted, length, sourceRate);
+    observerStarted = true;
+
+    const auto split = separator->separateFrom(length, firstSample, readAt, writeAt, &context.getCancelFlag(),
+                                               [&status](double p) { status.setProgress(p); });
+    separator.reset();
+    if (split.failed())
+        return split;
+
+    // In order now: the same StemOutput as the in-order path, so the files are the same.
+    context.setStatus("Writing stems");
+    StemOutput output(formats, produced, nullptr, length, length);
+    if (const auto opened = output.open(files, audioFile, sourceRate); opened.failed())
+        return opened;
+
+    std::vector<std::unique_ptr<io::SampleSpool::Reader>> readers;
+    for (const auto& spool : stemSpools)
+        readers.push_back(std::make_unique<io::SampleSpool::Reader>(spool));
+    std::vector<juce::AudioBuffer<float>> blocks(produced.size(), juce::AudioBuffer<float>(2, blockSize));
+    for (int at = 0; at < length;)
+    {
+        if (context.isCancelled())
+            return core::Job::cancelledResult();
+        const auto count = std::min(blockSize, length - at);
+        for (size_t p = 0; p < readers.size(); ++p)
+            readers[p]->read(at, blocks[p], 0, count);
+        if (const auto written = output.write(blocks, 0, count); written.failed())
+            return written;
+        at += count;
+    }
+    return output.finish();
+}
+
 /** One go at a separation, from making the separator to committing the stem files. A failure that
     ai::ProviderFallbackSeparator::isRestartResult() asks for another go. */
 juce::Result separateOnce(const StemSeparationRequest& request, const StemSeparationOptions& options,
@@ -609,6 +771,16 @@ juce::Result separateOnce(const StemSeparationRequest& request, const StemSepara
             return juce::Result::fail("Couldn't resample the audio for the separation model.");
         modelLength = *resampledLength;
     }
+
+    // "Instant stems" from the playhead, where the separator can start anywhere and no resampling
+    // stream has to run in order. Otherwise in order from the start.
+    const auto firstSample =
+        options.startSeconds > 0.0 && sourceRate > 0.0
+            ? static_cast<int>(std::min(options.startSeconds * sourceRate, static_cast<double>(length)))
+            : 0;
+    if (firstSample > 0 && firstSample < length && !toModel.has_value() && separator->canSeparateFrom())
+        return separateFromPlayhead(separator, formats, source, firstSample, produced, wanted, files, request.audioFile,
+                                    options.observer.get(), observerStarted, status, context);
 
     StemOutput output(formats, produced, fromModel.has_value() ? &*fromModel : nullptr, modelLength, length);
     if (const auto opened = output.open(files, request.audioFile, sourceRate); opened.failed())

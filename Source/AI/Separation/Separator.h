@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -116,6 +116,52 @@ public:
             if (const auto written = writeStems(stems, start, juce::jmin(blockSize, length - start)); written.failed())
                 return written;
         return juce::Result::ok();
+    }
+
+    /** Random access to the mix for separateFrom(): fills `numSamples` samples of `dest` (two
+        channels) from `destStart` with mix samples [position, position + numSamples), zeros past
+        the end. A failed Result stops the separation and is returned from it. */
+    using MixRangeReader =
+        std::function<juce::Result(juce::AudioBuffer<float>& dest, int destStart, int position, int numSamples)>;
+
+    /** Takes finished stems from separateFrom(): samples [position, position + numSamples) of every
+        getStems() entry, at `startSample` of the matching buffer in `stems` (valid during the call
+        only). Each sample comes exactly once, in any order. A failed Result stops the separation. */
+    using StemRangeWriter = std::function<juce::Result(const std::vector<juce::AudioBuffer<float>>& stems,
+                                                       int startSample, int position, int numSamples)>;
+
+    /** True if separateFrom() really does the part from `firstSample` first. Any thread. */
+    virtual bool canSeparateFrom() const { return false; }
+
+    /** separateStream() that separates from `firstSample` to the end first and then wraps round to
+        the start ("instant stems" from the playhead), writing each stretch where it belongs. The
+        results are identical to separateStream()'s. This default runs in order through
+        separateStream() (canSeparateFrom() is false); a separator that can start anywhere
+        overrides both. Worker thread. */
+    virtual juce::Result separateFrom(int length, int firstSample, const MixRangeReader& readMix,
+                                      const StemRangeWriter& writeStems, const std::atomic<bool>* cancel,
+                                      const Progress& progress)
+    {
+        juce::ignoreUnused(firstSample);
+        if (!readMix || !writeStems)
+            return juce::Result::fail("The separation was set up wrongly.");
+        int readPosition = 0, writePosition = 0;
+        return separateStream(
+            length,
+            [&readMix, &readPosition](juce::AudioBuffer<float>& dest, int destStart, int numSamples)
+            {
+                const auto from = readPosition;
+                readPosition += numSamples;
+                return readMix(dest, destStart, from, numSamples);
+            },
+            [&writeStems, &writePosition](const std::vector<juce::AudioBuffer<float>>& stems, int startSample,
+                                          int numSamples)
+            {
+                const auto at = writePosition;
+                writePosition += numSamples;
+                return writeStems(stems, startSample, at, numSamples);
+            },
+            cancel, progress);
     }
 
 private:

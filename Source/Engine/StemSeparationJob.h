@@ -126,6 +126,13 @@ struct StemSeparationOptions
         io::AccelerationCache folder. */
     juce::File accelerationCacheFolder;
 
+    /** Where to separate first, in seconds into the file ("instant stems" from the playhead): the
+        separation does from here to the end, then wraps round to the start, and the live previews
+        fill in from here (StemSeparationObserver::stemRangeWritten). The stem files are identical
+        either way. 0, a separator that can't start elsewhere (Ultra's pipeline, MDX-Net), or a file
+        not at the model's rate (44.1 kHz): in order from the start. */
+    double startSeconds = 0.0;
+
     /** Told about each stem as it is written (live previews). Optional. */
     std::shared_ptr<StemSeparationObserver> observer;
 };

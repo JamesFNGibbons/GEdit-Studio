@@ -151,7 +151,22 @@ public:
     juce::Result separateStream(int length, const MixReader& readMix, const StemWriter& writeStems,
                                 const std::atomic<bool>* cancel, const Progress& progress) override;
 
+    /** As separateStream(), from `firstSample` (the made separator's separateFrom(); one that can't
+        start there runs in order, which is still right). The mix can be read anywhere, so a
+        provider that fails before its output went out is simply followed by the next, which reads
+        the mix again; the first block written is checked against the same samples of the mix. */
+    bool canSeparateFrom() const override { return true; }
+    juce::Result separateFrom(int length, int firstSample, const MixRangeReader& readMix,
+                              const StemRangeWriter& writeStems, const std::atomic<bool>* cancel,
+                              const Progress& progress) override;
+
 private:
+    /** Step 1 for `candidate`: creates its separator into `made`. Returns ok with `made` set; ok with
+        `made` null when the candidate failed and the next should be tried; or a failure to return
+        at once. `overBudget` is set to the check of the footprint against this attempt's budget. */
+    juce::Result makeOn(ExecutionProvider candidate, std::unique_ptr<Separator>& made,
+                        std::function<juce::String()>& overBudget, const std::atomic<bool>* cancel);
+
     class Replay;
 
     juce::Result runSettled(int length, const MixReader& readMix, const StemWriter& writeStems,

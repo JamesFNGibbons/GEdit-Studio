@@ -34,6 +34,7 @@
 #include "UI/Settings/ModelsSettingsPage.h"
 #include "UI/Theme.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace gedit::app
@@ -623,6 +624,16 @@ bool MainComponent::separateTrack(const juce::Uuid& trackId, ai::StemQuality qua
     engine::StemSeparationOptions stemOptions;
     stemOptions.observer = preview;
     stemOptions.acceleration = ai::AccelerationSettings::get(settings);
+
+    // "Instant stems": separate from where the playhead is in this source first, when it is over one
+    // of the track's clips of it, then wrap round to the start.
+    const auto playhead = engine.getPositionBeats();
+    for (const auto& clip : track->clips)
+        if (clip.sourceId == source->id && playhead >= clip.timelineStartBeats && playhead < edit.getClipEndBeats(clip))
+        {
+            stemOptions.startSeconds = std::max(0.0, edit.clipBeatToSourceSeconds(clip, playhead));
+            break;
+        }
     const auto safe = juce::Component::SafePointer<MainComponent>(this);
     stemJob = jobQueue.add(
         std::make_unique<engine::StemSeparationJob>(

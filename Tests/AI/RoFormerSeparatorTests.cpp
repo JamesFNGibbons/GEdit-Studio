@@ -413,6 +413,76 @@ public:
             unknown.displayName = "Nobody";
             expect(ModelCatalogue::describeModel(unknown, rate, stems).failed());
         }
+
+        beginTest("From the playhead: separateFrom() writes every sample once, identical to separateStream()");
+        {
+            const auto mix = makeNoise(3001, 5);
+            for (const auto complement : {false, true})
+            {
+                const auto params = smallParameters(complement ? 1 : 6, complement);
+                const auto plane = static_cast<size_t>(2 * params.getNumBins() * params.getNumFrames());
+                const auto numStems = static_cast<size_t>(params.numStems);
+                // Non-linear in the spectrum, so a wrong join shows.
+                auto network = [plane, numStems](std::span<const float> real, std::span<const float> imag,
+                                                 std::vector<float>& outReal, std::vector<float>& outImag,
+                                                 const std::atomic<bool>*)
+                {
+                    for (size_t s = 0; s < numStems; ++s)
+                        for (size_t i = 0; i < plane; ++i)
+                        {
+                            outReal[s * plane + i] = std::tanh(real[i] * static_cast<float>(s + 1));
+                            outImag[s * plane + i] = 0.5f * imag[i] * std::abs(real[i]);
+                        }
+                    return juce::Result::ok();
+                };
+
+                RoFormerSeparator separator(params, network);
+                expect(separator.canSeparateFrom());
+                std::vector<juce::AudioBuffer<float>> expected;
+                expect(separator.separate(mix, expected, nullptr, {}).wasOk());
+
+                const auto length = mix.getNumSamples();
+                for (const auto firstSample : {0, 1, 700, 1500, 2999})
+                {
+                    std::vector<juce::AudioBuffer<float>> got(expected.size(), juce::AudioBuffer<float>(2, length));
+                    std::vector<int> times(static_cast<size_t>(length), 0);
+                    const Separator::MixRangeReader read =
+                        [&mix, length](juce::AudioBuffer<float>& dest, int destStart, int position, int count)
+                    {
+                        for (int c = 0; c < 2; ++c)
+                            for (int i = 0; i < count; ++i)
+                                dest.setSample(c, destStart + i,
+                                               position + i < length ? mix.getSample(c, position + i) : 0.0f);
+                        return juce::Result::ok();
+                    };
+                    const Separator::StemRangeWriter write =
+                        [&got, &times](const std::vector<juce::AudioBuffer<float>>& blocks, int start, int position,
+                                       int count)
+                    {
+                        for (size_t s = 0; s < got.size(); ++s)
+                            for (int c = 0; c < 2; ++c)
+                                got[s].copyFrom(c, position, blocks[s], c, start, count);
+                        for (int i = 0; i < count; ++i)
+                            ++times[static_cast<size_t>(position + i)];
+                        return juce::Result::ok();
+                    };
+                    const auto result = separator.separateFrom(length, firstSample, read, write, nullptr, {});
+                    expect(result.wasOk(), result.getErrorMessage());
+
+                    int notOnce = 0, different = 0;
+                    for (const auto t : times)
+                        if (t != 1)
+                            ++notOnce;
+                    for (size_t s = 0; s < got.size(); ++s)
+                        for (int c = 0; c < 2; ++c)
+                            for (int i = 0; i < length; ++i)
+                                if (!juce::exactlyEqual(got[s].getSample(c, i), expected[s].getSample(c, i)))
+                                    ++different;
+                    expectEquals(notOnce, 0);
+                    expectEquals(different, 0);
+                }
+            }
+        }
     }
 };
 

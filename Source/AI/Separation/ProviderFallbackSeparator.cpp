@@ -311,6 +311,61 @@ juce::Result ProviderFallbackSeparator::runSettled(int length, const MixReader& 
                               " failed part-way through: " + ran.getErrorMessage());
 }
 
+juce::Result ProviderFallbackSeparator::makeOn(ExecutionProvider candidate, std::unique_ptr<Separator>& made,
+                                               std::function<juce::String()>& overBudget,
+                                               const std::atomic<bool>* cancel)
+{
+    made.reset();
+    const bool onGpu = candidate != ExecutionProvider::cpu;
+    phase(SeparationPhase::preparing, candidate);
+
+    const auto before = onGpu ? queryFootprint() : std::nullopt;
+    const auto budget = onGpu && hooks.footprintBudget ? hooks.footprintBudget() : std::int64_t{0};
+    overBudget = [this, before, budget]() -> juce::String
+    {
+        if (!before.has_value() || budget <= 0)
+            return {};
+        const auto now = queryFootprint();
+        if (!now.has_value() || *now - *before <= budget)
+            return {};
+        return "It needed " + formatGigabytes(*now - *before) + " more memory (the limit here is " +
+               formatGigabytes(budget) + ").";
+    };
+
+    auto created = make ? make(candidate, made) : juce::Result::fail("The separation model can't be loaded.");
+    if (created.wasOk() && made == nullptr)
+        created = juce::Result::fail("The " + modelId + " separation model couldn't be loaded.");
+    if (created.failed())
+    {
+        made.reset();
+        if (cancel != nullptr && cancel->load())
+            return core::Job::cancelledResult();
+        if (!onGpu || isLowMemory(created))
+            return created;
+        fail(candidate, created.getErrorMessage());
+        return juce::Result::ok(); // the next provider
+    }
+    if (!juce::approximatelyEqual(made->getSampleRate(), sampleRate) || made->getStems() != producedStems)
+    {
+        made.reset();
+        return juce::Result::fail("The " + modelId +
+                                  " separation model doesn't have the sample rate or stems expected of it.");
+    }
+    if (onGpu && made->getProviderDescription() == "CPU")
+    {
+        made.reset();
+        fail(candidate, "It couldn't run this model.");
+        return juce::Result::ok();
+    }
+    if (const auto memory = overBudget(); memory.isNotEmpty())
+    {
+        made.reset();
+        fail(candidate, memory);
+        return juce::Result::ok();
+    }
+    return juce::Result::ok();
+}
+
 juce::Result ProviderFallbackSeparator::separateStream(int length, const MixReader& readMix,
                                                        const StemWriter& writeStems, const std::atomic<bool>* cancel,
                                                        const Progress& progress)
@@ -341,69 +396,24 @@ juce::Result ProviderFallbackSeparator::separateStream(int length, const MixRead
             hooks.trying(candidate);
             trying = true;
         }
-        const auto settle = [&trying] { trying = false; };
         const auto abandon = [this, &trying, candidate]
         {
             if (trying && hooks.abandoned)
                 hooks.abandoned(candidate);
             trying = false;
         };
-        const auto failCandidate = [this, &settle, candidate](const juce::String& reason)
-        {
-            settle();
-            fail(candidate, reason);
-        };
 
         // 1. The session.
-        phase(SeparationPhase::preparing, candidate);
-        const auto before = onGpu ? queryFootprint() : std::nullopt;
-        const auto budget = onGpu && hooks.footprintBudget ? hooks.footprintBudget() : std::int64_t{0};
-        const auto overBudget = [this, &before, budget]() -> juce::String
-        {
-            if (!before.has_value() || budget <= 0)
-                return {};
-            const auto now = queryFootprint();
-            if (!now.has_value() || *now - *before <= budget)
-                return {};
-            return "It needed " + formatGigabytes(*now - *before) + " more memory (the limit here is " +
-                   formatGigabytes(budget) + ").";
-        };
-
         std::unique_ptr<Separator> made;
-        auto created = make ? make(candidate, made) : juce::Result::fail("The separation model can't be loaded.");
-        if (created.wasOk() && made == nullptr)
-            created = juce::Result::fail("The " + modelId + " separation model couldn't be loaded.");
-        if (created.failed())
-        {
-            if (isCancelled())
-            {
-                abandon();
-                return core::Job::cancelledResult();
-            }
-            if (!onGpu || isLowMemory(created))
-            {
-                abandon();
-                return created;
-            }
-            failCandidate(created.getErrorMessage());
-            continue;
-        }
-        if (!juce::approximatelyEqual(made->getSampleRate(), sampleRate) || made->getStems() != producedStems)
+        std::function<juce::String()> overBudget;
+        if (const auto created = makeOn(candidate, made, overBudget, cancel); created.failed())
         {
             abandon();
-            return juce::Result::fail("The " + modelId +
-                                      " separation model doesn't have the sample rate or stems expected of it.");
+            return created;
         }
-        if (onGpu && made->getProviderDescription() == "CPU")
+        if (made == nullptr)
         {
-            made.reset();
-            failCandidate("It couldn't run this model.");
-            continue;
-        }
-        if (const auto memory = overBudget(); memory.isNotEmpty())
-        {
-            made.reset();
-            failCandidate(memory);
+            trying = false; // failed, and recorded as such
             continue;
         }
 
@@ -439,7 +449,7 @@ juce::Result ProviderFallbackSeparator::separateStream(int length, const MixRead
                 // 3. Settled: the rest streams straight through.
                 passed = true;
                 replay.stopRecording();
-                settle();
+                trying = false;
                 if (hooks.succeeded)
                     hooks.succeeded(candidate);
                 phase(SeparationPhase::separating, candidate);
@@ -476,11 +486,170 @@ juce::Result ProviderFallbackSeparator::separateStream(int length, const MixRead
 
         made.reset();
         const auto reason = badOutput.isNotEmpty() ? badOutput : ran.getErrorMessage();
-        failCandidate(reason);
+        trying = false;
+        fail(candidate, reason);
         if (forwarded)
             return juce::Result::fail(juce::String(restartMarker) + getEngineName(candidate) +
                                       " failed part-way through: " + reason);
         // Nothing went out: the next provider reads the mix again from the start.
+    }
+
+    return juce::Result::fail("No engine could run the " + modelId + " separation model.");
+}
+
+juce::Result ProviderFallbackSeparator::separateFrom(int length, int firstSample, const MixRangeReader& readMix,
+                                                     const StemRangeWriter& writeStems, const std::atomic<bool>* cancel,
+                                                     const Progress& progress)
+{
+    if (length < 0 || !readMix || !writeStems)
+        return juce::Result::fail("The separation was set up wrongly.");
+
+    const auto isCancelled = [cancel] { return cancel != nullptr && cancel->load(); };
+
+    // Settled: straight through, a failure part-way asking for a restart as in runSettled().
+    if (settled != nullptr)
+    {
+        bool downstreamFailed = false;
+        const MixRangeReader read =
+            [&readMix, &downstreamFailed](juce::AudioBuffer<float>& dest, int destStart, int position, int count)
+        {
+            auto loaded = readMix(dest, destStart, position, count);
+            if (loaded.failed())
+                downstreamFailed = true;
+            return loaded;
+        };
+        const StemRangeWriter write =
+            [&writeStems, &downstreamFailed](const std::vector<juce::AudioBuffer<float>>& blocks, int start,
+                                             int position, int count)
+        {
+            auto written = writeStems(blocks, start, position, count);
+            if (written.failed())
+                downstreamFailed = true;
+            return written;
+        };
+        phase(SeparationPhase::separating, provider);
+        const auto ran = settled->separateFrom(length, firstSample, read, write, cancel, progress);
+        if (ran.wasOk())
+            return ran;
+        if (isCancelled())
+            return core::Job::cancelledResult();
+        if (downstreamFailed || isLowMemory(ran) || provider == ExecutionProvider::cpu)
+            return ran;
+        settled.reset();
+        fail(provider, ran.getErrorMessage());
+        return juce::Result::fail(juce::String(restartMarker) + getEngineName(provider) +
+                                  " failed part-way through: " + ran.getErrorMessage());
+    }
+
+    juce::AudioBuffer<float> mixBlock;
+    for (const auto candidate : order)
+    {
+        if (std::find(failedProviders.begin(), failedProviders.end(), candidate) != failedProviders.end())
+            continue;
+        if (isCancelled())
+            return core::Job::cancelledResult();
+
+        provider = candidate;
+        const bool onGpu = candidate != ExecutionProvider::cpu;
+
+        bool trying = false;
+        if (onGpu && hooks.trying)
+        {
+            hooks.trying(candidate);
+            trying = true;
+        }
+        const auto abandon = [this, &trying, candidate]
+        {
+            if (trying && hooks.abandoned)
+                hooks.abandoned(candidate);
+            trying = false;
+        };
+
+        std::unique_ptr<Separator> made;
+        std::function<juce::String()> overBudget;
+        if (const auto created = makeOn(candidate, made, overBudget, cancel); created.failed())
+        {
+            abandon();
+            return created;
+        }
+        if (made == nullptr)
+        {
+            trying = false;
+            continue;
+        }
+
+        bool passed = !onGpu;
+        bool forwarded = false, downstreamFailed = false;
+        juce::String badOutput;
+        phase(onGpu ? SeparationPhase::checking : SeparationPhase::separating, candidate);
+
+        const MixRangeReader read =
+            [&readMix, &downstreamFailed](juce::AudioBuffer<float>& dest, int destStart, int position, int count)
+        {
+            auto loaded = readMix(dest, destStart, position, count);
+            if (loaded.failed())
+                downstreamFailed = true;
+            return loaded;
+        };
+        const StemRangeWriter write = [&](const std::vector<juce::AudioBuffer<float>>& blocks, int start, int position,
+                                          int count) -> juce::Result
+        {
+            if (!passed && count > 0)
+            {
+                // The same samples of the mix, read again to compare with.
+                if (mixBlock.getNumChannels() != 2 || mixBlock.getNumSamples() < count)
+                    mixBlock.setSize(2, count, false, false, true);
+                if (const auto loaded = readMix(mixBlock, 0, position, count); loaded.failed())
+                {
+                    downstreamFailed = true;
+                    return loaded;
+                }
+                badOutput = OutputCheck::check(mixBlock, 0, blocks, start, count);
+                if (badOutput.isEmpty())
+                    badOutput = overBudget();
+                if (badOutput.isNotEmpty())
+                    return juce::Result::fail(badOutput);
+
+                passed = true;
+                trying = false;
+                if (hooks.succeeded)
+                    hooks.succeeded(candidate);
+                phase(SeparationPhase::separating, candidate);
+            }
+
+            forwarded = true;
+            auto written = writeStems(blocks, start, position, count);
+            if (written.failed())
+                downstreamFailed = true;
+            return written;
+        };
+
+        const auto ran = made->separateFrom(length, firstSample, read, write, cancel, progress);
+        if (ran.wasOk())
+        {
+            abandon();
+            settled = std::move(made);
+            return ran;
+        }
+        if (isCancelled())
+        {
+            abandon();
+            return core::Job::cancelledResult();
+        }
+        if (downstreamFailed || isLowMemory(ran) || !onGpu)
+        {
+            abandon();
+            return ran;
+        }
+
+        made.reset();
+        const auto reason = badOutput.isNotEmpty() ? badOutput : ran.getErrorMessage();
+        trying = false;
+        fail(candidate, reason);
+        if (forwarded)
+            return juce::Result::fail(juce::String(restartMarker) + getEngineName(candidate) +
+                                      " failed part-way through: " + reason);
+        // Nothing went out: the next provider starts again; the mix can be read anywhere.
     }
 
     return juce::Result::fail("No engine could run the " + modelId + " separation model.");
