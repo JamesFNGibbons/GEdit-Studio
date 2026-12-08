@@ -78,14 +78,18 @@ ControlBar::ControlBar(model::Edit& e, model::EditorState& es, engine::AudioEngi
     tempoBox.onDragStart = [this]
     {
         tempoDragging = true;
+        tempoBeforeDrag = edit.getBeatGrid().getBpm();
         edit.beginGesture("Change Tempo");
     };
     tempoBox.onDragEnd = [this]
     {
         tempoDragging = false;
         edit.endGesture();
+        const auto now = edit.getBeatGrid().getBpm();
+        if (onTempoChangedByUser != nullptr && !juce::exactlyEqual(now, tempoBeforeDrag))
+            onTempoChangedByUser(tempoBeforeDrag, now);
     };
-    tempoBox.onValueChange = [this](double bpm) { edit.setBpm(bpm); };
+    tempoBox.onValueChange = [this](double bpm) { changeTempo(bpm); };
 
     halveButton.setTooltip("Halve the tempo.");
     halveButton.onClick = [this] { scaleTempo(0.5); };
@@ -315,13 +319,22 @@ void ControlBar::tapTempo()
     {
         const auto averageMs = (tapTimesMs.getLast() - tapTimesMs.getFirst()) / (tapTimesMs.size() - 1);
         if (averageMs > 0.0)
-            edit.setBpm(juce::jlimit(minBpm, maxBpm, 60000.0 / averageMs));
+            changeTempo(juce::jlimit(minBpm, maxBpm, 60000.0 / averageMs));
     }
 }
 
 void ControlBar::scaleTempo(double factor)
 {
-    edit.setBpm(juce::jlimit(minBpm, maxBpm, edit.getBeatGrid().getBpm() * factor));
+    changeTempo(juce::jlimit(minBpm, maxBpm, edit.getBeatGrid().getBpm() * factor));
+}
+
+void ControlBar::changeTempo(double bpm)
+{
+    const auto before = edit.getBeatGrid().getBpm();
+    edit.setBpm(bpm);
+    const auto after = edit.getBeatGrid().getBpm();
+    if (!tempoDragging && onTempoChangedByUser != nullptr && !juce::exactlyEqual(before, after))
+        onTempoChangedByUser(before, after);
 }
 
 void ControlBar::setLoopFromFields(double start, double length)

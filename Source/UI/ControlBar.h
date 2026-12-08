@@ -64,6 +64,9 @@ public:
 
     /** A section was picked in the section switcher. The owner switches and calls setSection(). */
     std::function<void(Section)> onSectionChosen;
+    /** The user changed the project tempo here (typed, dragged, tapped, halved or doubled), once per change:
+        after a drag ends, not on every step. Gets the tempo before and after. */
+    std::function<void(double oldBpm, double newBpm)> onTempoChangedByUser;
     /** Show `section` as the current one in the section switcher. */
     void setSection(Section section);
 
@@ -121,6 +124,9 @@ private:
     juce::Array<double> tapTimesMs;
     int lastCpuPercent = -1;
     bool tempoDragging = false;
+    double tempoBeforeDrag = 0.0;
+    /** Set the project tempo from a control and tell onTempoChangedByUser (unless mid-drag). */
+    void changeTempo(double bpm);
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ControlBar)
 };

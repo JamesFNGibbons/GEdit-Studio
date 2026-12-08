@@ -176,6 +176,18 @@ private:
     void editChanged() override;
     void jobQueueChanged(core::JobQueue&) override;
     void showExportDialog();
+    /** After the user changes the tempo: once ever, if some clips aren't warped (so they won't follow it),
+        suggest warping them. Waits for the tempo to settle (tap tempo, drags). */
+    void tempoChangedByUser(double oldBpm, double newBpm);
+    void suggestWarp();
+    /** Turn on Warp for every clip that can warp, as if it had been on before the tempo went from oldBpm to
+        the current tempo: one undo step. */
+    void warpAllClips(double oldBpm);
+    int countUnwarpedClips() const;
+    double tempoBeforeHint = 0.0;
+    bool warpHintPending = false;
+    juce::uint32 lastTempoChangeMs = 0;
+    static constexpr const char* warpHintShownKey = "hints.warpOnTempoChangeShown";
 
     /** Analyse a source in the background. With `applyGrid`, the detected tempo and bar 1 become the
         source's grid (for the first source, the project grid; one undo step) unless the user changes

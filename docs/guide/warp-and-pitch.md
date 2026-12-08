@@ -16,7 +16,9 @@ the bottom of the Studio section.
    unwarped clip keeps playing at its own speed, as before.
 
 New clips start unwarped, and projects from before warping existed open with every clip unwarped, so they sound exactly
-as they did.
+as they did. The first time you change the tempo while some clips aren't warped, GEdit Studio offers to
+**Warp All Clips**. That warps them as if Warp had been on before the change, so they keep their bars and beats, and
+it's one undo step. The suggestion appears only once.
 
 ## Transpose
 

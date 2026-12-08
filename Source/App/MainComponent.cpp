@@ -258,6 +258,7 @@ MainComponent::MainComponent()
 
     sections.onSectionRequested = [this](ui::Section s) { showSection(s); };
     controlBar.onSectionChosen = [this](ui::Section s) { showSection(s); };
+    controlBar.onTempoChangedByUser = [this](double oldBpm, double newBpm) { tempoChangedByUser(oldBpm, newBpm); };
     {
         const auto saved = ui::sectionFromId(settings.getString(sectionKey, {}));
         const auto section = saved.value_or(ui::Section::studio);
@@ -2174,6 +2175,99 @@ juce::PopupMenu MainComponent::getMenuForIndex(int index, const juce::String&)
         default: break;
     }
     return m;
+}
+
+// --- the warp hint ------------------------------------------------------------------------------
+// Changing the tempo leaves unwarped clips at their own speed, so they drift off the grid. The first time
+// that happens, suggest Warp (once ever), after the tempo settles so tap tempo and drags aren't interrupted.
+void MainComponent::tempoChangedByUser(double oldBpm, double /*newBpm*/)
+{
+    if (settings.getBool(warpHintShownKey))
+        return;
+    if (!warpHintPending)
+        tempoBeforeHint = oldBpm; // the tempo before the first change in this run of changes
+    warpHintPending = true;
+    lastTempoChangeMs = juce::Time::getMillisecondCounter();
+
+    constexpr int settleMs = 1500;
+    juce::Component::SafePointer<MainComponent> safe(this);
+    juce::Timer::callAfterDelay(settleMs + 50,
+                                [safe]
+                                {
+                                    if (safe == nullptr || !safe->warpHintPending)
+                                        return;
+                                    if (juce::Time::getMillisecondCounter() - safe->lastTempoChangeMs < settleMs)
+                                        return; // a later change has its own timer
+                                    safe->warpHintPending = false;
+                                    safe->suggestWarp();
+                                });
+}
+
+int MainComponent::countUnwarpedClips() const
+{
+    int count = 0;
+    for (const auto& track : edit.getTracks())
+        for (const auto& clip : track.clips)
+            if (!clip.warp && clip.sourceBpm > 0.0)
+                ++count;
+    return count;
+}
+
+void MainComponent::suggestWarp()
+{
+    const auto unwarped = countUnwarpedClips();
+    if (unwarped == 0 || settings.getBool(warpHintShownKey) ||
+        juce::exactlyEqual(tempoBeforeHint, edit.getBeatGrid().getBpm()))
+        return;
+    settings.setBool(warpHintShownKey, true); // once ever
+
+    enum Choice
+    {
+        notNow = 0,
+        warpAll = 1
+    };
+    const auto clips = unwarped == 1 ? juce::String("1 clip isn't") : juce::String(unwarped) + " clips aren't";
+    auto* window = new juce::AlertWindow(
+        "Warp clips to the new tempo?",
+        "You changed the tempo to " + juce::String(edit.getBeatGrid().getBpm(), 2) + " BPM, but " + clips +
+            " warped, so they keep playing at their own speed and drift away from the grid.\n\n"
+            "Warp stretches a clip to follow the project tempo. You can also turn it on for one clip in the "
+            "Warp / Pitch box (the Clip tab at the bottom).",
+        juce::MessageBoxIconType::QuestionIcon, this);
+    window->addButton("Warp All Clips", warpAll, juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton("Not Now", notNow, juce::KeyPress(juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<MainComponent> safe(this);
+    window->enterModalState(true,
+                            juce::ModalCallbackFunction::create(
+                                [safe, oldBpm = tempoBeforeHint](int choice)
+                                {
+                                    if (safe != nullptr && choice == warpAll)
+                                        safe->warpAllClips(oldBpm);
+                                }),
+                            true);
+}
+
+void MainComponent::warpAllClips(double oldBpm)
+{
+    // Warp at the old tempo, then go back to the new one, so each clip keeps its bars and beats from before
+    // the change, as if it had been warped all along.
+    const auto newBpm = edit.getBeatGrid().getBpm();
+    std::vector<juce::Uuid> ids;
+    for (const auto& track : edit.getTracks())
+        for (const auto& clip : track.clips)
+            if (!clip.warp && clip.sourceBpm > 0.0)
+                ids.push_back(clip.id);
+    if (ids.empty())
+        return;
+
+    edit.beginGesture("Warp All Clips");
+    if (oldBpm > 0.0)
+        edit.setBpm(oldBpm);
+    for (const auto& id : ids)
+        edit.setClipWarp(id, true);
+    edit.setBpm(newBpm);
+    edit.endGesture();
 }
 
 } // namespace gedit::app
