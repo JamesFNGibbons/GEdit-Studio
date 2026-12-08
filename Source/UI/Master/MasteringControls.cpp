@@ -45,6 +45,7 @@ namespace
 constexpr int numBandGroups = 3; // the multiband's Low, Mid and High columns
 constexpr int bandColumnHeaderHeight = 16;
 constexpr int limiterReadoutWidth = 84; // the limiter's big gain-reduction number
+constexpr int bandKnobWidth = 46;       // a knob in one of the multiband's columns
 constexpr float meterRangeDb = 12.0f;   // a header meter's full scale
 constexpr float meterRepaintThresholdDb = 0.05f;
 constexpr double maxFrameGapMs = 250.0;
@@ -432,7 +433,9 @@ private:
             count += knob.group == group ? 1 : 0;
         if (count > 0)
         {
-            const auto perRow = juce::jlimit(1, count, area.getWidth() / MasterKnob::getPreferredWidth());
+            // The multiband's narrow columns pack their knobs a little tighter.
+            const auto cellMinimum = group > 0 ? bandKnobWidth : MasterKnob::getPreferredWidth();
+            const auto perRow = juce::jlimit(1, count, area.getWidth() / cellMinimum);
             const auto rows = (count + perRow - 1) / perRow;
             const auto cellWidth = area.getWidth() / perRow;
             int i = 0;
