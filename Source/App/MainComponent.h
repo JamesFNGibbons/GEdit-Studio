@@ -52,7 +52,15 @@
 #include "UI/StatusBar.h"
 #include "UI/Stems/StemsPanel.h"
 #include "UI/Stems/StemsSetupWizard.h"
+// Restoration (MainComponentRestore.cpp).
+#include "Engine/RestoreAudition.h"
+#include "Engine/RestoreJob.h"
+#include "UI/Detail/DetailTabBar.h"
+#include "UI/Restore/RestoreOverviewPanel.h"
+#include "UI/Restore/RestoreRegions.h"
+#include "UI/Restore/RestoreView.h"
 
+#include <map>
 #include <optional>
 #include <vector>
 
@@ -225,6 +233,48 @@ private:
     void installStemModels(ai::StemQuality quality);
     /** True if every model `quality` needs is installed. */
     bool areStemModelsInstalled(ai::StemQuality quality) const;
+    // --- restoration (MainComponentRestore.cpp) ---------------------------------------------------
+    /** What the Studio's bottom panel shows under its tab bar (the mixer replaces the whole panel). */
+    enum class BottomView
+    {
+        clip,
+        restore
+    };
+    /** Wire up the Restore view, the Restore section, the menus' restore items and the markers. */
+    void setUpRestore();
+    /** Lay out the bottom panel (when it shows the clip detail side, not the mixer): the tab bar and
+        the chosen view. */
+    void layoutBottomPanel(juce::Rectangle<int> area);
+    /** Show `view` in the bottom panel (and the panel, if hidden) and remember it. */
+    void showBottomView(BottomView view);
+    /** Open the bottom Restore view on `trackId` (the track menus' "Restore..."). */
+    void showRestoreFor(const juce::Uuid& trackId);
+    /** The track the Restore view works on: the focused clip's, else the selected one, or the first
+        with audio. */
+    const model::Track* getRestoreTrack() const;
+    /** Show the Restore view's track, its assessment and state; analyse it if the view is showing
+        and it hasn't been. Also refreshes the Restore section's rows. */
+    void updateRestoreView();
+    void updateRestoreOverview();
+    /** Analyse `file` (an original source's) in the background, unless it is being analysed. */
+    void analyseForRestore(const juce::File& file);
+    /** Render the A/B preview of the Restore view's settings: the time selection on the track, or
+        10 s around the playhead. */
+    void previewRestoration();
+    bool auditionRestoration(engine::RestoreVersion version);
+    void stopRestoreAudition();
+    /** Restore `trackId`'s audio (its original) with `settings`, then swap its clips to the restored
+        file (one undo step). `onDone(true)` when it has been swapped. */
+    void restoreTrack(const juce::Uuid& trackId, const dsp::RestorationSettings& settings,
+                      std::function<void(bool)> onDone = {});
+    void cancelRestore();
+    /** Play the restored (true) or original version of `trackId`'s audio. */
+    void useRestoredVersion(const juce::Uuid& trackId, bool restored);
+    /** The Restore section's batches: analyse every unanalysed track, or restore every track in Auto. */
+    void analyseAllForRestore();
+    void restoreAll();
+    void restoreNextInBatch();
+
     /** Name for the title bar and prompts: the first source's file name. */
     juce::String getEditName() const;
     void openProject(const juce::File& file);
@@ -285,6 +335,8 @@ private:
     /** What the arrangement's right-click menus call for "Separate Stems". Declared before the
         arrangement, which keeps a pointer to it, so it outlives it. */
     ui::StemMenuActions stemMenuActions;
+    /** The restoration analysis's problem regions, marked on clips. Outlives the views that show them. */
+    ui::RestoreRegions restoreRegions;
     ui::ControlBar controlBar{edit, editorState, engine};
     ui::BrowserPanel browser{engine, settings, thumbnails};
     ui::ArrangementView arrangement{edit, editorState, engine, thumbnails};
@@ -297,6 +349,14 @@ private:
     /** Shown over stemsPanel (StemsPanel::setOverlay) until the models for the chosen quality are in. */
     ui::StemsSetupWizard stemsWizard;
     io::ModelStore modelStore; // the default models folder
+
+    /** The bottom panel's "Clip | Restore" bar, and the Restore view beside the clip detail. */
+    ui::DetailTabBar detailTabs;
+    ui::RestoreView restoreView;
+    /** The Restore section: every track at a glance, and batches. */
+    ui::RestoreOverviewPanel restoreOverview;
+    BottomView bottomView = BottomView::clip;
+    static constexpr const char* bottomViewKey = "view.bottomPanel";
 
     /** The Studio section: holds the browser, overview, arrangement, clip detail and mixer, laid
         out by layoutStudio(). */
@@ -372,6 +432,25 @@ private:
         std::vector<ai::Stem> stems;
     };
     std::optional<PendingSeparation> pendingSeparation;
+
+    // --- restoration state ---
+    /** Assessments by file (the original's), for the Restore view, the badges and the markers. */
+    std::map<juce::String, dsp::QualityReport> restoreReports;
+    /** Assessments running, by file. */
+    std::map<juce::String, core::JobQueue::JobId> restoreAssessments;
+    /** The restore (and then the decode of its file) running (0: none), and the source it is for. */
+    core::JobQueue::JobId restoreJob = 0, restoreDecodeJob = 0;
+    juce::Uuid restoreSource;
+    std::function<void(bool)> restoreDone;
+    /** The A/B preview rendering (0: none), what it rendered, and the switch its auditions share. */
+    core::JobQueue::JobId restorePreviewJob = 0;
+    std::shared_ptr<const engine::RestorePreviewAudio> restorePreview;
+    engine::RestoreAudition::Switch restoreSwitch = engine::RestoreAudition::makeSwitch(engine::RestoreVersion::restored);
+    /** The preview player's serial while it plays a restore audition; 0: none. */
+    juce::uint32 restoreAuditionSerial = 0;
+    /** Tracks still to do in a Restore All, and whether the batch only analyses. */
+    std::vector<juce::Uuid> restoreBatch;
+    bool restoreBatchRunning = false;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };
