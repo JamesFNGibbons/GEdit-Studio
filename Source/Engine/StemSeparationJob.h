@@ -22,12 +22,15 @@
 
 #pragma once
 
+#include "AI/InferenceSession.h"
+#include "AI/ProviderSelector.h"
 #include "AI/Stems.h"
 #include "Core/Jobs/Job.h"
 
 #include <juce_core/juce_core.h>
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <vector>
 
@@ -66,13 +69,23 @@ struct StemSeparationResult
     them. */
 struct StemSeparationOptions
 {
-    /** Creates the separator for a quality. Empty: the ai::ModelCatalogue model, read from the
-        default io::ModelStore, run on CoreML (CPU fallback). Worker thread. */
+    /** Creates the separator for a quality. Empty: the ai::ModelCatalogue models, read from the
+        default io::ModelStore, run where `acceleration` says (the CPU, or the provider the
+        benchmark chose). Worker thread. */
     using SeparatorFactory = std::function<juce::Result(ai::StemQuality, std::unique_ptr<ai::Separator>&)>;
 
     juce::File cacheFolder;         // empty: StemSeparationJob::getDefaultCacheFolder()
     SeparatorFactory makeSeparator; // empty: the catalogue's model
     juce::String modelId;           // cache key when makeSeparator is set; else the catalogue's id
+
+    /** Where the catalogue's models run (ignored when makeSeparator is set). automatic benchmarks
+        each model on first use where GPU acceleration is available (ai::ProviderSelector); the app
+        passes ai::AccelerationSettings::get(). */
+    ai::AccelerationMode acceleration = ai::AccelerationMode::cpuOnly;
+
+    /** Where acceleration decisions and Core ML's compiled models are kept. Empty: the default
+        io::AccelerationCache folder. */
+    juce::File accelerationCacheFolder;
 };
 
 /** Background job: split an audio file into stems (vocals and instrumental today) and write them as
@@ -118,6 +131,26 @@ public:
         only for its own passes and one is in memory at a time. core::MemoryGuard is checked before
         each model is read. Worker thread. */
     static juce::Result makeCatalogueSeparator(ai::StemQuality quality, std::unique_ptr<ai::Separator>& separator);
+
+    /** Inference options by model id; a model that isn't listed gets the catalogue's
+        (ai::ModelCatalogue::getInferenceOptions()). */
+    using InferenceOptionsByModel = std::map<juce::String, ai::InferenceOptions>;
+
+    /** makeCatalogueSeparator() running each model with its entry in `optionsByModel` (from
+        chooseProviders()). Worker thread. */
+    static juce::Result makeCatalogueSeparator(ai::StemQuality quality, std::unique_ptr<ai::Separator>& separator,
+                                               const InferenceOptionsByModel& optionsByModel);
+
+    /** Chooses where each installed model `quality` needs runs (ai::SeparatorBenchmark::chooseOptions
+        with `mode` and the io::AccelerationCache in `cacheFolder`, or the default one when it is
+        empty) and fills `optionsByModel`. A model that hasn't been benchmarked yet is measured now,
+        with the status "Optimising Separation for this Mac..." and the benchmark's progress on
+        `context`. In cpuOnly mode, or where GPU acceleration isn't available, nothing is measured and
+        `optionsByModel` stays empty. Returns ok, core::Job::cancelledResult(), or a failure if a
+        decision couldn't be stored. Worker thread. */
+    static juce::Result chooseProviders(ai::StemQuality quality, ai::AccelerationMode mode,
+                                        const juce::File& cacheFolder, core::JobContext& context,
+                                        InferenceOptionsByModel& optionsByModel);
 
     /** "GEdit Studio Stems" next to the settings file. Any thread. */
     static juce::File getDefaultCacheFolder();

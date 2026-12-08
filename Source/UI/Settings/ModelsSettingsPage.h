@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -33,8 +33,10 @@
 
 namespace gedit::io
 {
+class AccelerationCache;
+class AppSettings;
 class ModelStore;
-}
+} // namespace gedit::io
 
 namespace gedit::ui
 {
@@ -49,7 +51,14 @@ namespace gedit::ui
     through io::ModelStore::remove(). "Open setup wizard" hands over to the Stems setup wizard.
 
     The page runs no downloads: Download calls onDownloadRequested, and the app reports progress with
-    setDownloadProgress() and calls refresh() when the download ends. Message thread only. */
+    setDownloadProgress() and calls refresh() when the download ends.
+
+    Acceleration (only where ai::isGpuAccelerationAvailable(), and once setSettings() has been
+    called; elsewhere none of it is shown): an "Acceleration" row choosing Automatic (GPU) or CPU only
+    (ai::AccelerationSettings), and on each installed catalogue model's row the engine it runs on
+    ("GPU (WebGPU)", "GPU (Core ML)" or "CPU", from ai::ProviderSelector's stored decision) with
+    "Re-test", which forgets the decision so the next separation benchmarks the model again. Message
+    thread only. */
 class ModelsSettingsPage : public SettingsPage
 {
 public:
@@ -64,6 +73,10 @@ public:
 
     /** Shows another folder (e.g. a test folder in a snapshot). */
     void setFolder(const juce::File& folder);
+
+    /** The settings the Acceleration row reads and writes; they must outlive the page. Null hides
+        the acceleration options. */
+    void setSettings(io::AppSettings* settings);
 
     /** Rescans the folder. Called whenever the page is shown. */
     void refresh();
@@ -106,15 +119,22 @@ private:
         Status status = Status::notInstalled;
         juce::int64 sizeOnDisk = 0;
         juce::Colour colour;
+        juce::String engine;    // "GPU (WebGPU)", "CPU" ...; empty when acceleration isn't shown
+        bool canRetest = false; // a stored decision that "Re-test" can forget
     };
 
     void rebuildRows();
-    void deleteModel(const juce::String& fileName);
+    void retestModel(const ai::ModelInfo& model);
+    bool isAccelerationShown() const noexcept;
+    void loadAcceleration();
     void deleteAll();
     void setConfirmingDeleteAll(bool confirming);
     juce::int64 getCatalogueSize() const;
 
     std::unique_ptr<io::ModelStore> store;
+    std::unique_ptr<io::AccelerationCache> accelerationCache;
+    io::AppSettings* settings = nullptr;
+    const bool gpuAvailable;
     std::array<std::vector<ai::ModelInfo>, 2> catalogue; // indexed by StemQuality
     std::vector<Entry> entries;
     std::vector<std::unique_ptr<Row>> rows;
@@ -127,7 +147,10 @@ private:
     std::unique_ptr<LinkButton> wizardLink;
     juce::TextButton deleteAllButton{"Delete all models"}, cancelAllButton{"Cancel"}, confirmAllButton{"Delete all"};
 
-    juce::Rectangle<int> introArea, folderArea, diskArea, listArea, footerArea, errorArea;
+    juce::Label accelerationLabel{{}, "Acceleration"};
+    juce::ComboBox acceleration;
+
+    juce::Rectangle<int> introArea, accelerationHintArea, folderArea, diskArea, listArea, footerArea, errorArea;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ModelsSettingsPage)
 };
