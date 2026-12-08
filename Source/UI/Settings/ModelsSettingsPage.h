@@ -124,6 +124,7 @@ private:
     };
 
     void rebuildRows();
+    void deleteModel(const juce::String& fileName);
     void retestModel(const ai::ModelInfo& model);
     bool isAccelerationShown() const noexcept;
     void loadAcceleration();
