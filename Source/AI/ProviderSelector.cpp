@@ -124,6 +124,32 @@ std::optional<AccelerationMode> AccelerationSettings::fromString(const juce::Str
     return std::nullopt;
 }
 
+
+// --- memory budget ----------------------------------------------------------------------------------
+std::int64_t FootprintBudget::compute(std::optional<std::int64_t> physicalBytes,
+                                      std::optional<std::int64_t> footprintBytes)
+{
+    if (!physicalBytes.has_value() || *physicalBytes <= 0)
+        return minimumBytes;
+    const auto left = std::max<std::int64_t>(0, *physicalBytes - std::max<std::int64_t>(0, footprintBytes.value_or(0)));
+    return std::min(maximumBytes, std::max(minimumBytes, left / 2));
+}
+
+std::int64_t FootprintBudget::forThisComputer()
+{
+    const auto megabytes = juce::SystemStats::getMemorySizeInMegabytes();
+    const auto physical =
+        megabytes > 0 ? std::optional<std::int64_t>(std::int64_t{megabytes} * 1024 * 1024) : std::nullopt;
+    return compute(physical, core::MemoryGuard::queryProcessFootprintBytes());
+}
+
+BenchmarkLimits BenchmarkLimits::forThisComputer()
+{
+    BenchmarkLimits limits;
+    limits.footprintBudgetBytes = FootprintBudget::forThisComputer();
+    return limits;
+}
+
 bool isAppleSilicon()
 {
 #if JUCE_MAC
@@ -482,6 +508,129 @@ juce::Result ProviderSelector::choose(const juce::String& key, AccelerationMode 
     decision.complete = finished;
     choice.provider = decision.provider;
     return store(cache, key, decision, finished);
+}
+
+
+// --- GPU first --------------------------------------------------------------------------------------
+namespace
+{
+/** The decision stored for `key` under `runtimeVersion` (finished or not), or a new one. */
+ProviderDecision loadOrStart(const juce::String& key, const juce::String& runtimeVersion,
+                             const io::AccelerationCache& cache)
+{
+    if (const auto stored = cache.readDecision(key); stored.has_value())
+        if (auto decision = ProviderDecision::fromVar(*stored);
+            decision.has_value() && decision->runtimeVersion == runtimeVersion)
+            return std::move(*decision);
+
+    ProviderDecision fresh;
+    fresh.runtimeVersion = runtimeVersion;
+    return fresh;
+}
+} // namespace
+
+std::vector<ExecutionProvider> ProviderSelector::getTryOrder(AccelerationMode mode, const Environment& environment,
+                                                             const std::optional<ProviderDecision>& stored)
+{
+    std::vector<ExecutionProvider> order;
+    if (mode != AccelerationMode::cpuOnly && environment.gpuAvailable)
+    {
+        std::vector<ExecutionProvider> bad;
+        if (stored.has_value())
+        {
+            bad = stored->badProviders;
+            if (stored->testing.has_value())
+                bad.push_back(*stored->testing); // it was being tried when the app stopped: it crashed
+        }
+
+        for (const auto provider : environment.gpuCandidates)
+            if (provider != ExecutionProvider::cpu && !contains(bad, provider) && !contains(order, provider))
+                order.push_back(provider);
+
+        // The provider that worked last time goes first.
+        if (stored.has_value() && stored->complete)
+            if (const auto found = std::find(order.begin(), order.end(), stored->provider); found != order.end())
+                std::rotate(order.begin(), found, found + 1);
+    }
+    order.push_back(ExecutionProvider::cpu);
+    return order;
+}
+
+std::vector<ExecutionProvider> ProviderSelector::getTryOrder(const juce::String& key, AccelerationMode mode,
+                                                             const Environment& environment,
+                                                             const io::AccelerationCache& cache)
+{
+    if (mode == AccelerationMode::cpuOnly || !environment.gpuAvailable || !io::AccelerationCache::isValidKey(key))
+        return getTryOrder(mode, environment, std::nullopt);
+
+    std::optional<ProviderDecision> stored;
+    if (const auto raw = cache.readDecision(key); raw.has_value())
+        if (auto decision = ProviderDecision::fromVar(*raw);
+            decision.has_value() && decision->runtimeVersion == environment.runtimeVersion)
+            stored = std::move(decision);
+    return getTryOrder(mode, environment, stored);
+}
+
+void ProviderSelector::recordTrying(const juce::String& key, ExecutionProvider provider,
+                                    const juce::String& runtimeVersion, const io::AccelerationCache& cache)
+{
+    if (provider == ExecutionProvider::cpu || !io::AccelerationCache::isValidKey(key))
+        return;
+    auto decision = loadOrStart(key, runtimeVersion, cache);
+    decision.testing = provider;
+    store(cache, key, decision, false);
+}
+
+void ProviderSelector::recordAbandoned(const juce::String& key, const juce::String& runtimeVersion,
+                                       const io::AccelerationCache& cache)
+{
+    if (!io::AccelerationCache::isValidKey(key))
+        return;
+    auto decision = loadOrStart(key, runtimeVersion, cache);
+    if (!decision.testing.has_value())
+        return;
+    decision.testing.reset();
+    store(cache, key, decision, false);
+}
+
+juce::Result ProviderSelector::recordSuccess(const juce::String& key, ExecutionProvider provider,
+                                             const juce::String& runtimeVersion, const io::AccelerationCache& cache)
+{
+    if (!io::AccelerationCache::isValidKey(key))
+        return juce::Result::ok();
+    auto decision = loadOrStart(key, runtimeVersion, cache);
+    decision.testing.reset();
+    decision.provider = provider;
+    decision.complete = true;
+    decision.badProviders.erase(std::remove(decision.badProviders.begin(), decision.badProviders.end(), provider),
+                                decision.badProviders.end());
+    CandidateResult result;
+    result.provider = provider;
+    result.accepted = true;
+    decision.candidates.push_back(result);
+    return store(cache, key, decision, true);
+}
+
+juce::Result ProviderSelector::recordFailure(const juce::String& key, ExecutionProvider provider,
+                                             const juce::String& reason, const juce::String& runtimeVersion,
+                                             const io::AccelerationCache& cache)
+{
+    if (!io::AccelerationCache::isValidKey(key))
+        return juce::Result::ok();
+    auto decision = loadOrStart(key, runtimeVersion, cache);
+    decision.testing.reset();
+    if (!contains(decision.badProviders, provider))
+        decision.badProviders.push_back(provider);
+    if (decision.provider == provider)
+    {
+        decision.provider = ExecutionProvider::cpu;
+        decision.complete = false;
+    }
+    CandidateResult result;
+    result.provider = provider;
+    result.reason = reason;
+    decision.candidates.push_back(result);
+    return store(cache, key, decision, true);
 }
 
 } // namespace gedit::ai

@@ -104,6 +104,18 @@ struct InferenceOptions
         ("session.use_device_allocator_for_initializers"). */
     bool useDeviceAllocatorForInitializers = false;
 
+    /** ONNX Runtime's memory pattern planner (true, its default): it pre-plans one big block for
+        every intermediate tensor of a run from the first run's shapes. Off for the GPU, where that
+        block is a second copy of the working set beside the provider's own buffer cache, for no
+        speed gain at our fixed chunk shapes ("enable_mem_pattern"). */
+    bool enableMemoryPattern = true;
+
+    /** Turn pre-packing off ("session.disable_prepacking"): CPU kernels (MatMul, Conv) normally keep
+        a re-laid-out copy of each weight they use beside the original, doubling those weights. With
+        WebGPU the weights live on the GPU and the CPU runs only a few leftover operators, so the
+        copies are pure overhead there. */
+    bool disablePrepacking = false;
+
     /** With the preferred provider, first try to run the whole model on it (creation fails if any
         operator would fall back to the CPU) and only then, if allowPartialOffload, the parts it
         supports (true, the default). With false, the session is created once, with the provider
@@ -142,7 +154,14 @@ struct InferenceOptions
         the CPU, the provider taking what it supports in a single session creation
         (tryWholeModelFirst false), Core ML on the CPU and GPU only (never the Neural Engine) as an
         ML Program cached in `coreMLCacheDirectory` (may be empty), and WebGPU in NCHW with graph
-        capture off. */
+        capture off.
+
+        Memory (WebGPU needed +5.1 GB for BS-RoFormer SW, against +4.4 GB on the CPU): the weights
+        go straight to the device allocator (no CPU arena copy), the CPU arena and the memory
+        pattern planner are off, and on WebGPU pre-packing is off too (enableMemoryPattern,
+        disablePrepacking). The model's bytes are not kept: ai::ModelCatalogue::createSeparator()
+        frees its copy as soon as the session exists (ONNX Runtime has parsed it into its own graph
+        by then and never reads the buffer again). */
     static InferenceOptions forLargeGpuModel(ExecutionProvider provider, const juce::File& coreMLCacheDirectory);
 };
 

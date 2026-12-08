@@ -24,7 +24,7 @@
 
 #include "AI/Separation/MdxSeparator.h"
 #include "AI/Separation/ModelCatalogue.h"
-#include "AI/Separation/SeparatorBenchmark.h"
+#include "AI/Separation/ProviderFallbackSeparator.h"
 #include "AI/Separation/StemPipeline.h"
 #include "Core/MemoryGuard.h"
 #include "DSP/Resampling/SincResampler.h"
@@ -39,6 +39,7 @@
 #include <juce_events/juce_events.h>
 
 #include <algorithm>
+#include <map>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -53,17 +54,10 @@ juce::Result notInstalled(const ai::ModelInfo& model)
     return juce::Result::fail("The " + model.displayName + " model isn't installed yet.");
 }
 
-/** The options `optionsByModel` gives `modelId`, or the catalogue's. */
-ai::InferenceOptions getOptions(const juce::String& modelId,
-                                const StemSeparationJob::InferenceOptionsByModel& optionsByModel)
-{
-    if (const auto found = optionsByModel.find(modelId); found != optionsByModel.end())
-        return found->second;
-    return ai::ModelCatalogue::getInferenceOptions(modelId);
-}
-
 /** Loads one catalogue model from `store` as a separator, with `options`. Checks core::MemoryGuard
-    first, so a large model isn't read into memory the computer doesn't have. */
+    first, so a large model isn't read into memory the computer doesn't have. The model's bytes are
+    read into a buffer that ai::ModelCatalogue::createSeparator() frees as soon as the session
+    exists: only ONNX Runtime's own copy of the weights stays. */
 juce::Result loadCatalogueModel(const ai::ModelInfo& model, const io::ModelStore& store,
                                 const ai::InferenceOptions& options, std::unique_ptr<ai::Separator>& separator)
 {
@@ -80,70 +74,115 @@ juce::Result loadCatalogueModel(const ai::ModelInfo& model, const io::ModelStore
     return juce::Result::ok();
 }
 
-/** "CPU", "CoreML" or "WebGPU": where `options` run a model, for logs before it is loaded. */
-juce::String describeProvider(const ai::InferenceOptions& options)
+bool contains(const std::vector<ai::ExecutionProvider>& providers, ai::ExecutionProvider provider)
 {
-    return options.preferredProvider == ai::ExecutionProvider::cpu
-               ? juce::String("CPU")
-               : juce::String(ai::getExecutionProviderName(options.preferredProvider));
+    return std::find(providers.begin(), providers.end(), provider) != providers.end();
 }
 
-/** The status shown while models are benchmarked. */
-juce::String getOptimisingStatus()
+/** The separator for one catalogue model as `run` says: GPU first (an ai::ProviderFallbackSeparator
+    over the providers ai::ProviderSelector::getTryOrder() gives, less any that failed earlier in this
+    job), or, when only the CPU is left, the model on the CPU, loaded now. */
+juce::Result makeModelSeparator(const ai::ModelInfo& model, const StemSeparationJob::CatalogueRun& run,
+                                std::unique_ptr<ai::Separator>& separator)
 {
-    return juce::String(juce::CharPointer_UTF8("Optimising Separation for this Mac\xe2\x80\xa6"));
+    separator.reset();
+    const auto key = ai::ProviderSelector::getCacheKey(model);
+    const auto cacheFolder = run.accelerationCacheFolder == juce::File() ? io::AccelerationCache::getDefaultFolder()
+                                                                         : run.accelerationCacheFolder;
+
+    std::vector<ai::ExecutionProvider> order{ai::ExecutionProvider::cpu};
+    juce::String runtimeVersion;
+    if (run.acceleration != ai::AccelerationMode::cpuOnly && ai::isGpuAccelerationAvailable())
+    {
+        const auto environment = ai::ProviderSelector::Environment::forThisComputer(model.sizeBytes);
+        runtimeVersion = environment.runtimeVersion;
+        const io::AccelerationCache cache(cacheFolder);
+        order = ai::ProviderSelector::getTryOrder(key, run.acceleration, environment, cache);
+        if (run.failed != nullptr)
+            if (const auto found = run.failed->find(model.id); found != run.failed->end())
+            {
+                const auto& failedHere = found->second;
+                order.erase(std::remove_if(order.begin(), order.end(),
+                                           [&failedHere](ai::ExecutionProvider p)
+                                           { return p != ai::ExecutionProvider::cpu && contains(failedHere, p); }),
+                            order.end());
+            }
+    }
+
+    // Only the CPU: loaded now, exactly as before GPU acceleration.
+    if (order.size() <= 1)
+    {
+        if (run.phaseChanged)
+            run.phaseChanged(ai::SeparationPhase::preparing, ai::ExecutionProvider::cpu);
+        const io::ModelStore store;
+        const auto loaded = loadCatalogueModel(model, store, ai::ModelCatalogue::getInferenceOptions(model.id), separator);
+        if (loaded.wasOk() && run.phaseChanged)
+            run.phaseChanged(ai::SeparationPhase::separating, ai::ExecutionProvider::cpu);
+        return loaded;
+    }
+
+    double rate = 0.0;
+    std::vector<ai::Stem> stems;
+    if (const auto described = ai::ModelCatalogue::describeModel(model, rate, stems); described.failed())
+        return described;
+
+    // What happens is written to the model's decision file as it happens, so a provider that fails
+    // or crashes the app is never tried again for it ("Re-test" in Settings > Models forgets).
+    ai::ProviderFallbackSeparator::Hooks hooks;
+    hooks.phaseChanged = run.phaseChanged;
+    hooks.trying = [key, runtimeVersion, cacheFolder](ai::ExecutionProvider provider)
+    { ai::ProviderSelector::recordTrying(key, provider, runtimeVersion, io::AccelerationCache(cacheFolder)); };
+    hooks.abandoned = [key, runtimeVersion, cacheFolder](ai::ExecutionProvider)
+    { ai::ProviderSelector::recordAbandoned(key, runtimeVersion, io::AccelerationCache(cacheFolder)); };
+    hooks.succeeded = [key, runtimeVersion, cacheFolder](ai::ExecutionProvider provider)
+    {
+        const auto stored =
+            ai::ProviderSelector::recordSuccess(key, provider, runtimeVersion, io::AccelerationCache(cacheFolder));
+        juce::ignoreUnused(stored); // not stored: the GPU is simply tried first again next time
+    };
+    hooks.failed = [key, runtimeVersion, cacheFolder, failed = run.failed,
+                    modelId = model.id](ai::ExecutionProvider provider, const juce::String& reason)
+    {
+        DBG("Stem separation: " << ai::getEngineName(provider) << " failed for " << modelId << ": " << reason);
+        const auto stored = ai::ProviderSelector::recordFailure(key, provider, reason, runtimeVersion,
+                                                                io::AccelerationCache(cacheFolder));
+        juce::ignoreUnused(stored);
+        if (failed != nullptr)
+            (*failed)[modelId].push_back(provider);
+    };
+    hooks.footprint = [] { return core::MemoryGuard::queryProcessFootprintBytes(); };
+    hooks.footprintBudget = [] { return ai::FootprintBudget::forThisComputer(); };
+
+    auto make = [model, key, cacheFolder](ai::ExecutionProvider provider, std::unique_ptr<ai::Separator>& made)
+    {
+        // Core ML compiles into the model's cache folder, once; without it, into a temporary one.
+        juce::File coreMLCache;
+        if (provider == ai::ExecutionProvider::coreml)
+        {
+            const io::AccelerationCache cache(cacheFolder);
+            if (cache.createCoreMLCacheFolder(key).wasOk())
+                coreMLCache = cache.getCoreMLCacheFolder(key);
+        }
+        const io::ModelStore store;
+        return loadCatalogueModel(model, store, ai::ModelCatalogue::getInferenceOptions(model.id, provider, coreMLCache),
+                                  made);
+    };
+
+    separator = std::make_unique<ai::ProviderFallbackSeparator>(std::move(order), std::move(make), std::move(hooks),
+                                                                model.id, rate, std::move(stems));
+    return juce::Result::ok();
 }
 } // namespace
 
 juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
                                                        std::unique_ptr<ai::Separator>& separator)
 {
-    return makeCatalogueSeparator(quality, separator, {});
-}
-
-juce::Result StemSeparationJob::chooseProviders(ai::StemQuality quality, ai::AccelerationMode mode,
-                                                const juce::File& cacheFolder, core::JobContext& context,
-                                                InferenceOptionsByModel& optionsByModel)
-{
-    optionsByModel.clear();
-    if (mode == ai::AccelerationMode::cpuOnly || !ai::isGpuAccelerationAvailable())
-        return juce::Result::ok();
-
-    const io::ModelStore store;
-    const io::AccelerationCache cache(cacheFolder == juce::File() ? io::AccelerationCache::getDefaultFolder()
-                                                                  : cacheFolder);
-    const auto pipeline = ai::ModelCatalogue::getPipelineFor(quality);
-    const auto count = static_cast<double>(pipeline.size());
-
-    for (size_t index = 0; index < pipeline.size(); ++index)
-    {
-        const auto& model = pipeline[index].model;
-        if (optionsByModel.count(model.id) > 0 || !ai::ModelCatalogue::isInstalled(model, store))
-            continue;
-
-        const auto progress = [&context, index, count](double proportion)
-        {
-            if (proportion <= 0.0)
-                context.setStatus(getOptimisingStatus());
-            context.setProgress((static_cast<double>(index) + proportion) / count);
-        };
-
-        ai::InferenceOptions options;
-        ai::ProviderSelector::Choice choice;
-        const auto chosen = ai::SeparatorBenchmark::chooseOptions(model, store, mode, cache, &context.getCancelFlag(),
-                                                                  progress, options, choice);
-        if (core::Job::isCancelledResult(chosen))
-            return chosen;
-        // A decision that couldn't be stored (chosen.failed()) still stands for this run; the
-        // benchmark simply runs again next time.
-        optionsByModel[model.id] = options;
-    }
-    return juce::Result::ok();
+    return makeCatalogueSeparator(quality, separator, CatalogueRun{});
 }
 
 juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
                                                        std::unique_ptr<ai::Separator>& separator,
-                                                       const InferenceOptionsByModel& optionsByModel)
+                                                       const CatalogueRun& run)
 {
     separator.reset();
 
@@ -158,10 +197,7 @@ juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
             return notInstalled(spec.model);
 
     if (quality == ai::StemQuality::fast)
-    {
-        const auto& model = pipeline.front().model;
-        return loadCatalogueModel(model, store, getOptions(model.id, optionsByModel), separator);
-    }
+        return makeModelSeparator(pipeline.front().model, run, separator);
 
     // Ultra: every catalogue member, with its TTA and weights, in an ai::StemPipeline. Each member is
     // a factory, so its model is loaded just before its passes and released before the next one is
@@ -173,16 +209,14 @@ juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
         if (const auto described = ai::ModelCatalogue::describeModel(spec.model, member.sampleRate, member.stems);
             described.failed())
             return described;
-        const auto modelOptions = getOptions(spec.model.id, optionsByModel);
         member.modelId = spec.model.id;
-        member.providerDescription = describeProvider(modelOptions);
+        member.providerDescription = run.acceleration == ai::AccelerationMode::cpuOnly ? "CPU" : "GPU first";
         member.testTimeAugmentation = spec.testTimeAugmentation;
         member.weights = spec.weights;
-        member.factory = [model = spec.model, modelOptions](juce::Result& error) -> std::unique_ptr<ai::Separator>
+        member.factory = [model = spec.model, run](juce::Result& error) -> std::unique_ptr<ai::Separator>
         {
-            const io::ModelStore modelStore;
             std::unique_ptr<ai::Separator> made;
-            error = loadCatalogueModel(model, modelStore, modelOptions, made);
+            error = makeModelSeparator(model, run, made);
             return made;
         };
         members.push_back(std::move(member));
@@ -439,6 +473,171 @@ private:
     juce::AudioBuffer<float> resampled, difference, silence;
     StemSeparationObserver* observer = nullptr; // live previews; may be null
 };
+
+/** The status line and the previews' phase while separating: "Preparing the GPU...", "Checking the
+    GPU...", then "Separating on the GPU, 4.2x real time". The speed is the track seconds separated
+    per second since separating began, measured from the job's progress (over the whole job, so
+    Ultra's several passes count once). Worker thread. */
+class SeparationStatus
+{
+public:
+    SeparationStatus(core::JobContext& contextToUse, StemSeparationObserver* observerToUse, double trackSeconds)
+        : context(contextToUse),
+          observer(observerToUse),
+          seconds(trackSeconds)
+    {
+    }
+
+    void setPhase(ai::SeparationPhase newPhase, ai::ExecutionProvider provider)
+    {
+        phase = newPhase;
+        onGpu = provider != ai::ExecutionProvider::cpu;
+        if (observer != nullptr)
+            observer->phaseChanged(phase, onGpu);
+        if (phase == ai::SeparationPhase::separating)
+        {
+            since = juce::Time::getMillisecondCounterHiRes();
+            progressSince = progress;
+            shownAt = since;
+        }
+        context.setStatus(describe(0.0));
+    }
+
+    /** The separator's progress, 0..1. */
+    void setProgress(double proportion)
+    {
+        progress = proportion;
+        context.setProgress(0.02 + 0.96 * proportion);
+        if (phase != ai::SeparationPhase::separating || seconds <= 0.0)
+            return;
+
+        // Once a second at most, and only after a second of separating: steadier numbers.
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        const auto elapsed = (now - since) / 1000.0;
+        if (elapsed < 1.0 || now - shownAt < 1000.0 || !(progress > progressSince))
+            return;
+        shownAt = now;
+        context.setStatus(describe((progress - progressSince) * seconds / elapsed));
+    }
+
+private:
+    juce::String describe(double speed) const
+    {
+        switch (phase)
+        {
+            case ai::SeparationPhase::preparing:
+                return juce::String(juce::CharPointer_UTF8(onGpu ? "Preparing the GPU\xe2\x80\xa6"
+                                                                 : "Loading the model\xe2\x80\xa6"));
+            case ai::SeparationPhase::checking:
+                return juce::String(juce::CharPointer_UTF8("Checking the GPU\xe2\x80\xa6"));
+            case ai::SeparationPhase::separating: break;
+        }
+
+        auto text = juce::String(onGpu ? "Separating on the GPU" : "Separating on the CPU");
+        if (speed > 0.0)
+            text << juce::String(juce::CharPointer_UTF8(" \xc2\xb7 ")) << juce::String(speed, 1)
+                 << juce::String(juce::CharPointer_UTF8("\xc3\x97 real time"));
+        return text;
+    }
+
+    core::JobContext& context;
+    StemSeparationObserver* observer;
+    const double seconds; // the track's length
+
+    ai::SeparationPhase phase = ai::SeparationPhase::preparing;
+    bool onGpu = false;
+    double progress = 0.0, progressSince = 0.0;
+    double since = 0.0, shownAt = 0.0; // ms
+};
+
+/** Where a separator's description ("WebGPU", "CoreML + CPU", "CPU") says it runs. */
+ai::ExecutionProvider getProviderFromDescription(const juce::String& description)
+{
+    if (description.startsWith("WebGPU"))
+        return ai::ExecutionProvider::webGpu;
+    if (description.startsWith("CoreML"))
+        return ai::ExecutionProvider::coreml;
+    return ai::ExecutionProvider::cpu;
+}
+
+/** One go at a separation, from making the separator to committing the stem files. A failure that
+    ai::ProviderFallbackSeparator::isRestartResult() asks for another go. */
+juce::Result separateOnce(const StemSeparationRequest& request, const StemSeparationOptions& options,
+                          const StemSeparationJob::CatalogueRun& run, const std::vector<ai::Stem>& wanted,
+                          const std::vector<SeparatedStem>& files, SeparationStatus& status, bool& observerStarted,
+                          core::JobContext& context)
+{
+    // The source is read block by block (twice when an instrumental is made from it), never decoded
+    // into memory whole.
+    io::AudioFormats formats;
+    io::AudioStreamReader source(formats);
+    if (const auto opened = source.open(request.audioFile); opened.failed())
+        return opened;
+    const auto length = source.getLength();
+    const auto sourceRate = source.getSampleRate();
+
+    // The catalogue's models report their own phases (GPU first, or loaded on the CPU).
+    std::unique_ptr<ai::Separator> separator;
+    if (options.makeSeparator)
+        status.setPhase(ai::SeparationPhase::preparing, ai::ExecutionProvider::cpu);
+    const auto made = options.makeSeparator ? options.makeSeparator(request.quality, separator)
+                                            : StemSeparationJob::makeCatalogueSeparator(request.quality, separator, run);
+    if (made.failed() || separator == nullptr)
+        return made.failed() ? made : juce::Result::fail("Couldn't create the separator.");
+    if (context.isCancelled())
+        return core::Job::cancelledResult();
+    if (options.makeSeparator)
+        status.setPhase(ai::SeparationPhase::separating,
+                        getProviderFromDescription(separator->getProviderDescription()));
+
+    const auto produced = separator->getStems();
+    for (const auto stem : wanted)
+        if (std::find(produced.begin(), produced.end(), stem) == produced.end())
+            return juce::Result::fail("This model can't separate " + ai::getStemName(stem) + " yet.");
+
+    // To the model's rate and back, streamed.
+    const auto modelRate = separator->getSampleRate();
+    std::optional<dsp::SincResampler> toModel, fromModel;
+    auto modelLength = length;
+    if (!juce::approximatelyEqual(sourceRate, modelRate))
+    {
+        toModel.emplace(sourceRate, modelRate);
+        fromModel.emplace(modelRate, sourceRate);
+        const auto resampledLength = toModel->getOutputLength(length);
+        if (!resampledLength.has_value() || !fromModel->getOutputLength(*resampledLength).has_value())
+            return juce::Result::fail("Couldn't resample the audio for the separation model.");
+        modelLength = *resampledLength;
+    }
+
+    StemOutput output(formats, produced, fromModel.has_value() ? &*fromModel : nullptr, modelLength, length);
+    if (const auto opened = output.open(files, request.audioFile, sourceRate); opened.failed())
+        return opened;
+    if (options.observer != nullptr)
+    {
+        if (!observerStarted)
+            options.observer->separationStarted(wanted, length, sourceRate);
+        observerStarted = true;
+        output.setObserver(options.observer.get());
+    }
+    ModelInput input(source, toModel.has_value() ? &*toModel : nullptr);
+
+    // Each stem goes to its file as soon as the separator has finished it, so only the separator's
+    // window and a block or two of audio are in memory at once.
+    const auto split = separator->separateStream(
+        modelLength, [&input](juce::AudioBuffer<float>& dest, int destStart, int numSamples)
+        { return input.read(dest, destStart, numSamples); },
+        [&output](const std::vector<juce::AudioBuffer<float>>& stems, int startSample, int numSamples)
+        { return output.write(stems, startSample, numSamples); }, &context.getCancelFlag(),
+        [&status](double p) { status.setProgress(p); });
+
+    // Let the model go (its ONNX Runtime session and Core ML compiled model) as soon as it is done.
+    separator.reset();
+    if (split.failed())
+        return split;
+
+    context.setStatus("Writing stems");
+    return output.finish();
+}
 } // namespace
 
 StemSeparationJob::StemSeparationJob(StemSeparationRequest r, std::function<void(StemSeparationResult)> finished)
@@ -477,7 +676,6 @@ StemSeparationResult StemSeparationJob::separate(const StemSeparationRequest& re
 {
     const auto fail = [&context](const juce::Result& r)
     { return StemSeparationResult{context.isCancelled() ? cancelledResult() : r, {}}; };
-    const auto* cancel = &context.getCancelFlag();
 
     auto wanted = request.stems;
     if (wanted.empty())
@@ -510,84 +708,45 @@ StemSeparationResult StemSeparationJob::separate(const StemSeparationRequest& re
         return result;
     }
 
-    // The source is read block by block (twice when an instrumental is made from it), never decoded
-    // into memory whole.
+    // The track's length, for the speed shown while separating.
     context.setStatus("Reading");
-    io::AudioFormats formats;
-    io::AudioStreamReader source(formats);
-    if (const auto opened = source.open(request.audioFile); opened.failed())
-        return fail(opened);
-    const auto length = source.getLength();
-    const auto sourceRate = source.getSampleRate();
-
-    // The catalogue's models: where each runs, benchmarking any that haven't been yet (only when
-    // GPU acceleration is available and allowed).
-    InferenceOptionsByModel optionsByModel;
-    if (!options.makeSeparator)
+    double trackSeconds = 0.0;
     {
-        if (const auto chosen = chooseProviders(request.quality, options.acceleration, options.accelerationCacheFolder,
-                                                context, optionsByModel);
-            chosen.failed())
-            return fail(chosen);
+        io::AudioFormats formats;
+        io::AudioStreamReader source(formats);
+        if (const auto opened = source.open(request.audioFile); opened.failed())
+            return fail(opened);
+        if (source.getSampleRate() > 0.0)
+            trackSeconds = static_cast<double>(source.getLength()) / source.getSampleRate();
+    }
+
+    // GPU first, with no benchmark: each catalogue model goes to the GPU when it can and is checked
+    // on its first real chunk (ai::ProviderFallbackSeparator). If a GPU fails part-way, after some of
+    // its output went out, the whole separation starts again without it (it is marked bad, here and
+    // in its decision file).
+    SeparationStatus status(context, options.observer.get(), trackSeconds);
+    CatalogueRun catalogueRun;
+    catalogueRun.acceleration = options.acceleration;
+    catalogueRun.accelerationCacheFolder = options.accelerationCacheFolder;
+    catalogueRun.phaseChanged = [&status](ai::SeparationPhase phase, ai::ExecutionProvider provider)
+    { status.setPhase(phase, provider); };
+    catalogueRun.failed = std::make_shared<std::map<juce::String, std::vector<ai::ExecutionProvider>>>();
+
+    bool observerStarted = false;
+    auto split = juce::Result::ok();
+    for (int attempt = 1;; ++attempt)
+    {
+        split = separateOnce(request, options, catalogueRun, wanted, result.stems, status, observerStarted, context);
+        if (split.wasOk() || context.isCancelled() || attempt >= maxAttempts ||
+            !ai::ProviderFallbackSeparator::isRestartResult(split))
+            break;
+        DBG("Stem separation: starting again: " << split.getErrorMessage());
+        if (options.observer != nullptr && observerStarted)
+            options.observer->separationRestarted();
         context.setProgress(0.0);
     }
-
-    context.setStatus("Loading the separation model");
-    std::unique_ptr<ai::Separator> separator;
-    const auto made = options.makeSeparator ? options.makeSeparator(request.quality, separator)
-                                            : makeCatalogueSeparator(request.quality, separator, optionsByModel);
-    if (made.failed() || separator == nullptr)
-        return fail(made.failed() ? made : juce::Result::fail("Couldn't create the separator."));
-    if (context.isCancelled())
-        return fail(cancelledResult());
-
-    const auto produced = separator->getStems();
-    for (const auto stem : wanted)
-        if (std::find(produced.begin(), produced.end(), stem) == produced.end())
-            return fail(juce::Result::fail("This model can't separate " + ai::getStemName(stem) + " yet."));
-
-    // To the model's rate and back, streamed.
-    const auto modelRate = separator->getSampleRate();
-    std::optional<dsp::SincResampler> toModel, fromModel;
-    auto modelLength = length;
-    if (!juce::approximatelyEqual(sourceRate, modelRate))
-    {
-        toModel.emplace(sourceRate, modelRate);
-        fromModel.emplace(modelRate, sourceRate);
-        const auto resampledLength = toModel->getOutputLength(length);
-        if (!resampledLength.has_value() || !fromModel->getOutputLength(*resampledLength).has_value())
-            return fail(juce::Result::fail("Couldn't resample the audio for the separation model."));
-        modelLength = *resampledLength;
-    }
-
-    StemOutput output(formats, produced, fromModel.has_value() ? &*fromModel : nullptr, modelLength, length);
-    if (const auto opened = output.open(result.stems, request.audioFile, sourceRate); opened.failed())
-        return fail(opened);
-    if (options.observer != nullptr)
-    {
-        options.observer->separationStarted(wanted, length, sourceRate);
-        output.setObserver(options.observer.get());
-    }
-    ModelInput input(source, toModel.has_value() ? &*toModel : nullptr);
-
-    // Each stem goes to its file as soon as the separator has finished it, so only the separator's
-    // window and a block or two of audio are in memory at once.
-    context.setStatus("Separating stems (" + separator->getProviderDescription() + ")");
-    const auto split = separator->separateStream(
-        modelLength, [&input](juce::AudioBuffer<float>& dest, int destStart, int numSamples)
-        { return input.read(dest, destStart, numSamples); },
-        [&output](const std::vector<juce::AudioBuffer<float>>& stems, int startSample, int numSamples)
-        { return output.write(stems, startSample, numSamples); }, cancel,
-        [&context](double p) { context.setProgress(0.02 + 0.96 * p); });
-
-    // Let the model go (its ONNX Runtime session and Core ML compiled model) as soon as it is done.
-    separator.reset();
     if (split.failed())
-        return fail(split);
-
-    context.setStatus("Writing stems");
-    if (const auto finished = output.finish(); finished.failed())
-        return fail(finished);
+        return fail(juce::Result::fail(ai::ProviderFallbackSeparator::getUserMessage(split)));
 
     context.setProgress(1.0);
     return result;

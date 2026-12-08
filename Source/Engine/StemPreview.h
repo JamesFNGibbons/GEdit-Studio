@@ -29,7 +29,10 @@
 #include <juce_core/juce_core.h>
 
 #include <atomic>
+#include <cstdint>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <vector>
 
 namespace gedit::io
@@ -46,19 +49,24 @@ namespace gedit::engine
 
     Give it to a StemSeparationJob (StemSeparationOptions::observer). On the job's worker thread,
     separationStarted() sizes everything once (the track's length is known by then), and each
-    stemWritten() adds that stem's samples:
+    stemWritten() (in order) or stemRangeWritten() (anywhere: a separation that starts at the
+    playhead and wraps round) adds that stem's samples:
+      - audio: written at its place in a scratch io::SampleSpool per stem (a raw float file in the
+        temp folder, deleted when the preview and every audition of it have gone);
       - peaks: the min and max of both channels over every samplesPerPeak samples, into an array
-        allocated up front (about 50k peaks per stem for a 10-minute track), published with an
-        atomic count (release). A reader loads the count (acquire) and reads only peaks below it,
-        which the writer never touches again: no locks, nothing reallocated, bounded memory.
-      - audio: appended to a scratch io::SampleSpool per stem (a raw float file in the temp folder,
-        deleted when the preview and every audition of it have gone), which publishes its own
-        frame count the same way.
+        allocated up front (about 50k peaks per stem for a 10-minute track). A peak is written only
+        until all its samples have arrived, and never again after that;
+      - then the samples are published as ready: each stem keeps its ready stretches as a sorted
+        list of ranges (getReadyRanges(), behind a small lock the worker holds only to add one), and
+        the ready prefix from sample 0 as atomic counts (getNumSamplesReady(), getNumPeaksReady()).
+    So a reader that sees a range ready can read its peaks and play its audio: both were final
+    before the range was published. Samples that are already ready are never written again (a
+    separation that starts over after a GPU failure, separationRestarted(), leaves what is shown).
 
-    Readers (the panel's paint, any thread but the worker) use hasStarted() first; before that,
-    every count is 0. createAudition() makes a source that plays what is separated so far from the
-    stem's spool; it reads files, so it is for AudioEngine::previewSource, whose read-ahead thread
-    pulls from it (never the audio thread).
+    Readers (the panel's paint, any thread but the worker and the audio thread) use hasStarted()
+    first; before that, every count is 0. createAudition() makes a source that plays a ready stretch
+    of a stem from its spool; it reads files, so it is for AudioEngine::previewSource, whose
+    read-ahead thread pulls from it (never the audio thread).
 
     Stems are indexed as in the request (the order given to the constructor). */
 class StemPreview final : public StemSeparationObserver
@@ -74,6 +82,17 @@ public:
         float maximum = 0.0f;
     };
 
+    /** Samples [start, end) of a stem. */
+    struct Range
+    {
+        juce::int64 start = 0;
+        juce::int64 end = 0;
+
+        juce::int64 getLength() const noexcept { return end - start; }
+        bool contains(juce::int64 sample) const noexcept { return sample >= start && sample < end; }
+        bool operator==(const Range& other) const noexcept { return start == other.start && end == other.end; }
+    };
+
     /** `stems`: the stems the separation will write, in the request's order. `spoolFolder`: where
         the audition audio goes; an empty File means waveforms only (no auditioning). Any thread. */
     StemPreview(std::vector<ai::Stem> stems, juce::File spoolFolder);
@@ -81,6 +100,20 @@ public:
 
     /** "GEdit Studio Stem Previews" in the system temp folder. Any thread. */
     static juce::File getDefaultSpoolFolder();
+
+    /** Adds [start, end) to `ranges` (sorted, disjoint), merging what touches or overlaps it. Any
+        thread. */
+    static void addRange(std::vector<Range>& ranges, Range range);
+
+    /** The parts of `range` not covered by `ranges` (sorted, disjoint), in order. Any thread. */
+    static std::vector<Range> getUncovered(const std::vector<Range>& ranges, Range range);
+
+    /** The range of `ranges` containing `sample`, or nullopt. Any thread. */
+    static std::optional<Range> findRange(const std::vector<Range>& ranges, juce::int64 sample);
+
+    /** True if `ranges` cover every sample of peak `index` of a stem `length` samples long. Any
+        thread. */
+    static bool isPeakCovered(const std::vector<Range>& ranges, int index, juce::int64 length);
 
     // --- any thread ------------------------------------------------------------------------------
     const std::vector<ai::Stem>& getStems() const noexcept { return stems; }
@@ -92,29 +125,51 @@ public:
     juce::int64 getLength() const noexcept;
     double getSampleRate() const noexcept;
 
+    /** What the separation is doing (phaseChanged()), or nullopt before it said. */
+    std::optional<ai::SeparationPhase> getPhase() const noexcept;
+    /** True if the last phase was on the GPU. */
+    bool isOnGpu() const noexcept { return gpu.load(std::memory_order_acquire); }
+
     /** Peaks each stem will have when it is complete (0 before hasStarted()). */
     int getNumPeaks() const noexcept;
-    /** Peaks of `stem` ready to read: 0..getNumPeaks(), only ever growing. */
+    /** Peaks of `stem` ready from the start with none missing: 0..getNumPeaks(), only ever growing. */
     int getNumPeaksReady(size_t stem) const noexcept;
-    /** Peak `index` of `stem`; `index` must be below getNumPeaksReady(stem). */
+    /** Peak `index` of `stem`. It must be ready: below getNumPeaksReady(stem), or covered by
+        getReadyRanges(stem) (isPeakCovered()). */
     Peak getPeak(size_t stem, int index) const noexcept;
-    /** Samples of `stem` written so far, 0..getLength(). */
+    /** Samples of `stem` ready from the start with none missing, 0..getLength(). */
     juce::int64 getNumSamplesReady(size_t stem) const noexcept;
+    /** Every ready stretch of `stem`, sorted and disjoint. Takes a short lock: not the audio
+        thread. */
+    std::vector<Range> getReadyRanges(size_t stem) const;
+    /** Where `stem` was last written up to (the "generating" edge), or -1 before any. */
+    juce::int64 getLastWrittenEnd(size_t stem) const noexcept;
     /** True when every stem has all its samples. */
     bool isComplete() const noexcept;
 
-    /** Samples of `stem` that can be auditioned now (0 without a spool). */
+    /** Samples of `stem` that can be auditioned now, in all its ready stretches (0 without a
+        spool). */
     juce::int64 getNumSamplesAudible(size_t stem) const noexcept;
 
-    /** A source playing `stem`'s audio, at getSampleRate(), up to what has been separated now
-        (getNumSamplesAudible()), then silence. Null if there is nothing to play yet. It reads its
-        spool file in getNextAudioBlock, so only ever hand it to AudioEngine::previewSource (read
-        ahead on the preview thread). Message thread. */
-    std::unique_ptr<juce::PositionableAudioSource> createAudition(size_t stem) const;
+    /** Where an audition of `stem` asked to start at `sample` can play: the ready stretch containing
+        it, else the next one after it, else the first. nullopt if nothing can play. Not the audio
+        thread. */
+    std::optional<Range> getAudibleRange(size_t stem, juce::int64 sample) const;
+
+    /** A source playing `stem`'s audio, at getSampleRate(): positions 0 to the end of the ready
+        stretch that contains `fromSample` (only that stretch is meant to be played: start it at
+        `fromSample`), then silence. Null if `fromSample` isn't ready. It reads its spool file in
+        getNextAudioBlock, so only ever hand it to AudioEngine::previewSource (read ahead on the
+        preview thread). Message thread. */
+    std::unique_ptr<juce::PositionableAudioSource> createAudition(size_t stem, juce::int64 fromSample = 0) const;
 
     // --- StemSeparationObserver: the job's worker thread ------------------------------------------
     void separationStarted(const std::vector<ai::Stem>& stemsStarted, int length, double sampleRate) override;
     void stemWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, int numSamples) override;
+    void stemRangeWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, juce::int64 position,
+                          int numSamples) override;
+    void phaseChanged(ai::SeparationPhase phase, bool onGpu) override;
+    void separationRestarted() override;
 
 private:
     /** One stem's peaks, audio and writing state. */
@@ -122,15 +177,23 @@ private:
     {
         std::unique_ptr<Peak[]> peaks;            // getNumPeaks() of them; set before `started`
         std::shared_ptr<io::SampleSpool> spool;   // set before `started`; null: no auditioning
-        std::atomic<int> peaksReady{0};           // published peaks
-        std::atomic<juce::int64> samplesReady{0}; // published samples
+        std::atomic<int> peaksReady{0};           // complete peaks from 0
+        std::atomic<juce::int64> samplesReady{0}; // ready samples from 0
+        std::atomic<juce::int64> audible{0};      // ready samples in all, when the spool works
+        std::atomic<juce::int64> edge{-1};        // end of the last stretch written
+
+        mutable std::mutex rangesLock;
+        std::vector<Range> ranges; // ready; guarded by rangesLock (written only by the worker)
 
         // Worker thread only.
-        juce::int64 written = 0;
-        Peak pending;
-        int pendingCount = 0; // samples in `pending`
+        std::vector<std::uint16_t> covered; // samples of each peak written so far
+        juce::int64 cursor = 0;             // where stemWritten() writes next
         bool spoolFailed = false;
     };
+
+    /** The samples of one stretch that aren't ready yet, into `lane`: audio, peaks, then published. */
+    void write(Lane& lane, const juce::AudioBuffer<float>& audio, int startSample, juce::int64 position,
+               int numSamples);
 
     const std::vector<ai::Stem> stems;
     const juce::File spoolFolder;
@@ -141,6 +204,9 @@ private:
     double rate = 0.0;
     int numPeaks = 0;
     std::atomic<bool> started{false};
+
+    std::atomic<int> phase{-1}; // ai::SeparationPhase, or -1
+    std::atomic<bool> gpu{false};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StemPreview)
 };

@@ -58,6 +58,14 @@ public:
         channels are written as silence) from `startSample`, then publishes them. Writer thread. */
     juce::Result append(const juce::AudioBuffer<float>& buffer, int startSample, int numSamples);
 
+    /** Writes `numSamples` frames of `buffer` from `startSample` at frame `startFrame` (anywhere:
+        before, over or past what is there; a gap left past the end reads as silence), then
+        publishes up to the furthest frame written. For audio that arrives out of order (a
+        separation that starts at the playhead): getNumFrames() is then only how far the file
+        reaches, and the writer must tell readers itself which frames are final. Writer thread. */
+    juce::Result writeAt(juce::int64 startFrame, const juce::AudioBuffer<float>& buffer, int startSample,
+                         int numSamples);
+
     /** Frames fully written and readable. Only ever grows. Any thread. */
     juce::int64 getNumFrames() const noexcept { return frames.load(std::memory_order_acquire); }
 
