@@ -421,9 +421,10 @@ void MainComponent::layoutStudio()
         const auto height = juce::jmax(
             0, juce::jmin(wanted, area.getHeight() - ui::ArrangementView::minimumHeight - ui::theme::panelGap * 2));
         const auto bottom = area.removeFromBottom(height);
-        if (mixerVisible)
+        // The mixer and the device view take the whole bottom panel; otherwise the Clip | Restore tabs.
+        if (mixerVisible || showDeviceView)
             panel.setBounds(bottom);
-        layoutBottomPanel(mixerVisible ? juce::Rectangle<int>() : bottom); // tabs: Clip | Restore
+        layoutBottomPanel(mixerVisible || showDeviceView ? juce::Rectangle<int>() : bottom);
         detailDivider->setBounds(area.removeFromBottom(ui::theme::panelGap * 2));
     }
     else
