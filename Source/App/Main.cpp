@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -56,9 +56,12 @@ ai::ModelInfo fakeModel(const char* id, const char* name, juce::int64 megabytes)
 std::vector<ai::ModelInfo> fakeModels(ai::StemQuality quality)
 {
     if (quality == ai::StemQuality::fast)
-        return {fakeModel("htdemucs", "HTDemucs", 84)};
-    return {fakeModel("bs-roformer-sw", "BS-RoFormer SW", 610), fakeModel("mel-roformer-kim", "Mel-RoFormer Kim", 228),
-            fakeModel("htdemucs-ft", "HTDemucs Fine-tuned", 336), fakeModel("scnet-xl", "SCNet XL", 94)};
+        return {fakeModel("htdemucs", "HT Demucs (4 stems)", 85)};
+    if (quality == ai::StemQuality::balanced)
+        return {fakeModel("scnet-xl-wide-v5", "SCNet XL (4 stems)", 115)};
+    return {fakeModel("bs-roformer-sw", "BS-RoFormer SW (6 stems)", 351),
+            fakeModel("bs-roformer-anvuew", "BS-RoFormer anvuew (vocals)", 104),
+            fakeModel("melband-roformer-kim", "Mel-Band RoFormer Kim (vocals)", 474)};
 }
 
 /** GEDIT_SNAPSHOT_WIZARD=welcome|quality|download|paused|failed|done: the stems setup wizard over the
@@ -66,7 +69,7 @@ std::vector<ai::ModelInfo> fakeModels(ai::StemQuality quality)
 std::unique_ptr<ui::StemsSetupWizard> showWizard(juce::Component& content, const juce::String& stepName)
 {
     auto wizard = std::make_unique<ui::StemsSetupWizard>();
-    for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
+    for (const auto quality : ai::getStemQualities())
         wizard->setModels(quality, fakeModels(quality));
     content.addAndMakeVisible(*wizard);
     wizard->setBounds(content.getLocalBounds().withTrimmedTop(ui::theme::controlBarHeight));
@@ -121,12 +124,12 @@ void showModelsSettings(MainComponent& content, const juce::String& what)
     const auto folder = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("GEditSnapshotModels");
     folder.deleteRecursively();
     constexpr juce::int64 mb = 1'000'000;
-    writeFakeFile(folder.getChildFile("bs-roformer-sw.onnx"), 610 * mb);
-    writeFakeFile(folder.getChildFile("mel-roformer-kim.onnx"), 228 * mb);
-    writeFakeFile(folder.getChildFile("htdemucs-ft.onnx.part"), 141 * mb);
+    writeFakeFile(folder.getChildFile("bs-roformer-sw.onnx"), 351 * mb);
+    writeFakeFile(folder.getChildFile("melband-roformer-kim.onnx"), 474 * mb);
+    writeFakeFile(folder.getChildFile("htdemucs.onnx.part"), 41 * mb);
     writeFakeFile(folder.getChildFile("my-own-separator.onnx"), 47 * mb);
     page->setFolder(folder);
-    for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
+    for (const auto quality : ai::getStemQualities())
         page->setCatalogue(quality, fakeModels(quality));
 
     if (what.endsWith(":confirm"))

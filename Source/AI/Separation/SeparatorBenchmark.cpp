@@ -216,6 +216,21 @@ int SeparatorBenchmark::getBenchmarkLength(const juce::String& modelId)
         return length;
     }
 
+    if (const auto spectrogram = ModelCatalogue::getSpectrogramParameters(modelId))
+    {
+        // Short enough for a single model call, like the RoFormers.
+        ChunkSettings settings;
+        settings.chunkLength = spectrogram->segmentSamples;
+        settings.numOverlap = 1;
+        settings.stepLength = spectrogram->getStep();
+        settings.numStems = std::max(1, spectrogram->numStems);
+        const ChunkedRunner runner(settings);
+        auto length = std::max(1, spectrogram->segmentSamples);
+        while (length > 1 && runner.getNumChunks(length) > 1)
+            length /= 2;
+        return length;
+    }
+
     if (const auto mdx = ModelCatalogue::getMdxParameters(modelId))
         return std::max(1, mdx->hopSize * (mdx->dimT - 1) / 2);
 
@@ -255,6 +270,8 @@ juce::Result SeparatorBenchmark::chooseOptions(const ModelInfo& model, const io:
 {
     choice = {};
     options = ModelCatalogue::getInferenceOptions(model.id);
+    if (!ModelCatalogue::canUseGpu(model.id))
+        return juce::Result::ok(); // the CPU, without benchmarking a GPU it would not use
 
     const BenchmarkLimits limits;
     const auto fileName = model.fileName;

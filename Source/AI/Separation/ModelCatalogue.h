@@ -26,6 +26,7 @@
 #include "AI/Separation/MdxSeparator.h"
 #include "AI/Separation/RoFormerSeparator.h"
 #include "AI/Separation/Separator.h"
+#include "AI/Separation/SpectrogramSeparator.h"
 #include "AI/Stems.h"
 
 #include <juce_core/juce_core.h>
@@ -57,8 +58,9 @@ struct ModelCatalogue
     /** The models a separation at `quality` needs, in the order they run.
         - ultra: BS-RoFormer SW (six stems), then BS-RoFormer anvuew and Mel-Band RoFormer Kim (the
           vocal ensemble, getUltraVocalMembers()).
-        - fast: BS-RoFormer SW alone.
-        UVR's MDX-Net Kim_Vocal_2 stays available (getKimVocal2(), getAllModels()) but is in neither. */
+        - balanced: SCNet XL alone (drums, bass, other, vocals).
+        - fast: HT Demucs alone (drums, bass, other, vocals).
+        UVR's MDX-Net Kim_Vocal_2 stays available (getKimVocal2(), getAllModels()) but is in none. */
     static std::vector<ModelInfo> getModelsFor(StemQuality quality);
 
     /** Every model the catalogue knows, for the model manager. */
@@ -78,14 +80,23 @@ struct ModelCatalogue
         are fallbacks: the model's own metadata overrides them when it is loaded. */
     static std::optional<RoFormerParameters> getRoFormerParameters(const juce::String& modelId);
 
-    /** How the model with id `modelId` should run. The RoFormers (hundreds of MB of fp16 weights) run
-        on the CPU with InferenceOptions::forLargeCpuModel(): Core ML's compile of the 351 MB
-        BS-RoFormer SW graph took minutes and gigabytes. Anything else (Kim_Vocal_2) gets the
+    /** The HT Demucs or SCNet settings of the model with id `modelId`, or nullopt if it is neither.
+        Fallbacks again: the model's metadata overrides them. */
+    static std::optional<SpectrogramModelParameters> getSpectrogramParameters(const juce::String& modelId);
+
+    /** False for models that must stay on the CPU whatever GPU is available: SCNet XL, whose LSTMs
+        are slow on WebGPU and unsupported by Core ML's MLProgram. Any thread. */
+    static bool canUseGpu(const juce::String& modelId);
+
+    /** How the model with id `modelId` should run on the CPU. The RoFormers (hundreds of MB of fp16
+        weights), HT Demucs and SCNet XL use InferenceOptions::forLargeCpuModel(): Core ML's compile of
+        the 351 MB BS-RoFormer SW graph took minutes and gigabytes. Anything else (Kim_Vocal_2) gets the
         defaults: Core ML with a CPU fallback. Any thread. */
     static InferenceOptions getInferenceOptions(const juce::String& modelId);
 
-    /** How the model with id `modelId` runs on `provider`, as ai::ProviderSelector chose it: the CPU
-        gives getInferenceOptions(modelId); a GPU provider gives
+    /** How the model with id `modelId` runs on `provider`, as ai::ProviderSelector chose it: the CPU,
+        or a model that can't use the GPU (canUseGpu()), gives getInferenceOptions(modelId); a GPU
+        provider gives
         InferenceOptions::forLargeGpuModel(provider, coreMLCacheFolder) (Core ML on the CPU and GPU
         only, compiled once into `coreMLCacheFolder`; WebGPU in NCHW without graph capture). Any
         thread. */
@@ -93,12 +104,12 @@ struct ModelCatalogue
                                                 const juce::File& coreMLCacheFolder);
 
     /** The sample rate and stems a separator for `model` would have, from the catalogue's settings
-        (getRoFormerParameters() / getMdxParameters()) without loading it. Fails if the catalogue
-        can't run `model`. Any thread. */
+        (getRoFormerParameters(), getSpectrogramParameters(), getMdxParameters()) without loading it.
+        Fails if the catalogue can't run `model`. Any thread. */
     static juce::Result describeModel(const ModelInfo& model, double& sampleRate, std::vector<Stem>& stems);
 
-    /** Creates the separator for `model` from its file's bytes (MDX-Net or RoFormer, by id), with
-        `options`, or getInferenceOptions(model.id) when none are given. Returns nullptr and sets
+    /** Creates the separator for `model` from its file's bytes (MDX-Net, RoFormer, HT Demucs or SCNet, by
+        id), with `options`, or getInferenceOptions(model.id) when none are given. Returns nullptr and sets
         `*error` (if given) when the model can't be loaded or isn't one the catalogue knows how to
         run. Worker thread. */
     static std::unique_ptr<Separator> createSeparator(const ModelInfo& model, const juce::MemoryBlock& bytes,
@@ -112,6 +123,13 @@ struct ModelCatalogue
 
     /** BS-RoFormer SW: bass, drums, other, vocals, guitar, piano (Unblend ONNX, fp16, 351 MB). */
     static ModelInfo getSixStemModel();
+
+    /** HT Demucs: drums, bass, other, vocals (Unblend ONNX, fp16 weights, 85 MB). The fast quality. */
+    static ModelInfo getHtDemucs();
+
+    /** SCNet XL (wide v5): drums, bass, other, vocals (Unblend ONNX, fp16 weights, 115 MB). The
+        balanced quality. */
+    static ModelInfo getScnetXl();
 
     /** The ultra vocal ensemble: BS-RoFormer anvuew and Mel-Band RoFormer Kim, weighted equally. */
     static std::vector<EnsembleMember> getUltraVocalMembers();
@@ -135,8 +153,8 @@ struct ModelCatalogue
     };
 
     /** The members of the pipeline for `quality`, in the order they run. To add a model to ultra, add it
-        here (and to getModelsFor(), so it is downloaded). Today ultra is Kim_Vocal_2 with TTA, and fast
-        is Kim_Vocal_2 once (fast doesn't use a pipeline; this returns the same single member, TTA off). */
+        here (and to getModelsFor(), so it is downloaded). Ultra is BS-RoFormer SW plus the vocal
+        ensemble; fast (HT Demucs) and balanced (SCNet XL) are one member each and run without a pipeline. */
     static std::vector<PipelineMember> getPipelineFor(StemQuality quality);
 };
 

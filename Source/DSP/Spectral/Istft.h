@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -42,8 +42,8 @@ namespace gedit::dsp
     so Istft(Stft(x)) gives x back (to float precision) for any L. Conventions, exactly:
     - Each frame is inverted with a onesided inverse real DFT scaled by 1 / n_fft (torch.fft.irfft):
       the imaginary parts of the DC and Nyquist bins are ignored.
-    - Each frame is multiplied by the same periodic Hann window as Stft (synthesis window) and
-      overlap-added at t * hop into a buffer of n_fft + hop * (frames - 1) samples.
+    - Each frame is multiplied by the same window as Stft (synthesis window: periodic Hann, or all ones
+      with StftWindow::rectangular) and overlap-added at t * hop into a buffer of n_fft + hop * (frames - 1) samples.
     - The sum is divided by the window envelope, sum_t w[n - t * hop]^2 (window-sum normalisation).
       Where the envelope is below 1e-11 (torch would raise an error there instead) the output is 0.
     - center=True: n_fft / 2 samples are dropped from the start, then `length` samples are kept; if
@@ -56,7 +56,7 @@ class Istft
 {
 public:
     /** `fftSize` a power of two, 0 < hopSize <= fftSize. Any thread. */
-    Istft(int fftSize, int hopSize);
+    Istft(int fftSize, int hopSize, StftWindow windowType = StftWindow::hann);
 
     int getFftSize() const noexcept { return fftSize; }
     int getHopSize() const noexcept { return hopSize; }

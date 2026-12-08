@@ -32,8 +32,11 @@
 #include "UI/Settings/AudioSettingsPage.h"
 #include "UI/Settings/GeneralSettingsPage.h"
 #include "UI/Settings/ModelsSettingsPage.h"
+#include "UI/Stems/ModelText.h"
 #include "UI/Theme.h"
 
+#include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace gedit::app
@@ -178,6 +181,12 @@ MainComponent::MainComponent()
     sections.setPanel(ui::Section::stems, stemsPanel);
     stemsPanel.onSeparate = [this](const ui::StemSeparationRequest& r) { separateStems(r); };
     stemsPanel.onCancel = [this] { cancelStemSeparation(); };
+    // The quality is remembered (ultra, the default, until the user picks another). Older versions
+    // stored nothing, or a number, which ai::stemQualityFromId() still reads.
+    if (const auto saved = ai::stemQualityFromId(settings.getString(stemQualityKey, {})))
+        stemsPanel.setQuality(*saved);
+    stemsPanel.onQualityChanged = [this](ai::StemQuality quality)
+    { settings.setString(stemQualityKey, ai::getStemQualityId(quality)); };
     auto& stemPreviews = stemsPanel.getStemPreviewList();
     stemPreviews.onAudition = [this](size_t stem, juce::int64 startSample) { return auditionStem(stem, startSample); };
     stemPreviews.onStopAudition = [this] { stopStemAudition(); };
@@ -192,7 +201,7 @@ MainComponent::MainComponent()
 
     // The stems setup wizard covers the panel on first run, and whenever Separate is pressed for a
     // quality whose models aren't downloaded.
-    for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
+    for (const auto quality : ai::getStemQualities())
         stemsWizard.setModels(quality, ai::ModelCatalogue::getModelsFor(quality));
     stemsWizard.onInstallRequested = [this](ai::StemQuality quality) { installStemModels(quality); };
     stemsWizard.onCancel = [this]
@@ -211,12 +220,15 @@ MainComponent::MainComponent()
     {
         const auto quality = stemsWizard.getSelectedQuality();
         stemsPanel.setQuality(quality);
+        settings.setString(stemQualityKey, ai::getStemQualityId(quality));
         stemsPanel.setOverlay(nullptr);
         // A right-click separation was waiting for these models: start it now.
         if (auto pending = std::exchange(pendingSeparation, std::nullopt); pending && areStemModelsInstalled(quality))
             separateTrack(pending->trackId, quality, std::move(pending->stems));
     };
-    if (!areStemModelsInstalled(ai::StemQuality::ultra) && !areStemModelsInstalled(ai::StemQuality::fast))
+    const auto qualities = ai::getStemQualities();
+    if (std::none_of(qualities.begin(), qualities.end(),
+                     [this](ai::StemQuality quality) { return areStemModelsInstalled(quality); }))
         showStemsWizard(ui::StemsSetupWizard::Step::welcome);
 
     sections.onSectionRequested = [this](ui::Section s) { showSection(s); };
@@ -584,6 +596,11 @@ void MainComponent::separateStems(const ui::StemSeparationRequest& request)
 
 bool MainComponent::separateTrack(const juce::Uuid& trackId, ai::StemQuality quality, std::vector<ai::Stem> stems)
 {
+    // Guitar and piano only come from Ultra: below it they are left out.
+    stems.erase(std::remove_if(stems.begin(), stems.end(),
+                               [quality](ai::Stem stem) { return !ai::isStemAvailable(quality, stem); }),
+                stems.end());
+
     // The Stems panel's busy state covers both the separation and the adding of its stems.
     if (stems.empty() || stemsPanel.isBusy())
         return false;
@@ -740,21 +757,27 @@ void MainComponent::setUpStemMenuActions()
     {
         if (safe == nullptr)
             return {};
-        return safe->stemsPanel.getRequest().quality == ai::StemQuality::fast ? "Fast" : "Ultra";
+        return ui::getQualityName(safe->stemsPanel.getQuality());
     };
-    stemMenuActions.separate = [safe](const juce::Uuid& trackId, std::vector<ai::Stem> stems)
+    stemMenuActions.separate =
+        [safe](const juce::Uuid& trackId, std::vector<ai::Stem> stems, std::optional<ai::StemQuality> chosen)
     {
         if (safe == nullptr)
             return;
-        // The quality (and, for the default item, the stems) set in the Stems panel.
-        const auto request = safe->stemsPanel.getRequest();
+        // The quality (unless the menu chose one) and, for the panel-choice items, the stems set in the
+        // Stems panel. The panel's ticks are taken as they are: separateTrack() drops what the quality
+        // can't make.
+        const auto quality = chosen.value_or(safe->stemsPanel.getQuality());
         if (stems.empty())
-            stems = request.stems;
+            for (const auto stem : {ai::Stem::vocals, ai::Stem::drums, ai::Stem::bass, ai::Stem::other,
+                                    ai::Stem::guitar, ai::Stem::piano, ai::Stem::instrumental})
+                if (safe->stemsPanel.isStemTicked(stem))
+                    stems.push_back(stem);
         if (stems.empty())
             return;
         // Without the models this shows the setup wizard; the separation then waits for it to finish.
         PendingSeparation pending{trackId, stems};
-        if (!safe->separateTrack(trackId, request.quality, std::move(stems)) &&
+        if (!safe->separateTrack(trackId, quality, std::move(stems)) &&
             safe->stemsPanel.getOverlay() == &safe->stemsWizard)
             safe->pendingSeparation = std::move(pending);
     };
@@ -1189,7 +1212,7 @@ void MainComponent::showSettings(const juce::String& pageId)
 
         auto models = std::make_unique<ui::ModelsSettingsPage>(modelStore.getFolder());
         models->setSettings(&settings);
-        for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
+        for (const auto quality : ai::getStemQualities())
             models->setCatalogue(quality, ai::ModelCatalogue::getModelsFor(quality));
         models->onOpenWizard = [this]
         {

@@ -23,6 +23,7 @@
 #include "TrackMixControls.h"
 
 #include "Engine/AudioEngine.h"
+#include "UI/Stems/ModelText.h"
 #include "UI/Theme.h"
 
 namespace gedit::ui
@@ -129,17 +130,45 @@ enum TrackMenuIds
     menuRename = 1,
     menuInsertTrack,
     menuDeleteTrack,
-    menuStemsFirst = 50, // to menuStemsFirst + 3 (addStemMenuItems)
+    menuStemsFirst = 50, // to menuStemsFirst + 10 (addStemMenuItems)
     menuColourBase = 100
 };
 
 enum StemMenuOffsets
 {
-    stemsPanelChoice = 0,
-    stemsVocalsInstrumental,
-    stemsAllSix,
-    stemsCancel
+    stemsPanelChoice = 0, // the Stems panel's stems and quality
+    stemsCancel,
+    stemsQualityFirst, // then stemsPerQuality items for each quality, in ai::getStemQualities() order
+    stemsLast = stemsQualityFirst + 3 * 3 - 1
 };
+
+// Each quality's items, from stemsQualityFirst + 3 * ai::getStemQualityIndex(quality).
+enum StemQualityItems
+{
+    qualityVocalsInstrumental = 0,
+    qualityAllStems,
+    qualityPanelStems,
+    stemsPerQuality
+};
+
+/** Every stem `quality` makes, the instrumental aside: Vocals, Drums, Bass, Other (and Guitar, Piano). */
+std::vector<ai::Stem> getAllStems(ai::StemQuality quality)
+{
+    std::vector<ai::Stem> stems;
+    for (const auto stem :
+         {ai::Stem::vocals, ai::Stem::drums, ai::Stem::bass, ai::Stem::other, ai::Stem::guitar, ai::Stem::piano})
+        if (ai::isStemAvailable(quality, stem))
+            stems.push_back(stem);
+    return stems;
+}
+
+juce::String describeStems(const std::vector<ai::Stem>& stems)
+{
+    juce::StringArray names;
+    for (const auto stem : stems)
+        names.add(ai::getStemName(stem));
+    return names.joinIntoString(", ");
+}
 } // namespace
 
 void addStemMenuItems(juce::PopupMenu& menu, const StemMenuActions& actions, const model::Track& track, int firstId)
@@ -165,37 +194,58 @@ void addStemMenuItems(juce::PopupMenu& menu, const StemMenuActions& actions, con
     const auto quality = actions.describePanelQuality ? actions.describePanelQuality() : juce::String();
 
     juce::PopupMenu sub;
-    // The stems go on new tracks below this one, with the quality set in the Stems panel.
-    sub.addSectionHeader(quality.isNotEmpty() ? "New tracks below, " + quality + " quality"
-                                              : juce::String("New tracks below"));
+    // The stems go on new tracks below this one; the first item uses the Stems panel's choice and quality.
+    sub.addSectionHeader("New tracks below");
     if (panelStems.isNotEmpty())
-        sub.addItem(firstId + stemsPanelChoice, "Stems Panel Choice: " + panelStems);
+        sub.addItem(firstId + stemsPanelChoice, "Stems Panel Choice: " + panelStems +
+                                                    (quality.isNotEmpty() ? " (" + quality + ")" : juce::String()));
     else
         sub.addItem(firstId + stemsPanelChoice, "Stems Panel Choice (no stems ticked there)", false);
-    sub.addItem(firstId + stemsVocalsInstrumental, "Vocals + Instrumental");
-    sub.addItem(firstId + stemsAllSix, "All 6 Stems: Vocals, Drums, Bass, Other, Guitar, Piano");
+    sub.addSeparator();
+
+    // Every quality, whatever the panel is set to.
+    for (const auto q : ai::getStemQualities())
+    {
+        const auto base = firstId + stemsQualityFirst + stemsPerQuality * static_cast<int>(ai::getStemQualityIndex(q));
+        const auto all = getAllStems(q);
+        juce::PopupMenu items;
+        items.addSectionHeader(getQualityName(q) + ": " + getQualityDescription(q));
+        items.addItem(base + qualityVocalsInstrumental, "Vocals + Instrumental");
+        items.addItem(base + qualityAllStems,
+                      "All " + juce::String(static_cast<int>(all.size())) + " Stems: " + describeStems(all));
+        items.addItem(base + qualityPanelStems, "Stems Panel Choice", panelStems.isNotEmpty());
+        sub.addSubMenu(getQualityName(q), items);
+    }
     menu.addSubMenu("Separate Stems" + juce::String::fromUTF8("\xe2\x80\xa6"), sub);
 }
 
 bool handleStemMenuResult(const StemMenuActions& actions, const juce::Uuid& trackId, int result, int firstId)
 {
-    if (result < firstId || result > firstId + stemsCancel)
+    if (result < firstId || result > firstId + stemsLast)
         return false;
 
-    switch (result - firstId)
+    const auto offset = result - firstId;
+    if (offset >= stemsQualityFirst)
+    {
+        const auto index = static_cast<size_t>((offset - stemsQualityFirst) / stemsPerQuality);
+        const auto quality = ai::getStemQualities()[juce::jmin(index, size_t{2})];
+        if (actions.separate)
+            switch ((offset - stemsQualityFirst) % stemsPerQuality)
+            {
+                case qualityVocalsInstrumental:
+                    actions.separate(trackId, {ai::Stem::vocals, ai::Stem::instrumental}, quality);
+                    break;
+                case qualityAllStems: actions.separate(trackId, getAllStems(quality), quality); break;
+                default: actions.separate(trackId, {}, quality); break;
+            }
+        return true;
+    }
+
+    switch (offset)
     {
         case stemsPanelChoice:
             if (actions.separate)
-                actions.separate(trackId, {});
-            break;
-        case stemsVocalsInstrumental:
-            if (actions.separate)
-                actions.separate(trackId, {ai::Stem::vocals, ai::Stem::instrumental});
-            break;
-        case stemsAllSix:
-            if (actions.separate)
-                actions.separate(trackId, {ai::Stem::vocals, ai::Stem::drums, ai::Stem::bass, ai::Stem::other,
-                                           ai::Stem::guitar, ai::Stem::piano});
+                actions.separate(trackId, {}, std::nullopt);
             break;
         case stemsCancel:
             if (actions.cancel)

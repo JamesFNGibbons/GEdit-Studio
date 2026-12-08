@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -39,15 +39,22 @@ int Stft::getFftOrder(int size) noexcept
     return order;
 }
 
-Stft::Stft(int fftSizeToUse, int hopSizeToUse)
+Stft::Stft(int fftSizeToUse, int hopSizeToUse, StftWindow windowType)
     : fftSize(fftSizeToUse),
       hopSize(hopSizeToUse),
       fft(getFftOrder(fftSizeToUse))
 {
     jassert(hopSize > 0 && hopSize <= fftSize);
-    for (auto w : makePeriodicHann(fftSize))
+    for (auto w : makeWindow(windowType, fftSize))
         window.push_back(static_cast<float>(w));
     scratch.resize(static_cast<size_t>(fftSize) * 2);
+}
+
+std::vector<double> Stft::makeWindow(StftWindow windowType, int size)
+{
+    if (windowType == StftWindow::rectangular)
+        return std::vector<double>(static_cast<size_t>(juce::jmax(0, size)), 1.0);
+    return makePeriodicHann(size);
 }
 
 std::vector<double> Stft::makePeriodicHann(int size)

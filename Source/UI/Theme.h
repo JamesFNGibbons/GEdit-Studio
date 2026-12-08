@@ -250,6 +250,7 @@ constexpr int wizardPrimaryButtonWidth = 196;
 constexpr int wizardButtonGap = 10;
 constexpr int wizardCardHeight = 214;
 constexpr int wizardCardGap = 16;
+constexpr int wizardCardsMaxWidth = 760; // the three quality cards, wider than the column
 constexpr int wizardModelRowHeight = 50;
 constexpr int wizardIllustrationHeight = 150;
 constexpr float wizardTitleHeight = 26.0f;

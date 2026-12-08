@@ -79,6 +79,13 @@ public:
     /** Picks `quality` in the quality switch (e.g. the one just installed by the setup wizard). */
     void setQuality(ai::StemQuality quality);
 
+    /** The quality picked in the quality switch. */
+    ai::StemQuality getQuality() const;
+
+    /** True if `stem` is ticked, whether or not the quality can make it (getRequest() leaves out the ones
+        it can't). */
+    bool isStemTicked(ai::Stem stem) const;
+
     /** Shows `overlay` (the stems setup wizard) over the whole panel in place of its controls, or the
         controls again for nullptr. The overlay isn't owned and must outlive its use here. */
     void setOverlay(juce::Component* overlay);
@@ -97,6 +104,8 @@ public:
     std::function<void(const StemSeparationRequest&)> onSeparate;
     /** Cancel was clicked while busy. */
     std::function<void()> onCancel;
+    /** The user picked another quality in the switch (not called by setQuality()). */
+    std::function<void(ai::StemQuality)> onQualityChanged;
 
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -114,7 +123,7 @@ private:
     juce::Rectangle<int> titleArea, subtitleArea, sourceCard, qualityLabel, qualityHint, stemsLabel, statusArea,
         emptyArea;
 
-    juce::TextButton ultraButton{"Ultra"}, fastButton{"Fast"};
+    juce::TextButton ultraButton{"Ultra"}, balancedButton{"Balanced"}, fastButton{"Fast"};
     juce::OwnedArray<juce::ToggleButton> stemToggles; // one per entry of selectableStems, in order
     static const std::vector<ai::Stem> selectableStems;
     juce::TextButton separateButton{"Separate"};

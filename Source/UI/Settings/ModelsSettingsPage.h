@@ -68,7 +68,8 @@ public:
     explicit ModelsSettingsPage(const juce::File& folder);
     ~ModelsSettingsPage() override;
 
-    /** The models `quality` uses. Rows are listed Ultra first, then Fast, then unknown files. */
+    /** The models `quality` uses. Rows are listed Ultra first, then Balanced, then Fast, then unknown
+        files. */
     void setCatalogue(ai::StemQuality quality, std::vector<ai::ModelInfo> models);
 
     /** Shows another folder (e.g. a test folder in a snapshot). */
@@ -136,7 +137,7 @@ private:
     std::unique_ptr<io::AccelerationCache> accelerationCache;
     io::AppSettings* settings = nullptr;
     const bool gpuAvailable;
-    std::array<std::vector<ai::ModelInfo>, 2> catalogue; // indexed by StemQuality
+    std::array<std::vector<ai::ModelInfo>, 3> catalogue; // indexed by ai::getStemQualityIndex()
     std::vector<Entry> entries;
     std::vector<std::unique_ptr<Row>> rows;
     std::map<juce::String, float> downloads; // fileName -> progress

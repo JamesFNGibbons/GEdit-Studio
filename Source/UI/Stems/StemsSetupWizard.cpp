@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -219,15 +219,16 @@ private:
 StemsSetupWizard::StemsSetupWizard()
 {
     ultraCard = std::make_unique<QualityCard>(
-        ai::StemQuality::ultra,
-        "The cleanest stems. Several models are combined and refined, so vocals and drums come out with "
-        "the least bleed.",
+        ai::StemQuality::ultra, getQualityDescription(ai::StemQuality::ultra) + ". The only one with guitar and piano.",
         "Thorough", true);
-    fastCard = std::make_unique<QualityCard>(
-        ai::StemQuality::fast, "One model, run once. Good stems in a fraction of the time, and a smaller download.",
-        "Quick", false);
+    balancedCard = std::make_unique<QualityCard>(
+        ai::StemQuality::balanced, getQualityDescription(ai::StemQuality::balanced) + " than Fast, in one model.",
+        "Medium", false);
+    fastCard = std::make_unique<QualityCard>(ai::StemQuality::fast,
+                                             getQualityDescription(ai::StemQuality::fast) + ". The smallest download.",
+                                             "Quickest", false);
 
-    for (auto* card : {ultraCard.get(), fastCard.get()})
+    for (auto* card : getCards())
     {
         card->onClick = [this, card] { setSelectedQuality(card->quality); };
         addChildComponent(*card);
@@ -286,17 +287,22 @@ StemsSetupWizard::StemsSetupWizard()
 
 StemsSetupWizard::~StemsSetupWizard() = default;
 
+std::array<StemsSetupWizard::QualityCard*, 3> StemsSetupWizard::getCards() const
+{
+    // In getStemQualities() order, so getStemQualityIndex() finds a quality's card.
+    return {fastCard.get(), balancedCard.get(), ultraCard.get()};
+}
+
 const std::vector<ai::ModelInfo>& StemsSetupWizard::getModels(ai::StemQuality quality) const
 {
-    return models[quality == ai::StemQuality::ultra ? 1 : 0];
+    return models[ai::getStemQualityIndex(quality)];
 }
 
 void StemsSetupWizard::setModels(ai::StemQuality quality, std::vector<ai::ModelInfo> newModels)
 {
-    models[quality == ai::StemQuality::ultra ? 1 : 0] = std::move(newModels);
+    models[ai::getStemQualityIndex(quality)] = std::move(newModels);
     const auto& list = getModels(quality);
-    (quality == ai::StemQuality::ultra ? ultraCard : fastCard)
-        ->setDownload(getTotalSize(list), static_cast<int>(list.size()));
+    getCards()[ai::getStemQualityIndex(quality)]->setDownload(getTotalSize(list), static_cast<int>(list.size()));
     if (quality == selectedQuality)
         progress.assign(list.size(), 0.0f);
     updateControls();
@@ -307,8 +313,8 @@ void StemsSetupWizard::setModels(ai::StemQuality quality, std::vector<ai::ModelI
 void StemsSetupWizard::setSelectedQuality(ai::StemQuality quality)
 {
     selectedQuality = quality;
-    ultraCard->setToggleState(quality == ai::StemQuality::ultra, juce::dontSendNotification);
-    fastCard->setToggleState(quality == ai::StemQuality::fast, juce::dontSendNotification);
+    for (auto* card : getCards())
+        card->setToggleState(card->quality == quality, juce::dontSendNotification);
     progress.assign(getModels(quality).size(), 0.0f);
     updateControls();
     resized();
@@ -383,8 +389,8 @@ void StemsSetupWizard::updateControls()
     const auto size = formatByteSize(getTotalSize(getModels(selectedQuality)));
     const auto qualityName = getQualityName(selectedQuality);
 
-    ultraCard->setVisible(step == Step::quality);
-    fastCard->setVisible(step == Step::quality);
+    for (auto* card : getCards())
+        card->setVisible(step == Step::quality);
 
     auto set = [](juce::TextButton& button, bool visible, const juce::String& text, const juce::String& tooltip)
     {
@@ -496,10 +502,15 @@ void StemsSetupWizard::resized()
             block.removeFromTop(6);
             subtitleArea = block.removeFromTop(subtitleHeight);
             block.removeFromTop(20);
-            auto cards = block.removeFromTop(theme::wizardCardHeight);
-            const auto cardWidth = (cards.getWidth() - theme::wizardCardGap) / 2;
-            ultraCard->setBounds(cards.removeFromLeft(cardWidth));
-            fastCard->setBounds(cards.removeFromRight(cardWidth));
+            // Three cards need more room than the column: they spread wider, still centred.
+            auto cards = block.removeFromTop(theme::wizardCardHeight)
+                             .withSizeKeepingCentre(
+                                 juce::jmin(theme::wizardCardsMaxWidth, bounds.getWidth() - 2 * theme::wizardPadding),
+                                 theme::wizardCardHeight);
+            const auto cardWidth = (cards.getWidth() - 2 * theme::wizardCardGap) / 3;
+            fastCard->setBounds(cards.removeFromLeft(cardWidth));
+            ultraCard->setBounds(cards.removeFromRight(cardWidth));
+            balancedCard->setBounds(cards.withSizeKeepingCentre(cardWidth, cards.getHeight()));
             block.removeFromTop(16);
             noteArea = block.removeFromTop(noteHeight);
             block.removeFromTop(24);
@@ -739,8 +750,8 @@ void StemsSetupWizard::paintWelcome(juce::Graphics& g) const
 void StemsSetupWizard::paintQuality(juce::Graphics& g) const
 {
     paintTitle(g, "Choose your quality",
-               "Both give you vocals, drums, bass and other. You can switch, or add the other one, later in "
-               "Settings.",
+               "All three give you vocals, drums, bass and other; Ultra adds guitar and piano. You can switch, "
+               "or add another, later in Settings.",
                theme::textDim);
 
     g.setColour(theme::textDim.withAlpha(0.8f));

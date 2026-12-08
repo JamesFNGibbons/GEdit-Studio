@@ -146,6 +146,38 @@ public:
                        juce::String(toDb(worstSeam), 1) + " dB (full scale = 1)");
         }
 
+        beginTest("Unblend's chunking: a quarter overlap (stepLength) and the triangular split weight");
+        {
+            ChunkSettings settings;
+            settings.chunkLength = 8820;
+            settings.numOverlap = 1;
+            settings.stepLength = static_cast<int>(8820 * 0.75);
+            settings.numStems = 2;
+            settings.window = ChunkWindow::triangular;
+            ChunkedRunner runner(settings);
+            expectEquals(runner.getStep(), 6615);
+
+            // _split_weight: 1 .. L/2 rising, then falling to 1, over its peak; never zero.
+            const auto& window = runner.getWindow();
+            expectWithinAbsoluteError(window.front(), 1.0f / 4410.0f, 1.0e-9f);
+            expectWithinAbsoluteError(window[4409], 1.0f, 1.0e-9f);
+            expectWithinAbsoluteError(window[4410], 1.0f, 1.0e-9f);
+            expectWithinAbsoluteError(window.back(), 1.0f / 4410.0f, 1.0e-9f);
+
+            const auto input = makeNoise(100000, 6);
+            core::JobContext context;
+            std::vector<juce::AudioBuffer<float>> stems;
+            const auto result = runner.run(input, splitModel, stems, context);
+            expect(result.wasOk(), result.getErrorMessage());
+            if (stems.size() == 2)
+            {
+                juce::AudioBuffer<float> sum(stems[0]);
+                sum.addFrom(0, 0, stems[1], 0, 0, sum.getNumSamples());
+                sum.addFrom(1, 0, stems[1], 1, 0, sum.getNumSamples());
+                expectLessThan(toDb(maxError(sum, input, 0, input.getNumSamples())), -90.0f);
+            }
+        }
+
         beginTest("A per-sample model run in chunks equals one pass over the whole input");
         {
             const auto input = makeNoise(54321, 2);

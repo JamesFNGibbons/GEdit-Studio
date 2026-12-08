@@ -345,7 +345,7 @@ ModelsSettingsPage::~ModelsSettingsPage() = default;
 
 void ModelsSettingsPage::setCatalogue(ai::StemQuality quality, std::vector<ai::ModelInfo> models)
 {
-    catalogue[quality == ai::StemQuality::ultra ? 1 : 0] = std::move(models);
+    catalogue[ai::getStemQualityIndex(quality)] = std::move(models);
     refresh();
 }
 
@@ -428,8 +428,8 @@ void ModelsSettingsPage::refresh()
         entries.push_back(std::move(entry));
     };
 
-    for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::fast})
-        for (const auto& info : catalogue[quality == ai::StemQuality::ultra ? 1 : 0])
+    for (const auto quality : {ai::StemQuality::ultra, ai::StemQuality::balanced, ai::StemQuality::fast})
+        for (const auto& info : catalogue[ai::getStemQualityIndex(quality)])
             add(info, getQualityName(quality), true);
 
     for (const auto& fileName : store->getModelFileNames())

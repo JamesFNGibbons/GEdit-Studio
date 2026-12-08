@@ -41,10 +41,11 @@ constexpr double minWeight = 1.0e-9;
 ChunkedRunner::ChunkedRunner(const ChunkSettings& settingsToUse) : settings(settingsToUse)
 {
     const auto length = juce::jmax(0, settings.chunkLength);
-    step = juce::jmax(1, length / juce::jmax(1, settings.numOverlap));
+    step = settings.stepLength > 0 ? juce::jlimit(1, juce::jmax(1, length), settings.stepLength)
+                                   : juce::jmax(1, length / juce::jmax(1, settings.numOverlap));
     window.assign(static_cast<size_t>(length), 1.0f);
 
-    if (settings.numOverlap <= 1 || length < 2)
+    if (step >= length || length < 2)
         return; // butt-joined chunks: no cross-fade
 
     if (settings.window == ChunkWindow::hann)
@@ -52,6 +53,14 @@ ChunkedRunner::ChunkedRunner(const ChunkSettings& settingsToUse) : settings(sett
         const auto hann = dsp::Stft::makePeriodicHann(length);
         for (size_t i = 0; i < hann.size(); ++i)
             window[i] = static_cast<float>(hann[i]);
+    }
+    else if (settings.window == ChunkWindow::triangular)
+    {
+        // unblend/apply.py: cat(arange(1, half + 1), arange(length - half, 0, -1)) / max.
+        const auto half = length / 2;
+        const auto peak = static_cast<float>(juce::jmax(half, length - half));
+        for (int i = 0; i < length; ++i)
+            window[static_cast<size_t>(i)] = static_cast<float>(i < half ? i + 1 : length - i) / peak;
     }
     else
     {
