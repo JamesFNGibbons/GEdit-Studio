@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -228,6 +228,29 @@ public:
     /** Set the master volume (applied to the mix of every track), limited to the TrackMix volume
         range. Undoable. */
     void setMasterVolume(float volumeDb);
+    /** The A/B switch: bypass the master chain ("Original") or not ("Mastered"). Undoable. */
+    void setMasterChainBypassed(bool bypassed);
+
+    // --- devices (effect chains on every track and the master) --------------------------------
+    /** A track's chain or the master's, or nullptr for an unknown track. */
+    const EffectChainState* getChain(const ChainTarget& target) const noexcept;
+    /** Add a device of type `typeId` with `state` (an `Effect` tree, or invalid for the defaults) at
+        `index` (default: the end; clamped). Returns the new slot's id, or a null id if the track
+        doesn't exist. Undoable ("Add Device"). */
+    juce::Uuid addDevice(const ChainTarget& target, const juce::String& typeId, const juce::ValueTree& state = {},
+                         std::optional<int> index = std::nullopt);
+    void removeDevice(const ChainTarget& target, const juce::Uuid& slotId);
+    /** Move a device to `newIndex` (clamped) in its chain. */
+    void moveDevice(const ChainTarget& target, const juce::Uuid& slotId, int newIndex);
+    /** Switch a device on or off. */
+    void setDeviceEnabled(const ChainTarget& target, const juce::Uuid& slotId, bool enabled);
+    /** Store a device's new settings (its `Effect` tree; a copy is kept). Wrap a knob drag in
+        beginGesture()/endGesture() so it is one undo step. */
+    void setDeviceState(const ChainTarget& target, const juce::Uuid& slotId, const juce::ValueTree& state);
+    /** Replace a whole chain (a preset, the mastering assistant's suggestion) as one undo step named
+        `actionName`. Slots without an id get one. */
+    void setChain(const ChainTarget& target, const EffectChainState& chain,
+                  const juce::String& actionName = "Change Devices");
 
     // --- grid ---------------------------------------------------------------------------------
     const BeatGrid& getBeatGrid() const noexcept { return state.grid; }
@@ -393,6 +416,8 @@ private:
     /** Set the project grid; see setBeatGrid. `relayoutSingle` is isSingleUntouched() before the change. */
     static void applyProjectGrid(State&, const BeatGrid& grid, bool relayoutSingle);
     static Track makeTrack(const State&, const juce::String& name);
+    /** The chain `target` names in `s`, or nullptr for an unknown track. */
+    static EffectChainState* chainIn(State& s, const ChainTarget& target);
 
     State state;
 

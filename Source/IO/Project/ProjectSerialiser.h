@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -55,6 +55,10 @@ struct ProjectLoadReport
     - Tracks hold their mixer settings and clips; clips refer to sources by id.
     - `master` holds the master channel's settings (`volumeDb`). It is optional: files saved before
       it existed load at 0 dB, so adding it didn't need a new version.
+    - Device chains: each track and `master` may hold `devices`, a list of {`id`, `type` (the effect id),
+      `enabled`, `state`} where `state` is the effect's saved ValueTree as JSON ({`type`, `properties`,
+      `children`}). `master` also has `chainBypassed` (the A/B switch). Both are optional: older files
+      load with empty chains, so adding them didn't need a new version.
     - A source's detected `key` ({`tonic` 0..11, `minor`, `confidence`}) is optional too: files saved
       before keys were detected load with no key.
     - Everything is stored as plain numbers and strings, so the files diff well in version control.

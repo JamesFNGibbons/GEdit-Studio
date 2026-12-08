@@ -597,6 +597,124 @@ void Edit::setMasterVolume(float volumeDb)
     modify("Master Volume", [&](State& s) { s.master.volumeDb = v; });
 }
 
+void Edit::setMasterChainBypassed(bool bypassed)
+{
+    modify(bypassed ? "Master A/B: Original" : "Master A/B: Mastered",
+           [&](State& s) { s.master.chainBypassed = bypassed; });
+}
+
+// --- devices ----------------------------------------------------------------------------------
+EffectChainState* Edit::chainIn(State& s, const ChainTarget& target)
+{
+    if (target.isMaster())
+        return &s.master.devices;
+    for (auto& t : s.tracks)
+        if (t.id == target.trackId)
+            return &t.devices;
+    return nullptr;
+}
+
+const EffectChainState* Edit::getChain(const ChainTarget& target) const noexcept
+{
+    if (target.isMaster())
+        return &state.master.devices;
+    if (const auto* t = findTrack(target.trackId))
+        return &t->devices;
+    return nullptr;
+}
+
+juce::Uuid Edit::addDevice(const ChainTarget& target, const juce::String& typeId, const juce::ValueTree& deviceState,
+                           std::optional<int> index)
+{
+    if (getChain(target) == nullptr || typeId.isEmpty())
+        return juce::Uuid::null();
+
+    EffectSlot slot;
+    slot.typeId = typeId;
+    slot.state = deviceState.createCopy();
+    const auto id = slot.id;
+    modify("Add Device",
+           [&](State& s)
+           {
+               auto* chain = chainIn(s, target);
+               const auto size = static_cast<int>(chain->slots.size());
+               const auto at = juce::jlimit(0, size, index.value_or(size));
+               chain->slots.insert(chain->slots.begin() + at, slot);
+           });
+    return id;
+}
+
+void Edit::removeDevice(const ChainTarget& target, const juce::Uuid& slotId)
+{
+    modify("Delete Device",
+           [&](State& s)
+           {
+               if (auto* chain = chainIn(s, target))
+                   std::erase_if(chain->slots, [&](const EffectSlot& slot) { return slot.id == slotId; });
+           });
+}
+
+void Edit::moveDevice(const ChainTarget& target, const juce::Uuid& slotId, int newIndex)
+{
+    modify("Move Device",
+           [&](State& s)
+           {
+               auto* chain = chainIn(s, target);
+               if (chain == nullptr)
+                   return;
+               const auto from = chain->indexOf(slotId);
+               if (!from)
+                   return;
+               auto slot = chain->slots[static_cast<size_t>(*from)];
+               chain->slots.erase(chain->slots.begin() + *from);
+               const auto at = juce::jlimit(0, static_cast<int>(chain->slots.size()), newIndex);
+               chain->slots.insert(chain->slots.begin() + at, std::move(slot));
+           });
+}
+
+void Edit::setDeviceEnabled(const ChainTarget& target, const juce::Uuid& slotId, bool enabled)
+{
+    modify(enabled ? "Device On" : "Device Off",
+           [&](State& s)
+           {
+               if (auto* chain = chainIn(s, target))
+                   for (auto& slot : chain->slots)
+                       if (slot.id == slotId)
+                           slot.enabled = enabled;
+           });
+}
+
+void Edit::setDeviceState(const ChainTarget& target, const juce::Uuid& slotId, const juce::ValueTree& deviceState)
+{
+    // One copy, shared by every snapshot that holds it; nothing changes it afterwards.
+    const auto copy = deviceState.createCopy();
+    modify("Change Device",
+           [&](State& s)
+           {
+               if (auto* chain = chainIn(s, target))
+                   for (auto& slot : chain->slots)
+                       if (slot.id == slotId)
+                           slot.state = copy;
+           });
+}
+
+void Edit::setChain(const ChainTarget& target, const EffectChainState& chain, const juce::String& actionName)
+{
+    auto copy = chain;
+    for (auto& slot : copy.slots)
+    {
+        if (slot.id.isNull())
+            slot.id = juce::Uuid();
+        slot.state = slot.state.createCopy();
+    }
+    modify(actionName,
+           [&](State& s)
+           {
+               if (auto* existing = chainIn(s, target))
+                   *existing = copy;
+           });
+}
+
 void Edit::setTrackMuted(const juce::Uuid& id, bool muted)
 {
     modify(muted ? "Mute Track" : "Unmute Track",

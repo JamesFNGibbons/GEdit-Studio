@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -125,9 +125,11 @@ public:
     bool isTrackSelected(const juce::Uuid& id) const { return selectedTracks.contains(id); }
     void setSelectedTracks(const juce::Array<juce::Uuid>& ids)
     {
-        if (ids != selectedTracks)
+        if (ids != selectedTracks || (masterSelected && !ids.isEmpty()))
         {
             selectedTracks = ids;
+            if (!ids.isEmpty())
+                masterSelected = false;
             sendChangeMessage();
         }
     }
@@ -137,6 +139,29 @@ public:
     std::optional<juce::Uuid> getSelectedTrack() const
     {
         return selectedTracks.isEmpty() ? std::nullopt : std::optional<juce::Uuid>(selectedTracks.getFirst());
+    }
+
+    // --- device view target (Ableton: click a track or the master to show its devices) ----------
+    /** True when the master (its mixer strip) was clicked last: the device view shows the master
+        chain. Selecting a track clears it. */
+    bool isMasterSelected() const noexcept { return masterSelected; }
+    void selectMaster()
+    {
+        if (!masterSelected)
+        {
+            masterSelected = true;
+            sendChangeMessage();
+        }
+    }
+    /** The chain the device view shows: the master if selected, otherwise the selected track's (or
+        nullopt when neither is). */
+    std::optional<ChainTarget> getDeviceTarget() const
+    {
+        if (masterSelected)
+            return ChainTarget::master();
+        if (const auto t = getSelectedTrack())
+            return ChainTarget::track(*t);
+        return std::nullopt;
     }
 
     // --- insert marker: where playback starts and where split acts with no selection ------------
@@ -172,6 +197,7 @@ private:
     std::optional<BeatRange> timeSelection;
     juce::Array<juce::Uuid> selectedClips;
     juce::Array<juce::Uuid> selectedTracks;
+    bool masterSelected = false;
     double insertMarkerBeats = 0.0;
     bool followPlayhead = true;
     float waveformZoom = 1.0f;

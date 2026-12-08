@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -23,6 +23,7 @@
 #pragma once
 
 #include "Clip.h"
+#include "EffectChainState.h"
 
 #include <juce_graphics/juce_graphics.h>
 
@@ -51,6 +52,11 @@ struct TrackMix
 struct MasterMix
 {
     float volumeDb = 0.0f; ///< TrackMix::minVolumeDb .. TrackMix::maxVolumeDb; at the minimum the output is silent
+    /** The master device chain: processed after the track mix and the master volume. */
+    EffectChainState devices;
+    /** The A/B switch: true plays the mix without the master chain ("Original"). Saved with the
+        project, and exports follow it. */
+    bool chainBypassed = false;
 
     JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // exact compare is intended (change detection)
     bool operator==(const MasterMix&) const = default;
@@ -65,6 +71,8 @@ struct Track
     juce::Colour colour;
     std::vector<Clip> clips;
     TrackMix mix;
+    /** The track's devices, processed pre-fader: after the clips, before volume and pan. */
+    EffectChainState devices;
 
     bool operator==(const Track&) const = default;
 };
