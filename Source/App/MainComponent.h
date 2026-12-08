@@ -184,6 +184,9 @@ private:
     void analysisFinished(const juce::Uuid& sourceId, const juce::File& file,
                           const dsp::analysis::TrackAnalysis& analysis, bool applyGrid,
                           const model::BeatGrid& gridWhenStarted);
+    /** Detect a source's beats and transients for warp markers (issue #34) in the background and store
+        them in the editor state; nothing in the document changes. */
+    void detectSourceBeats(const juce::Uuid& sourceId);
     /** The source's own tempo and bar 1 (the project grid for the first source). */
     model::BeatGrid getSourceGrid(const model::Source&) const;
     void changeListenerCallback(juce::ChangeBroadcaster*) override;
