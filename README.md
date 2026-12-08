@@ -1,8 +1,8 @@
 # GEdit Studio
 
 An open-source workstation for **DJ edits, extended mixes, mashups and remixes**, and for **restoring older music**.
-It combines an Ableton-style arrangement view, DJ editing tools and a restoration suite, with AI stem separation,
-restoration and mastering planned. It is not a full DAW: it aims to be the best tool for those jobs.
+It combines an Ableton-style arrangement view and DJ editing tools with AI stem separation, a restoration suite and
+mastering. It is not a full DAW: it aims to be the best tool for those jobs.
 
 Built in C++20 with [JUCE](https://juce.com). Licensed GPL-3.0-or-later.
 
@@ -14,10 +14,11 @@ Restore an old record, split it into stems, build the edit and master it, all in
 
 ## Status
 
-GEdit Studio is a **developer preview** for macOS 14+ on Apple Silicon. **v1.0 Foundation** is nearly done,
-**v1.1 Tempo & Key** is under way, and the first version of **v1.2 Stems** has landed: you can split a track into
-six stems and edit them on the arrangement. [ROADMAP.md](ROADMAP.md) has the full plan, and the
-[project board](https://github.com/users/JamesFNGibbons/projects/3) shows what's being worked on.
+GEdit Studio is a **developer preview** for macOS 14+ on Apple Silicon. **v1.2 Stems**, **v1.3 Restore** and
+**v1.4 Master** are in, apart from the items listed under "Not done yet" below. **v1.0 Foundation** is done apart
+from the licensing audit and installers, and **v1.1 Tempo & Key** has its analysis but not yet time stretching.
+[ROADMAP.md](ROADMAP.md) has the full plan, and the [project board](https://github.com/users/JamesFNGibbons/projects/3)
+shows what's being worked on.
 
 What works today:
 
@@ -25,52 +26,82 @@ What works today:
   - a beat grid with quantise and snapping
   - split, cut/copy/paste, duplicate, delete and insert time
   - trims, clip gain and colour, fades and crossfades (linear or equal power), a loop region
-  - full undo/redo
-- **Stem separation (v1.2, first version)**: the Stems section (⌘⌥2) splits the selected track into
-  **vocals, drums, bass, guitar, piano and other**, or vocals and instrumental. The stems land on new tracks below
-  the original, lined up to the sample, as one undoable step.
-  - **Ultra** (the default) runs BS-RoFormer-SW, then replaces its vocals with an ensemble of the anvuew BS-RoFormer
-    and Kim Mel-Band RoFormer vocal models. **Fast** runs BS-RoFormer-SW alone. The stems always add back to the
-    exact original.
-  - Runs on the Apple Neural Engine and GPU through ONNX Runtime and CoreML, falling back to the CPU. Separation
-    streams through the track and writes the stems to disk as it goes, so memory stays low even for long tracks.
-    Results are cached, so separating the same file again is instant.
+  - a mixer with volume, pan, mute and solo, and full undo/redo
+- **Stems (v1.2)**: split a track into **vocals, drums, bass and other**, plus **guitar and piano** at Ultra, or
+  vocals and instrumental. Use the Stems section (⌘⌥2) or right-click a clip or track > **Separate Stems…**.
+  - Three qualities: **Fast** (HT Demucs), **Balanced** (SCNet XL) and **Ultra**, the default (BS-RoFormer SW for
+    the instruments plus an ensemble of two RoFormer vocal models).
+  - The stems land on new tracks under the original, with copies of its clips lined up to the sample, as one undoable
+    step. Separating the same file again is instant, because results are cached.
+  - Stem waveforms fill in while it separates, and you can play each one as it goes.
+  - Runs on the Apple Silicon GPU (WebGPU or Core ML) when an on-device check passes, otherwise on the CPU.
+    Separation streams to disk and checks for free memory, so long tracks stay light.
   - Models are **downloaded on demand** by a setup wizard (resumable, every file checked against its SHA-256), and
-    **Settings > Models** shows the disk space they use and lets you delete them.
+    **Settings > Models** manages them.
+- **Restore (v1.3)**: the **Restore** tab under the arrangement analyses a track (a score out of 100, findings in
+  plain English and markers on the clips), then repairs it with **de-click, de-crackle, de-hiss, de-hum and
+  de-clip**.
+  - Modes: Auto, Vinyl, Tape, Old MP3, CD / Digital, Gentle and Custom.
+  - A level-matched A/B preview of Original, Restored and the Difference.
+  - **Restore Track** renders a restored copy; the original is kept, and **Use Original** / **Use Restored** switch
+    between them. The Restore section (⌘⌥3) shows every track at a glance, with Analyse All and Restore All.
+- **Devices and mastering (v1.4)**:
+  - device chains on every track and the master, in a bottom device view (⇧Tab) with a browser to drag devices
+    from
+  - devices: an 8-band EQ with Mid/Side, a compressor (side-chain high-pass, lookahead), a 3-band multiband
+    compressor, stereo width with bass mono, saturation, a true-peak limiter and gain
+  - a loudness meter (integrated, short-term and momentary LUFS, true peak and LRA) that resets when you play from
+    stop
+  - the **Master** section (⌘⌥4): a Mastering Assistant with six styles (Club, Streaming, Loud & Punchy, Warm Vinyl,
+    Transparent, Preserve Dynamics), loudness and true-peak targets, **Analyse & Suggest** and **Apply to Master**
+  - a level-matched Original/Mastered A/B
+  - a calibrated master waveform (fixed dBFS scale and ruler, Original, Mastered or Overlay, a gain-reduction lane, a
+    "Heavily limited" warning, colour by frequency, zoom and scroll) that renders in the background
+  - knobs for each master device, and an EQ editor over a live pre/post spectrum
 - **Analysis**:
   - automatic tempo, downbeat and key detection, running in the background
   - the key is stored with the track and shown as a Camelot chip (e.g. "Eb maj · 5B")
   - results are cached, so opening a file again doesn't analyse it again
 - **Projects and export**:
   - project files (`.gedit`) that find their audio again after a move, plus autosave and crash recovery
-  - audio export to WAV, AIFF, FLAC or MP3 (CBR/VBR, ID3 tags), for the whole arrangement, the loop or a selection
+  - audio export to WAV, AIFF, FLAC or MP3 (CBR/VBR, ID3 tags), for the whole arrangement, the loop or a selection,
+    with peak or **loudness normalisation** (a LUFS target and a true-peak ceiling)
 - **Browser and engine**:
   - a browser with places, search and preview
-  - background decoding of dropped files, and a waveform overview that fills in while the mix renders
+  - background decoding of dropped files, and an overview of the mix that fills in while it renders
   - a playback engine with sample-accurate looping, anti-click fades and a metronome
   - a settings window (General, Audio, Models)
 
-Not done yet: time stretching and pitch shifting (v1.1); per-stem waveform preview with solo and mute in the Stems
-panel, and stem quality badges and vocal-section markers (the analysis code is in, the UI isn't); stem export and
-batch separation; the Restore, Master and Library sections.
+Not done yet:
+
+- **v1.1**: time stretching, pitch shifting and warp markers.
+- **v1.2**: stem export and batch separation ([#44](https://github.com/JamesFNGibbons/GEdit-Studio/issues/44)); the
+  model licensing review is still open ([#38](https://github.com/JamesFNGibbons/GEdit-Studio/issues/38)).
+- **v1.3**: spectral repair ([#53](https://github.com/JamesFNGibbons/GEdit-Studio/issues/53)), stereo restoration
+  ([#54](https://github.com/JamesFNGibbons/GEdit-Studio/issues/54)) and AI restoration models
+  ([#55](https://github.com/JamesFNGibbons/GEdit-Studio/issues/55)).
+- **v1.4**: no delay compensation during playback (exports compensate for the master chain, but not yet for track
+  chains); devices can be dropped on track headers but not yet on lanes
+  ([#79](https://github.com/JamesFNGibbons/GEdit-Studio/issues/79)).
+- The Library and Export sections; installers and the licensing audit.
 
 ### Release plan
 
 | Release | Focus |
 |---|---|
-| **v1.0 Foundation** (nearly done) | Multitrack arrangement, mixer, editing, project files, export, background jobs |
+| **v1.0 Foundation** (done; licensing audit and installers to come) | Multitrack arrangement, mixer, editing, project files, export, background jobs |
 | **v1.1 Tempo & Key** (in progress) | Beat and key analysis and caching (done), time stretching and pitch shifting |
-| **v1.2 Stems** (first version in) | AI stem separation (vocals, drums, bass, guitar, piano, other), stem analysis, export |
-| **v1.3 Restore** | De-click, de-crackle, de-hiss, de-hum, de-clip, restoration presets, A/B |
-| **v1.4 Master** | Loudness metering, EQ, dynamics, limiter, mastering assistant |
+| **v1.2 Stems** (done, apart from stem export and batch) | AI stem separation (vocals, drums, bass, other, guitar, piano), model manager, GPU acceleration |
+| **v1.3 Restore** (done, apart from spectral, stereo and AI repair) | Assessment, de-click, de-crackle, de-hiss, de-hum, de-clip, restoration modes, A/B |
+| **v1.4 Master** (done) | Loudness metering, EQ, dynamics, limiter, mastering assistant, loudness-normalised export |
 | **v2.0 DJ Production** | Extended intros and outros, loop extension, transitions, mashups, cue export |
-| **v2.1 Effects & Plugins** | Creative effects, device chains, automation, VST3, MIDI |
+| **v2.1 Effects & Plugins** | Creative effects, device chains on lanes, automation, VST3, MIDI |
 | **v3.0 Library** | Music library, metadata, duplicates, quality checks, batch processing |
 
 ## Using it
 
 The layout follows Ableton Live's arrangement view: a control bar on top, the browser on the left, the arrangement in
-the middle and the clip detail or mixer underneath. A first edit goes like this:
+the middle and the clip detail, devices or mixer underneath. A first edit goes like this:
 
 1. Drop a track onto the arrangement (or double-click it in the browser). Esc cancels a load.
 2. The BPM, bar 1 and key are detected automatically. If the detection is off, fix the BPM and drag the 1.1.1
@@ -78,14 +109,21 @@ the middle and the clip detail or mixer underneath. A first edit goes like this:
 3. Chop on the grid with **Quantise** on, rearrange, add fades and crossfades, and set a loop.
 4. Export to WAV, AIFF, FLAC or MP3 with ⌘⇧R, and save the project with ⌘S.
 
-To split a track into stems, select it and open **Stems** (⌘⌥2). The first time, a short setup wizard downloads
-the models. Pick Ultra or Fast, tick the stems you want and press **Separate**: the stems appear as new tracks under
-the original, ready to edit. ⌘Z removes them again. Manage the downloaded models in **Settings > Models**.
+Then, as you need them:
 
-The sections (⌘⌥1 to ⌘⌥6) are Studio, Stems, Restore, Master, Library and Export. Studio and Stems are built so far.
+- **Stems**: right-click the track > **Separate Stems…**, or open **Stems** (⌘⌥2), pick a quality, tick the stems
+  and press **Separate**. The first time, a short setup wizard downloads the models. ⌘Z removes the stems again.
+- **Restore**: open the **Restore** tab under the arrangement, check the score and findings, pick a mode, compare
+  with **Preview**, then **Restore Track**.
+- **Master**: open **Master** (⌘⌥4), pick a style, press **Analyse & Suggest** and then **Apply to Master**.
+  Compare with **Original** / **Mastered**, and fine-tune in the device view (⇧Tab).
 
-The **[user guide](docs/guide/README.md)** has a step-by-step first edit, the editing tools, tempo and grid,
-export, projects and autosave, and the [full list of keyboard shortcuts](docs/guide/shortcuts.md).
+The sections (⌘⌥1 to ⌘⌥6) are Studio, Stems, Restore, Master, Library and Export. Library and Export are still to
+come.
+
+The **[user guide](docs/guide/README.md)** has a step-by-step first edit, the editing tools, tempo and grid, stems,
+restoration, devices, mastering, export, projects and autosave, and the
+[full list of keyboard shortcuts](docs/guide/shortcuts.md).
 
 ## Building
 
@@ -121,13 +159,13 @@ listed before it:
 
 ```
 Source/
-  Core/     gedit::core    background jobs, concurrency (LockFreePublisher), time formatting
-  Model/    gedit::model   Edit (undoable arrangement), Track, Clip, Source, BeatGrid, EditorState
-  DSP/      gedit::dsp     effects, DSP primitives, STFT, resampling, tempo/beat/key and stem analysis
+  Core/     gedit::core    background jobs, concurrency (LockFreePublisher), memory guard, time formatting
+  Model/    gedit::model   Edit (undoable arrangement), Track, Clip, Source, BeatGrid, EditorState, device chains
+  DSP/      gedit::dsp     effects, mastering devices and loudness, restoration, STFT, resampling, analysis
   IO/       gedit::io      decoding, streaming audio I/O, export, project files, caches, downloads, model store
-  AI/       gedit::ai      ONNX Runtime sessions (CoreML/CPU), chunked inference, stem separators and pipeline
-  Engine/   gedit::engine  AudioEngine (device, transport, preview), ArrangementRenderer, offline render, jobs
-  UI/       gedit::ui      Theme, LookAndFeel, ControlBar, Arrangement/, Browser/, Detail/, Stems/, Settings/
+  AI/       gedit::ai      ONNX Runtime sessions (WebGPU/CoreML/CPU), chunked inference, stem separators, pipeline
+  Engine/   gedit::engine  AudioEngine, ArrangementRenderer, device chains, master bus, offline render, jobs
+  UI/       gedit::ui      Theme, ControlBar, Arrangement/, Browser/, Detail/, Devices/, Master/, Restore/, Stems/, ...
   App/      gedit::app     entry point, main window, commands and menus
 Tests/<Layer>/             JUCE UnitTest suites, one file per class
 tools/                     check_sources.py (standards check, runs in ctest), new_source.py (file scaffolding)
