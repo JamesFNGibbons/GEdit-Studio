@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -35,11 +35,12 @@ constexpr int masterGap = 6;
 } // namespace
 
 // =============================================================================================
-class MixerView::MasterStrip : public juce::Component
+class MixerView::MasterStrip : public juce::Component, public juce::SettableTooltipClient
 {
 public:
-    explicit MasterStrip(model::Edit& e) : edit(e)
+    MasterStrip(model::Edit& e, model::EditorState& s) : edit(e), editorState(s)
     {
+        setTooltip("Master. Click to show its devices (EQ, compressor, limiter...) in the device view.");
         setOpaque(true);
         ChannelStrip::styleFader(fader);
         fader.setTooltip("Master volume: drag to change, double-click for 0 dB");
@@ -72,6 +73,16 @@ public:
         const auto db = static_cast<double>(edit.getMaster().volumeDb);
         fader.setValue(db, juce::dontSendNotification);
         volume.setValue(db, juce::dontSendNotification);
+        repaint(); // the devices badge and the selection mark
+    }
+
+    /** Clicked (not dragged): show the master's devices. */
+    std::function<void()> onClicked;
+
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (e.mouseWasClicked() && onClicked)
+            onClicked();
     }
 
     /** Linear sample peaks of what goes to the audio device: the arrangement after the master
@@ -91,6 +102,19 @@ public:
         g.setColour(theme::text);
         g.setFont(theme::font(12.0f, true));
         g.drawText("Master", title, juce::Justification::centred, false);
+
+        if (!edit.getMaster().devices.isEmpty())
+        {
+            // The master has devices (shown in the device view); dimmed while A/B plays the original.
+            g.setColour(edit.getMaster().chainBypassed ? theme::abOriginal : theme::trackDevicesBadge);
+            g.setFont(theme::font(theme::deviceLabelFontHeight, true));
+            g.drawText("FX", title.withTrimmedRight(4).removeFromRight(20), juce::Justification::centred, false);
+        }
+        if (editorState.isMasterSelected())
+        {
+            g.setColour(theme::deviceCardSelected);
+            g.fillRect(title.removeFromBottom(2));
+        }
     }
 
     void resized() override
@@ -104,6 +128,7 @@ public:
 
 private:
     model::Edit& edit;
+    model::EditorState& editorState;
     juce::Slider fader{juce::Slider::LinearVertical, juce::Slider::NoTextBox};
     NumberBox volume;
     ChannelMeter meter{"Master output (post-fader)"};
@@ -116,7 +141,13 @@ MixerView::MixerView(model::Edit& e, model::EditorState& s, engine::AudioEngine&
       engine(eng)
 {
     setOpaque(true);
-    master = std::make_unique<MasterStrip>(edit);
+    master = std::make_unique<MasterStrip>(edit, editorState);
+    master->onClicked = [this]
+    {
+        editorState.selectMaster();
+        if (onMasterClicked)
+            onMasterClicked();
+    };
     addAndMakeVisible(*master);
 
     viewport.setViewedComponent(&stripHolder, false);

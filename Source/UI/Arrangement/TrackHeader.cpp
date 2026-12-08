@@ -22,6 +22,7 @@
 
 #include "TrackHeader.h"
 
+#include "UI/Devices/DeviceBrowser.h"
 #include "UI/Theme.h"
 
 #include <algorithm>
@@ -65,6 +66,49 @@ TrackHeader::TrackHeader(model::Edit& e, model::EditorState& s) : edit(e), edito
     };
     name.addMouseListener(this, false); // clicks on the name select / drag the track too
     addAndMakeVisible(name);
+
+    devicesBadge.setTooltip("This track has devices (EQ, compressor...). Click to show them in the device view.");
+    devicesBadge.setWantsKeyboardFocus(false);
+    devicesBadge.setColour(juce::TextButton::buttonColourId, theme::trackDevicesBadge);
+    devicesBadge.setColour(juce::TextButton::textColourOffId, theme::textOnAccent);
+    devicesBadge.onClick = [this]
+    {
+        editorState.selectTrack(mix.getTrackId());
+        if (onShowDevices)
+            onShowDevices();
+    };
+    addChildComponent(devicesBadge);
+}
+
+bool TrackHeader::isInterestedInDragSource(const SourceDetails& details)
+{
+    return DeviceBrowser::typeIdFromDrag(details.description).has_value();
+}
+
+void TrackHeader::itemDragEnter(const SourceDetails&)
+{
+    deviceDropHover = true;
+    repaint();
+}
+
+void TrackHeader::itemDragExit(const SourceDetails&)
+{
+    deviceDropHover = false;
+    repaint();
+}
+
+void TrackHeader::itemDropped(const SourceDetails& details)
+{
+    deviceDropHover = false;
+    repaint();
+    if (const auto typeId = DeviceBrowser::typeIdFromDrag(details.description))
+    {
+        const auto trackId = mix.getTrackId();
+        edit.addDevice(model::ChainTarget::track(trackId), *typeId);
+        editorState.selectTrack(trackId);
+        if (onShowDevices)
+            onShowDevices();
+    }
 }
 
 void TrackHeader::setTrack(const model::Track& track, int index)
@@ -90,8 +134,12 @@ void TrackHeader::setTrack(const model::Track& track, int index)
     }
     const bool hadKey = keyChip.hasKey();
     keyChip.setKey(key, keyConfidence);
-    if (keyChip.hasKey() != hadKey)
+    const bool hasDevices = !track.devices.isEmpty();
+    if (keyChip.hasKey() != hadKey || hasDevices != devicesBadge.isVisible())
+    {
+        devicesBadge.setVisible(hasDevices);
         resized();
+    }
 
     const bool nowSelected = editorState.isTrackSelected(track.id);
     if (track.colour != colour || nowSelected != selected)
@@ -120,9 +168,9 @@ void TrackHeader::paint(juce::Graphics& g)
         g.fillRect(getLocalBounds().withWidth(2).withTrimmedTop(titleHeight));
     }
 
-    if (reordering)
+    if (reordering || deviceDropHover)
     {
-        g.setColour(theme::accent);
+        g.setColour(deviceDropHover ? theme::deviceDropMarker : theme::accent);
         g.drawRect(getLocalBounds(), 2);
     }
 }
@@ -138,6 +186,11 @@ void TrackHeader::resized()
         const auto chipWidth = keyChip.getPreferredWidth();
         title.removeFromRight(3);
         keyChip.setBounds(title.removeFromRight(chipWidth).withSizeKeepingCentre(chipWidth, theme::keyChipHeight));
+    }
+    if (devicesBadge.isVisible())
+    {
+        title.removeFromRight(3);
+        devicesBadge.setBounds(title.removeFromRight(22).withSizeKeepingCentre(22, theme::keyChipHeight));
     }
     name.setBounds(title.withTrimmedRight(2));
 

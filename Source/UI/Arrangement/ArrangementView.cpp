@@ -303,6 +303,11 @@ void ArrangementView::updateTracks()
             const auto id = t.id;
             header->onReorderDrag = [this, id](int y) { reorderDrag(id, y); };
             header->onReorderEnd = [this, id](bool commit) { reorderEnd(id, commit); };
+            header->onShowDevices = [this]
+            {
+                if (onShowDevices)
+                    onShowDevices();
+            };
             headerColumn->addAndMakeVisible(*header);
             headers.push_back(std::move(header));
         }
