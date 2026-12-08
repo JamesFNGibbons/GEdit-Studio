@@ -26,8 +26,8 @@
 #include <utility>
 
 #if defined(__APPLE__)
-    #include <mach/mach.h>
-    #include <mach/mach_host.h>
+#include <mach/mach.h>
+#include <mach/mach_host.h>
 #endif
 
 namespace gedit::core
@@ -72,9 +72,9 @@ std::optional<std::int64_t> MemoryGuard::querySystemAvailableBytes()
 
     // Free (including speculative read-ahead), file-backed cache and purgeable pages: what macOS can
     // hand out without compressing or swapping anything.
-    const auto pages = static_cast<std::int64_t>(stats.free_count) + static_cast<std::int64_t>(stats.speculative_count) +
-                       static_cast<std::int64_t>(stats.external_page_count) +
-                       static_cast<std::int64_t>(stats.purgeable_count);
+    const auto pages =
+        static_cast<std::int64_t>(stats.free_count) + static_cast<std::int64_t>(stats.speculative_count) +
+        static_cast<std::int64_t>(stats.external_page_count) + static_cast<std::int64_t>(stats.purgeable_count);
     return pages * static_cast<std::int64_t>(pageSize);
 #else
     return std::nullopt;

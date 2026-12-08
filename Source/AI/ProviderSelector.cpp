@@ -105,7 +105,10 @@ AccelerationMode AccelerationSettings::get(const io::AppSettings& settings)
     return fromString(settings.getString(key)).value_or(AccelerationMode::automatic);
 }
 
-void AccelerationSettings::set(io::AppSettings& settings, AccelerationMode mode) { settings.setString(key, toString(mode)); }
+void AccelerationSettings::set(io::AppSettings& settings, AccelerationMode mode)
+{
+    settings.setString(key, toString(mode));
+}
 
 juce::String AccelerationSettings::toString(AccelerationMode mode)
 {

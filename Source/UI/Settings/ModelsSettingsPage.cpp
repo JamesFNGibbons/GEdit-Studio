@@ -370,10 +370,9 @@ void ModelsSettingsPage::loadAcceleration()
     acceleration.setVisible(shown);
     accelerationLabel.setVisible(shown);
     if (shown)
-        acceleration.setSelectedId(ai::AccelerationSettings::get(*settings) == ai::AccelerationMode::cpuOnly
-                                       ? cpuOnlyItemId
-                                       : automaticItemId,
-                                   juce::dontSendNotification);
+        acceleration.setSelectedId(
+            ai::AccelerationSettings::get(*settings) == ai::AccelerationMode::cpuOnly ? cpuOnlyItemId : automaticItemId,
+            juce::dontSendNotification);
     contentHeightChanged();
     resized();
 }

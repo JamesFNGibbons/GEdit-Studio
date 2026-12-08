@@ -516,8 +516,8 @@ StemSeparationResult StemSeparationJob::separate(const StemSeparationRequest& re
     InferenceOptionsByModel optionsByModel;
     if (!options.makeSeparator)
     {
-        if (const auto chosen = chooseProviders(request.quality, options.acceleration,
-                                                options.accelerationCacheFolder, context, optionsByModel);
+        if (const auto chosen = chooseProviders(request.quality, options.acceleration, options.accelerationCacheFolder,
+                                                context, optionsByModel);
             chosen.failed())
             return fail(chosen);
         context.setProgress(0.0);

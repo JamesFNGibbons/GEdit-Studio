@@ -139,8 +139,8 @@ struct CandidateResult
     bool accepted = false;
     double seconds = 0.0;
     std::int64_t footprintGrowthBytes = 0;
-    double error = -1.0;  ///< RMS difference from the CPU relative to the CPU's RMS; negative: not compared
-    juce::String reason;  ///< why it was rejected; empty when accepted
+    double error = -1.0; ///< RMS difference from the CPU relative to the CPU's RMS; negative: not compared
+    juce::String reason; ///< why it was rejected; empty when accepted
 };
 
 /** The benchmark's outcome for one model, as stored in its decision file. */
@@ -229,8 +229,8 @@ public:
         the decision couldn't be written. Worker thread. */
     static juce::Result choose(const juce::String& key, AccelerationMode mode, const Environment& environment,
                                const io::AccelerationCache& cache, const Measure& measure,
-                               const BenchmarkLimits& limits, const std::atomic<bool>* cancel,
-                               const Progress& progress, Choice& choice);
+                               const BenchmarkLimits& limits, const std::atomic<bool>* cancel, const Progress& progress,
+                               Choice& choice);
 
     /** Judges `candidate` against the CPU's run `cpu` (null, or failed: no comparison, and the
         candidate is judged on its own run and memory only). A CPU measurement is accepted if it ran.
@@ -247,9 +247,8 @@ public:
 
     /** The finished decision stored for `key` under ONNX Runtime `runtimeVersion`, or nullopt. Any
         thread except the audio thread. */
-    static std::optional<ProviderDecision> getStoredDecision(const juce::String& key,
-                                                             const juce::String& runtimeVersion,
-                                                             const io::AccelerationCache& cache);
+    static std::optional<ProviderDecision>
+    getStoredDecision(const juce::String& key, const juce::String& runtimeVersion, const io::AccelerationCache& cache);
 
     /** The cache key for `model`: its SHA-256, or "model-<id>" (letters, digits, '-' and '_' only)
         when the catalogue has no hash for it. Any thread. */

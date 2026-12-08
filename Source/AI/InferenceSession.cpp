@@ -109,8 +109,8 @@ void appendProvider(Ort::SessionOptions& options, ExecutionProvider provider, co
         keys.push_back(key.c_str());
         values.push_back(value.c_str());
     }
-    Ort::ThrowOnError(Ort::GetApi().SessionOptionsAppendExecutionProvider(
-        options, getExecutionProviderName(provider), keys.data(), values.data(), keys.size()));
+    Ort::ThrowOnError(Ort::GetApi().SessionOptionsAppendExecutionProvider(options, getExecutionProviderName(provider),
+                                                                          keys.data(), values.data(), keys.size()));
 }
 
 /** Creates an ONNX Runtime session for `model` on `provider`, with `settings`' threads and memory
