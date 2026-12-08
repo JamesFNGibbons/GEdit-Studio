@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -36,6 +36,7 @@ namespace gedit::ui
 {
 
 class SourceThumbnails;
+struct StemMenuActions;
 
 /** The stacked audio track lanes: per track the grid and its clips (painted directly, no child
     components, each with its own source's waveform), the time selection, insert marker /
@@ -91,6 +92,8 @@ public:
     std::function<void()> onDropAreaMenu;
     /** "Rename" was picked in the track menu. */
     std::function<void(const juce::Uuid&)> onRenameTrack;
+    /** Offer "Separate Stems" in the track and clip menus (nullptr: don't). Not owned; must outlive the lane. */
+    void setStemMenuActions(const StemMenuActions* actions) noexcept { stemActions = actions; }
 
     void paint(juce::Graphics&) override;
     void mouseMove(const juce::MouseEvent&) override;
@@ -186,6 +189,7 @@ private:
     juce::Uuid hoverClipId;            ///< clip under the pointer: its fade handles are shown
 
     std::unique_ptr<juce::AlertWindow> renameWindow;
+    const StemMenuActions* stemActions = nullptr;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ClipLane)
 };

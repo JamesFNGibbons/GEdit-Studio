@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -42,6 +42,7 @@
 #include "UI/Export/ExportDialog.h"
 #include "UI/LookAndFeel.h"
 #include "UI/Mixer/MixerView.h"
+#include "UI/Mixer/TrackMixControls.h"
 #include "UI/Overview/OverviewHeader.h"
 #include "UI/Overview/OverviewStrip.h"
 #include "UI/Sections/SectionHost.h"
@@ -51,6 +52,9 @@
 #include "UI/StatusBar.h"
 #include "UI/Stems/StemsPanel.h"
 #include "UI/Stems/StemsSetupWizard.h"
+
+#include <optional>
+#include <vector>
 
 namespace gedit::app
 {
@@ -195,6 +199,16 @@ private:
     void importStems(const juce::Uuid& trackId, std::vector<std::pair<juce::String, juce::File>> stemFiles);
     /** The Stems panel asked for a separation of the track it shows. */
     void separateStems(const ui::StemSeparationRequest& request);
+    /** Separate `trackId`'s audio (its first clip's file) into `stems` with `quality`, then put the stems
+        below it (importStems). The one path behind the Stems panel's Separate and the arrangement's
+        right-click "Separate Stems". Does nothing while a separation runs; if `quality`'s models
+        aren't installed, shows the track in the Stems section with the setup wizard instead and
+        returns false. Progress shows in the Stems panel and the status bar. */
+    bool separateTrack(const juce::Uuid& trackId, ai::StemQuality quality, std::vector<ai::Stem> stems);
+    /** Stop the running separation, or the adding of its stems. */
+    void cancelStemSeparation();
+    /** Fill stemMenuActions (the arrangement's right-click "Separate Stems"). */
+    void setUpStemMenuActions();
     /** Show the selected track (or the first) in the Stems panel. */
     void updateStemsPanel();
     /** Show the stems setup wizard over the Stems panel, on `step` unless a model install is running
@@ -261,6 +275,9 @@ private:
     juce::ApplicationCommandManager commandManager;
     juce::TooltipWindow tooltipWindow{nullptr, 600};
 
+    /** What the arrangement's right-click menus call for "Separate Stems". Declared before the
+        arrangement, which keeps a pointer to it, so it outlives it. */
+    ui::StemMenuActions stemMenuActions;
     ui::ControlBar controlBar{edit, editorState, engine};
     ui::BrowserPanel browser{engine, settings, thumbnails};
     ui::ArrangementView arrangement{edit, editorState, engine, thumbnails};
@@ -335,6 +352,14 @@ private:
     juce::Uuid stemTrack;
     /** The model download running for the stems wizard (0: none). */
     core::JobQueue::JobId modelInstallJob = 0;
+    /** A right-click separation waiting for the setup wizard to install its models: it starts when the
+        wizard finishes (with the quality picked there), and is dropped if the wizard is dismissed. */
+    struct PendingSeparation
+    {
+        juce::Uuid trackId;
+        std::vector<ai::Stem> stems;
+    };
+    std::optional<PendingSeparation> pendingSeparation;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MainComponent)
 };

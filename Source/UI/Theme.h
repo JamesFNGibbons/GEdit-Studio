@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -105,6 +105,10 @@ constexpr float overviewColourContrast = 2.5f;
 // Metrics.
 constexpr int controlBarHeight = 34;
 constexpr int statusBarHeight = 22;
+// A background task's progress in the status bar (e.g. a stem separation): its label, then a bar.
+constexpr int statusProgressLabelWidth = 260;
+constexpr int statusProgressBarWidth = 120;
+constexpr int statusProgressBarHeight = 6;
 constexpr int panelHeaderHeight = 22;
 constexpr int rulerHeight = 22;
 constexpr int clipTitleHeight = 15;

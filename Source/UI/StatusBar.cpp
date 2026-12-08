@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -22,6 +22,8 @@
 
 #include "StatusBar.h"
 #include "Theme.h"
+
+#include <cmath>
 
 namespace gedit::ui
 {
@@ -49,6 +51,25 @@ void StatusBar::setMessage(const juce::String& text)
     message = text;
     messageExpiryMs = juce::Time::getMillisecondCounterHiRes() + messageDurationMs;
     startTimer(100);
+    repaint();
+}
+
+void StatusBar::setProgress(const juce::String& label, float newProgress)
+{
+    const auto p = newProgress < 0.0f ? -1.0f : juce::jlimit(0.0f, 1.0f, newProgress);
+    if (label == progressLabel && std::abs(p - progress) < 0.001f)
+        return;
+    progressLabel = label.isNotEmpty() ? label : juce::String("Working...");
+    progress = p;
+    repaint();
+}
+
+void StatusBar::clearProgress()
+{
+    if (progressLabel.isEmpty())
+        return;
+    progressLabel.clear();
+    progress = -1.0f;
     repaint();
 }
 
@@ -110,6 +131,30 @@ void StatusBar::paint(juce::Graphics& g)
         g.setColour(theme::textDim);
         g.drawText(hints, area.removeFromRight(hintWidth), juce::Justification::centredRight, true);
         area.removeFromRight(16);
+    }
+
+    // A running task's progress, left of the hints: its label, then a bar (a full dim bar with no
+    // estimate). It stays until cleared, whatever the mouse is over.
+    if (progressLabel.isNotEmpty())
+    {
+        auto bar = area.removeFromRight(theme::statusProgressBarWidth)
+                       .withSizeKeepingCentre(theme::statusProgressBarWidth, theme::statusProgressBarHeight)
+                       .toFloat();
+        area.removeFromRight(8);
+        const auto labelWidth = juce::jmin(theme::statusProgressLabelWidth,
+                                           juce::GlyphArrangement::getStringWidthInt(font, progressLabel) + 4);
+        g.setColour(theme::text);
+        g.drawText(progressLabel, area.removeFromRight(labelWidth), juce::Justification::centredRight, true);
+        area.removeFromRight(16);
+
+        const auto radius = bar.getHeight() * 0.5f;
+        g.setColour(theme::control);
+        g.fillRoundedRectangle(bar, radius);
+        g.setColour(progress < 0.0f ? theme::accent.withAlpha(0.45f) : theme::accent);
+        if (progress < 0.0f)
+            g.fillRoundedRectangle(bar, radius);
+        else if (progress > 0.0f)
+            g.fillRoundedRectangle(bar.withWidth(juce::jmax(bar.getHeight(), bar.getWidth() * progress)), radius);
     }
 
     // Temporary message wins over hover help.

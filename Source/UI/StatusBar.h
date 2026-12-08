@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -31,7 +31,8 @@ namespace gedit::ui
 
     Left: the tooltip of whatever is under the mouse (any component that is, or sits inside, a
     juce::TooltipClient with a non-empty tooltip), or a temporary message set with setMessage().
-    Right: a short list of keyboard hints.
+    Right: a short list of keyboard hints, and to their left the progress of a background task
+    (e.g. "Separating Song.wav" and a bar) while one runs, so it is visible from every section.
 
     Preferred height: theme::statusBarHeight. */
 class StatusBar : public juce::Component, private juce::Timer
@@ -42,6 +43,12 @@ public:
 
     /** Show a temporary message (e.g. "Split clip") for ~3 s, then go back to hover help. */
     void setMessage(const juce::String&);
+
+    /** Show a background task's progress until clearProgress(): `label` and a bar filled to
+        `progress` (0..1, or below 0 for "working, no estimate"). Call again to update it. */
+    void setProgress(const juce::String& label, float progress);
+    void clearProgress();
+    bool isShowingProgress() const noexcept { return progressLabel.isNotEmpty(); }
 
     /** Replace the keyboard hints shown on the right. */
     void setHintText(const juce::String&);
@@ -68,6 +75,8 @@ private:
 
     GlobalMouseWatcher watcher{*this};
     juce::String hoverText, message, hints;
+    juce::String progressLabel; ///< empty: no task running
+    float progress = -1.0f;
     double messageExpiryMs = 0.0;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(StatusBar)

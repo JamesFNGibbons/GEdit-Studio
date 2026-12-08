@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -129,9 +129,82 @@ enum TrackMenuIds
     menuRename = 1,
     menuInsertTrack,
     menuDeleteTrack,
+    menuStemsFirst = 50, // to menuStemsFirst + 3 (addStemMenuItems)
     menuColourBase = 100
 };
+
+enum StemMenuOffsets
+{
+    stemsPanelChoice = 0,
+    stemsVocalsInstrumental,
+    stemsAllSix,
+    stemsCancel
+};
 } // namespace
+
+void addStemMenuItems(juce::PopupMenu& menu, const StemMenuActions& actions, const model::Track& track, int firstId)
+{
+    if (!actions.separate)
+        return;
+
+    if (track.clips.empty())
+    {
+        menu.addItem(firstId + stemsPanelChoice, "Separate Stems (the track has no audio)", false);
+        return;
+    }
+
+    if (const auto reason = actions.getBlockedReason ? actions.getBlockedReason() : juce::String(); reason.isNotEmpty())
+    {
+        menu.addItem(firstId + stemsPanelChoice, "Separate Stems (" + reason + ")", false);
+        if (actions.cancel)
+            menu.addItem(firstId + stemsCancel, "Cancel Stem Separation");
+        return;
+    }
+
+    const auto panelStems = actions.describePanelStems ? actions.describePanelStems() : juce::String();
+    const auto quality = actions.describePanelQuality ? actions.describePanelQuality() : juce::String();
+
+    juce::PopupMenu sub;
+    // The stems go on new tracks below this one, with the quality set in the Stems panel.
+    sub.addSectionHeader(quality.isNotEmpty() ? "New tracks below, " + quality + " quality"
+                                              : juce::String("New tracks below"));
+    if (panelStems.isNotEmpty())
+        sub.addItem(firstId + stemsPanelChoice, "Stems Panel Choice: " + panelStems);
+    else
+        sub.addItem(firstId + stemsPanelChoice, "Stems Panel Choice (no stems ticked there)", false);
+    sub.addItem(firstId + stemsVocalsInstrumental, "Vocals + Instrumental");
+    sub.addItem(firstId + stemsAllSix, "All 6 Stems: Vocals, Drums, Bass, Other, Guitar, Piano");
+    menu.addSubMenu("Separate Stems" + juce::String::fromUTF8("\xe2\x80\xa6"), sub);
+}
+
+bool handleStemMenuResult(const StemMenuActions& actions, const juce::Uuid& trackId, int result, int firstId)
+{
+    if (result < firstId || result > firstId + stemsCancel)
+        return false;
+
+    switch (result - firstId)
+    {
+        case stemsPanelChoice:
+            if (actions.separate)
+                actions.separate(trackId, {});
+            break;
+        case stemsVocalsInstrumental:
+            if (actions.separate)
+                actions.separate(trackId, {ai::Stem::vocals, ai::Stem::instrumental});
+            break;
+        case stemsAllSix:
+            if (actions.separate)
+                actions.separate(trackId, {ai::Stem::vocals, ai::Stem::drums, ai::Stem::bass, ai::Stem::other,
+                                           ai::Stem::guitar, ai::Stem::piano});
+            break;
+        case stemsCancel:
+            if (actions.cancel)
+                actions.cancel();
+            break;
+        default: break;
+    }
+    return true;
+}
 
 bool deleteSelectedTracks(model::Edit& edit, model::EditorState& editorState)
 {
@@ -152,7 +225,7 @@ bool deleteSelectedTracks(model::Edit& edit, model::EditorState& editorState)
 }
 
 void showTrackMenu(model::Edit& edit, model::EditorState& editorState, const juce::Uuid& trackId,
-                   juce::Component& target, std::function<void()> onRename)
+                   juce::Component& target, std::function<void()> onRename, const StemMenuActions* stems)
 {
     const auto* track = edit.findTrack(trackId);
     if (track == nullptr)
@@ -172,14 +245,22 @@ void showTrackMenu(model::Edit& edit, model::EditorState& editorState, const juc
     juce::PopupMenu m;
     m.addItem(menuRename, "Rename");
     m.addSubMenu("Colour", colours);
+    if (stems != nullptr)
+    {
+        m.addSeparator();
+        addStemMenuItems(m, *stems, *track, menuStemsFirst);
+    }
     m.addSeparator();
     m.addItem(menuInsertTrack, "Insert Audio Track");
     m.addItem(menuDeleteTrack, numSelected > 1 ? "Delete Tracks" : "Delete Track");
 
     m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&target).withMousePosition(),
-                    [&edit, &editorState, trackId, rename = std::move(onRename)](int result)
+                    [&edit, &editorState, trackId, rename = std::move(onRename),
+                     stemActions = stems != nullptr ? *stems : StemMenuActions{}](int result)
                     {
                         if (result == 0 || edit.findTrack(trackId) == nullptr)
+                            return;
+                        if (handleStemMenuResult(stemActions, trackId, result, menuStemsFirst))
                             return;
                         if (result >= menuColourBase)
                         {

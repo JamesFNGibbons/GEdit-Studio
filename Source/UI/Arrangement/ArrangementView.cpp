@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -299,6 +299,7 @@ void ArrangementView::updateTracks()
             }
 
             auto header = std::make_unique<TrackHeader>(edit, editorState);
+            header->setStemMenuActions(stemActions);
             const auto id = t.id;
             header->onReorderDrag = [this, id](int y) { reorderDrag(id, y); };
             header->onReorderEnd = [this, id](bool commit) { reorderEnd(id, commit); };
@@ -593,6 +594,14 @@ void ArrangementView::reorderEnd(const juce::Uuid& trackId, bool commit)
     reorderIndex.reset();
     if (commit && target && edit.indexOfTrack(trackId) != target)
         edit.moveTrack(trackId, *target);
+}
+
+void ArrangementView::setStemMenuActions(const StemMenuActions* actions)
+{
+    stemActions = actions;
+    lane.setStemMenuActions(actions);
+    for (auto& header : headers)
+        header->setStemMenuActions(actions);
 }
 
 void ArrangementView::showDropAreaMenu()
