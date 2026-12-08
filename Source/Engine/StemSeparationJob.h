@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -111,9 +111,12 @@ public:
     static StemSeparationResult separate(const StemSeparationRequest& request, const StemSeparationOptions& options,
                                          core::JobContext& context);
 
-    /** The default separator: the catalogue's first model for `quality`, read from the default
-        io::ModelStore, on CoreML with a CPU fallback. Fails if the model isn't installed. Worker
-        thread. */
+    /** The default separator for `quality`, from the default io::ModelStore, each model with the
+        catalogue's options (ai::ModelCatalogue::getInferenceOptions(): the RoFormers on the CPU).
+        Fails, naming the model, if any model `quality` needs isn't installed. Fast loads its one
+        model now; ultra returns an ai::StemPipeline of factory members, so each model is loaded
+        only for its own passes and one is in memory at a time. core::MemoryGuard is checked before
+        each model is read. Worker thread. */
     static juce::Result makeCatalogueSeparator(ai::StemQuality quality, std::unique_ptr<ai::Separator>& separator);
 
     /** "GEdit Studio Stems" next to the settings file. Any thread. */

@@ -37,8 +37,8 @@
 #include <thread>
 
 #if JUCE_MAC
-    #include <sys/sysctl.h>
-    #include <sys/types.h>
+#include <sys/sysctl.h>
+#include <sys/types.h>
 #endif
 
 namespace gedit::ai

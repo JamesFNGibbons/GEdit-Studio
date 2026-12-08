@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -25,6 +25,7 @@
 #include "AI/Separation/MdxSeparator.h"
 #include "AI/Separation/ModelCatalogue.h"
 #include "AI/Separation/StemPipeline.h"
+#include "Core/MemoryGuard.h"
 #include "DSP/Resampling/SincResampler.h"
 #include "IO/AppSettings.h"
 #include "IO/AudioFormats.h"
@@ -45,41 +46,78 @@ namespace gedit::engine
 
 namespace
 {
-/** Loads one catalogue model from `store` as a separator. */
+juce::Result notInstalled(const ai::ModelInfo& model)
+{
+    return juce::Result::fail("The " + model.displayName + " model isn't installed yet.");
+}
+
+/** Loads one catalogue model from `store` as a separator, with the catalogue's options for it
+    (ai::ModelCatalogue::getInferenceOptions()). Checks core::MemoryGuard first, so a large model
+    isn't read into memory the computer doesn't have. */
 juce::Result loadCatalogueModel(const ai::ModelInfo& model, const io::ModelStore& store,
                                 std::unique_ptr<ai::Separator>& separator)
 {
+    separator.reset();
     if (!ai::ModelCatalogue::isInstalled(model, store))
-        return juce::Result::fail("The " + model.displayName + " model isn't installed yet.");
+        return notInstalled(model);
+    if (const auto memory = core::MemoryGuard::check(); memory.failed())
+        return memory;
 
     auto error = juce::Result::ok();
-    separator = ai::ModelCatalogue::createSeparator(model, store, {}, &error);
+    separator = ai::ModelCatalogue::createSeparator(model, store, std::nullopt, &error);
     if (separator == nullptr)
         return error.failed() ? error : juce::Result::fail("The " + model.displayName + " model couldn't be loaded.");
     return juce::Result::ok();
+}
+
+/** "CPU" or "CoreML": where the catalogue's options for `modelId` run it, for logs before it is
+    loaded. */
+juce::String describeProvider(const juce::String& modelId)
+{
+    return ai::ModelCatalogue::getInferenceOptions(modelId).preferredProvider == ai::ExecutionProvider::cpu ? "CPU"
+                                                                                                            : "CoreML";
 }
 } // namespace
 
 juce::Result StemSeparationJob::makeCatalogueSeparator(ai::StemQuality quality,
                                                        std::unique_ptr<ai::Separator>& separator)
 {
+    separator.reset();
+
     const auto pipeline = ai::ModelCatalogue::getPipelineFor(quality);
     if (pipeline.empty())
         return juce::Result::fail("No separation model is available for this quality.");
 
+    // Every model must be installed before any is loaded.
     const io::ModelStore store;
+    for (const auto& spec : pipeline)
+        if (!ai::ModelCatalogue::isInstalled(spec.model, store))
+            return notInstalled(spec.model);
+
     if (quality == ai::StemQuality::fast)
         return loadCatalogueModel(pipeline.front().model, store, separator);
 
-    // Ultra: every catalogue member, with its TTA and weights, in an ai::StemPipeline.
+    // Ultra: every catalogue member, with its TTA and weights, in an ai::StemPipeline. Each member is
+    // a factory, so its model is loaded just before its passes and released before the next one is
+    // loaded: one large model in memory at a time.
     std::vector<ai::StemPipeline::Member> members;
     for (const auto& spec : pipeline)
     {
         ai::StemPipeline::Member member;
-        if (const auto loaded = loadCatalogueModel(spec.model, store, member.separator); loaded.failed())
-            return loaded;
+        if (const auto described = ai::ModelCatalogue::describeModel(spec.model, member.sampleRate, member.stems);
+            described.failed())
+            return described;
+        member.modelId = spec.model.id;
+        member.providerDescription = describeProvider(spec.model.id);
         member.testTimeAugmentation = spec.testTimeAugmentation;
         member.weights = spec.weights;
+        member.factory = [model = spec.model](juce::Result& error) -> std::unique_ptr<ai::Separator>
+        {
+            const io::ModelStore modelStore;
+            std::unique_ptr<ai::Separator> made;
+            error = loadCatalogueModel(model, modelStore, made);
+            return made;
+        };
         members.push_back(std::move(member));
     }
     separator = std::make_unique<ai::StemPipeline>(std::move(members));

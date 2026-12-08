@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -29,6 +29,7 @@
 #include <juce_core/juce_core.h>
 
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -53,20 +54,44 @@ namespace gedit::ai
     beyond the mix and those, only the current member's window is held. Cancel is
     passed to every member and checked between passes; progress is split evenly across the passes.
 
+    A member is either a live separator or a factory with the model id, rate and stems it will
+    have. A factory member is created just before its passes and destroyed before the next member
+    is created, so a pipeline of large models holds only one of them at a time.
+
     All members must run at the same sample rate, on a two-channel mix. Worker thread, one separate()
     at a time. */
 class StemPipeline final : public Separator
 {
 public:
-    /** One model in the pipeline. */
+    /** Creates a member's separator when its turn comes; returns nullptr and sets the Result on
+        failure. Worker thread. */
+    using Factory = std::function<std::unique_ptr<Separator>(juce::Result& error)>;
+
+    /** One model in the pipeline: a live `separator`, or (when that is null) a `factory` and what
+        the separator it makes will be (`modelId`, `sampleRate`, `stems`, `providerDescription`). */
     struct Member
     {
         std::unique_ptr<Separator> separator;
         bool testTimeAugmentation = false;
         std::vector<std::pair<Stem, float>> weights; // per-stem ensemble weight; unlisted stems weigh 1
 
+        Factory factory;                  // used when `separator` is null
+        juce::String modelId;             // the factory's separator's getModelId()
+        double sampleRate = 44100.0;      // ... its getSampleRate(), checked when it is created
+        std::vector<Stem> stems;          // ... its getStems(), checked when it is created
+        juce::String providerDescription; // ... where it will run, for logs
+
         /** The weight of this member's `stem` (1 unless listed in `weights`). */
         float getWeight(Stem stem) const;
+
+        /** Neither a separator nor a factory. */
+        bool isEmpty() const { return separator == nullptr && !factory; }
+
+        /** The separator's values, or the declared ones for a factory member. */
+        juce::String getModelId() const;
+        double getSampleRate() const;
+        std::vector<Stem> getStems() const;
+        juce::String getProviderDescription() const;
     };
 
     /** `outputs` are the stems separate() writes, in order; empty means every stem a member produces,
@@ -93,7 +118,7 @@ public:
     int getNumPasses() const;
 
 private:
-    /** Fails if there are no members, a member slot is empty or the members' rates differ. */
+    /** Fails if there are no members, a member is empty or the members' rates differ. */
     juce::Result checkMembers() const;
 
     /** True if some member produces `stem` with a positive weight. */

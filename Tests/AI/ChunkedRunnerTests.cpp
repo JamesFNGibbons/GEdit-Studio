@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -24,12 +24,15 @@
 
 #include "AI/InferenceSession.h"
 #include "Core/Jobs/Job.h"
+#include "Core/MemoryGuard.h"
 #include "DSP/Spectral/Istft.h"
 #include "DSP/Spectral/Stft.h"
 
 #include "Detail/TestModels.h"
 
 #include <cmath>
+#include <cstdint>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -272,6 +275,38 @@ public:
 
             ChunkedRunner invalid(ChunkSettings{});
             expect(invalid.run(makeNoise(10, 7), splitModel, stems, context).failed());
+        }
+
+        beginTest("Running short of memory stops the run cleanly, before the next chunk, with the guard's message");
+        {
+            constexpr std::int64_t gigabyte = std::int64_t{1024} * 1024 * 1024;
+            int probes = 0;
+            const core::MemoryGuard::ScopedOverride lowAfterTwo(
+                [&probes]
+                {
+                    ++probes;
+                    return std::optional<std::int64_t>(probes <= 2 ? 8 * gigabyte : gigabyte / 2);
+                });
+
+            ChunkSettings settings;
+            settings.chunkLength = 1000;
+            ChunkedRunner runner(settings);
+            core::JobContext context;
+            int calls = 0;
+            const auto model = [&calls](const juce::AudioBuffer<float>& in, std::vector<juce::AudioBuffer<float>>& out)
+            {
+                ++calls;
+                out[0].makeCopyOf(in, true);
+                return juce::Result::ok();
+            };
+
+            std::vector<juce::AudioBuffer<float>> stems;
+            const auto result = runner.run(makeNoise(50000, 8), model, stems, context);
+            expect(result.failed());
+            expect(!core::Job::isCancelledResult(result));
+            expectEquals(result.getErrorMessage(), core::MemoryGuard::getLowMemoryMessage());
+            expectEquals(calls, 2);
+            expectEquals(probes, 3);
         }
 
         beginTest("Input shorter than one chunk (and empty input) works");

@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -144,10 +144,38 @@ std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const ju
     return std::nullopt;
 }
 
+InferenceOptions ModelCatalogue::getInferenceOptions(const juce::String& modelId)
+{
+    if (getRoFormerParameters(modelId).has_value())
+        return InferenceOptions::forLargeCpuModel();
+    return {};
+}
+
+juce::Result ModelCatalogue::describeModel(const ModelInfo& model, double& sampleRate, std::vector<Stem>& stems)
+{
+    stems.clear();
+    // Both separators run at 44.1 kHz (MdxSeparator / RoFormerSeparator::getSampleRate()).
+    sampleRate = 44100.0;
+
+    if (const auto mdx = getMdxParameters(model.id))
+    {
+        const auto other = mdx->primaryStem == Stem::vocals ? Stem::instrumental : Stem::vocals;
+        stems = {mdx->primaryStem, other};
+        return juce::Result::ok();
+    }
+
+    if (const auto roformer = getRoFormerParameters(model.id))
+        return roformer->getStems(stems);
+
+    return juce::Result::fail("The " + model.displayName + " model can't be run yet.");
+}
+
 std::unique_ptr<Separator> ModelCatalogue::createSeparator(const ModelInfo& model, const juce::MemoryBlock& bytes,
-                                                           const InferenceOptions& options, juce::Result* error)
+                                                           const std::optional<InferenceOptions>& requestedOptions,
+                                                           juce::Result* error)
 {
     setError(error, juce::Result::ok());
+    const auto options = requestedOptions.value_or(getInferenceOptions(model.id));
 
     if (const auto mdx = getMdxParameters(model.id))
     {
@@ -176,7 +204,8 @@ std::unique_ptr<Separator> ModelCatalogue::createSeparator(const ModelInfo& mode
 }
 
 std::unique_ptr<Separator> ModelCatalogue::createSeparator(const ModelInfo& model, const io::ModelStore& store,
-                                                           const InferenceOptions& options, juce::Result* error)
+                                                           const std::optional<InferenceOptions>& options,
+                                                           juce::Result* error)
 {
     juce::MemoryBlock bytes;
     if (const auto read = store.read(model.fileName, bytes); read.failed())

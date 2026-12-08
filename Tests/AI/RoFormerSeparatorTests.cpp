@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -29,6 +29,8 @@
 #include "Detail/TestModels.h"
 
 #include <cmath>
+#include <initializer_list>
+#include <vector>
 
 namespace gedit::ai
 {
@@ -364,6 +366,52 @@ public:
             expect(ModelCatalogue::createSeparator(ModelCatalogue::getSixStemModel(), makeAffineModel(), cpu, &error) ==
                    nullptr);
             expect(error.failed());
+        }
+
+        beginTest("The catalogue runs the RoFormers on the CPU (large-model options) and Kim_Vocal_2 on Core ML");
+        {
+            for (const auto& model : {ModelCatalogue::getSixStemModel(), ModelCatalogue::getBsRoFormerAnvuew(),
+                                      ModelCatalogue::getMelBandRoFormerKim()})
+            {
+                const auto options = ModelCatalogue::getInferenceOptions(model.id);
+                expect(options.preferredProvider == ExecutionProvider::cpu, model.id);
+                expect(!options.useCpuMemoryArena, model.id);
+                expect(options.useDeviceAllocatorForInitializers, model.id);
+                expectEquals(options.interOpThreads, 1);
+                expect(options.cpuThreads >= 1 && options.cpuThreads <= 6, model.id);
+            }
+
+            const auto kim = ModelCatalogue::getInferenceOptions(ModelCatalogue::getKimVocal2().id);
+            expect(kim.preferredProvider == defaultExecutionProvider);
+#if JUCE_MAC
+            expect(kim.preferredProvider == ExecutionProvider::coreml);
+#endif
+            expect(kim.useCpuMemoryArena);
+            expect(!kim.useDeviceAllocatorForInitializers);
+
+            const auto threads = getRecommendedCpuThreads();
+            expect(threads >= 1 && threads <= 6);
+        }
+
+        beginTest("The catalogue describes a model's rate and stems without loading it");
+        {
+            double rate = 0.0;
+            std::vector<Stem> stems;
+            expect(ModelCatalogue::describeModel(ModelCatalogue::getSixStemModel(), rate, stems).wasOk());
+            expectWithinAbsoluteError(rate, 44100.0, 1.0e-9);
+            expect(stems ==
+                   std::vector<Stem>{Stem::bass, Stem::drums, Stem::other, Stem::vocals, Stem::guitar, Stem::piano});
+
+            expect(ModelCatalogue::describeModel(ModelCatalogue::getMelBandRoFormerKim(), rate, stems).wasOk());
+            expect(stems == std::vector<Stem>{Stem::vocals, Stem::instrumental});
+
+            expect(ModelCatalogue::describeModel(ModelCatalogue::getKimVocal2(), rate, stems).wasOk());
+            expect(stems == std::vector<Stem>{Stem::vocals, Stem::instrumental});
+
+            ModelInfo unknown;
+            unknown.id = "nobody";
+            unknown.displayName = "Nobody";
+            expect(ModelCatalogue::describeModel(unknown, rate, stems).failed());
         }
     }
 };
