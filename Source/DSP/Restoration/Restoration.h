@@ -171,7 +171,7 @@ public:
     int getLatencySamples() const noexcept; // 0 if process() compensates internally (preferred)
 
     /** Also produce what was REMOVED (the "difference" listen in RX) when set: the output becomes
-        input * outputGain - restored, which is exactly input - restored when the output gain is
+        (input - restored) * outputGain, which is exactly input - restored when the output gain is
         unity. */
     void setOutputDifference(bool);
 
