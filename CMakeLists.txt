@@ -3,7 +3,7 @@
 #
 # Author:   James Gibbons
 # Created:  2026-12-07
-# Modified: 2026-12-07
+# Modified: 2026-12-08
 #
 # This program is free software: you can redistribute it and/or modify it under the terms of the
 # GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -122,6 +122,10 @@ if(GEDIT_BUILD_TESTS)
     file(GLOB GEDIT_TESTED_UI_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Sections/*.cpp)
     target_sources(GEditTests PRIVATE ${GEDIT_TESTED_UI_SOURCES})
     target_sources(GEditTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Settings/SettingsPageList.cpp)
+    file(GLOB GEDIT_TESTED_DEVICE_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Devices/*.cpp)
+    target_sources(GEditTests PRIVATE ${GEDIT_TESTED_DEVICE_SOURCES}
+                                      ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Master/LoudnessWidgets.cpp
+                                      ${CMAKE_CURRENT_SOURCE_DIR}/Source/UI/Widgets/ToggleTextButton.cpp)
 
     target_link_libraries(GEditTests
         PRIVATE
