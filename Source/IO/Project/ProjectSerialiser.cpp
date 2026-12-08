@@ -23,6 +23,7 @@
 #include "IO/Project/ProjectSerialiser.h"
 
 #include "IO/AtomicFileWriter.h"
+#include "Model/WarpMarkers.h"
 
 #include <algorithm>
 #include <cmath>
@@ -489,9 +490,8 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
                 for (const auto& m : *markers)
                     if (const auto seconds = number(m, "sourceSeconds"), beat = number(m, "beat"); seconds && beat)
                         clip.warpMarkers.push_back({*seconds, *beat});
-            std::sort(clip.warpMarkers.begin(), clip.warpMarkers.end(),
-                      [](const model::WarpMarker& a, const model::WarpMarker& b)
-                      { return a.sourceSeconds < b.sourceSeconds; });
+            // Sorted, and any marker that would make the beat line run backwards dropped.
+            clip.warpMarkers = model::WarpMarkers::sanitised(std::move(clip.warpMarkers));
             clip.transposeSemitones =
                 juce::jlimit(-model::Clip::maxTransposeSemitones, model::Clip::maxTransposeSemitones,
                              static_cast<int>(std::lround(number(c, "transposeSemitones").value_or(0.0))));

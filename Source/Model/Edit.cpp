@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 
 namespace gedit::model
@@ -1676,25 +1677,145 @@ void Edit::setClipWarp(const juce::Uuid& id, bool warp)
 void Edit::setClipWarpMarkers(const juce::Uuid& id, std::vector<WarpMarker> markers)
 {
     // Sorted, and only anchors that move forward in both source time and beats.
-    std::sort(markers.begin(), markers.end(),
-              [](const WarpMarker& a, const WarpMarker& b) { return a.sourceSeconds < b.sourceSeconds; });
-    std::vector<WarpMarker> valid;
-    for (const auto& m : markers)
-        if (valid.empty() || (m.sourceSeconds > valid.back().sourceSeconds + eps && m.beat > valid.back().beat + eps))
-            valid.push_back(m);
+    const auto valid = WarpMarkers::sanitised(std::move(markers));
+    changeWarpMarkers(id, "Warp Markers", [&](Clip& c, const ClipTiming&) { c.warpMarkers = valid; });
+}
 
-    modify("Warp Markers",
+void Edit::changeWarpMarkers(const juce::Uuid& id, const juce::String& actionName,
+                             const std::function<void(Clip&, const ClipTiming&)>& change)
+{
+    modify(actionName,
            [&](State& s)
            {
                int trackIndex = -1;
                auto* c = findClipIn(s, id, &trackIndex);
                if (c == nullptr)
                    return;
-               c->warpMarkers = valid;
+               const ClipTiming timing(s.grid);
+               change(*c, timing);
+               if (!WarpMarkers::isValid(c->warpMarkers)) // e.g. markers from an older project
+                   c->warpMarkers = WarpMarkers::sanitised(c->warpMarkers);
                auto& clips = s.tracks[static_cast<size_t>(trackIndex)].clips;
                sortClips(clips);
-               trimOverlaps(clips, ClipTiming(s.grid));
+               trimOverlaps(clips, timing);
            });
+}
+
+// --- warp markers -----------------------------------------------------------------------------
+std::optional<int> Edit::addWarpMarker(const juce::Uuid& id, double sourceSeconds)
+{
+    const auto* clip = findClip(id);
+    if (clip == nullptr || !ClipTiming::isWarped(*clip) || !std::isfinite(sourceSeconds) || sourceSeconds < 0.0)
+        return std::nullopt;
+
+    std::optional<int> added;
+    changeWarpMarkers(id, "Add Warp Marker",
+                      [&](Clip& c, const ClipTiming& timing)
+                      {
+                          auto markers = c.warpMarkers;
+                          const auto marker = WarpMarkers::markerAt(c, timing, sourceSeconds);
+                          WarpMarkers::addEdgeAnchors(c, timing, markers);
+                          if (const auto index = WarpMarkers::insert(markers, marker))
+                          {
+                              c.warpMarkers = std::move(markers);
+                              added = static_cast<int>(*index);
+                          }
+                      });
+    return added;
+}
+
+void Edit::moveWarpMarkerToBeat(const juce::Uuid& id, int index, double timelineBeat)
+{
+    if (index < 0 || !std::isfinite(timelineBeat))
+        return;
+    const auto i = static_cast<size_t>(index);
+    changeWarpMarkers(id, "Move Warp Marker",
+                      [&](Clip& c, const ClipTiming& timing)
+                      {
+                          if (i >= c.warpMarkers.size())
+                              return;
+                          if (const auto beat = WarpMarkers::beatForTimelinePosition(c, timing, i, timelineBeat))
+                              c.warpMarkers[i].beat = *beat;
+                      });
+}
+
+void Edit::moveWarpMarkerSource(const juce::Uuid& id, int index, double sourceSeconds)
+{
+    if (index < 0 || !std::isfinite(sourceSeconds))
+        return;
+    const auto i = static_cast<size_t>(index);
+    changeWarpMarkers(id, "Move Warp Marker",
+                      [&](Clip& c, const ClipTiming&)
+                      {
+                          if (i < c.warpMarkers.size())
+                              c.warpMarkers[i].sourceSeconds =
+                                  WarpMarkers::sourceLimits(c.warpMarkers, i).clamp(sourceSeconds);
+                      });
+}
+
+void Edit::removeWarpMarker(const juce::Uuid& id, int index)
+{
+    if (index < 0)
+        return;
+    const auto i = static_cast<size_t>(index);
+    changeWarpMarkers(id, "Delete Warp Marker",
+                      [&](Clip& c, const ClipTiming&)
+                      {
+                          if (i < c.warpMarkers.size())
+                              c.warpMarkers.erase(c.warpMarkers.begin() + static_cast<std::ptrdiff_t>(i));
+                      });
+}
+
+void Edit::clearWarpMarkers(const juce::Uuid& id)
+{
+    changeWarpMarkers(id, "Clear Warp Markers", [](Clip& c, const ClipTiming&) { c.warpMarkers.clear(); });
+}
+
+int Edit::autoWarpClip(const juce::Uuid& id, const std::vector<double>& beatTimes, int beatsPerMarker)
+{
+    const auto* clip = findClip(id);
+    const auto* source = clip != nullptr ? findSourceOfClip(*clip) : nullptr;
+    if (source == nullptr || source->bpm <= 0.0)
+        return 0;
+
+    int placed = 0;
+    changeWarpMarkers(id, "Auto-Warp",
+                      [&](Clip& c, const ClipTiming& timing)
+                      {
+                          c.warp = true;
+                          c.sourceBpm = source->bpm;
+
+                          // The beat nearest bar 1 keeps (to the nearest whole beat) the beat it has now, so
+                          // the clip barely moves.
+                          WarpMarkers::AutoWarpOptions options;
+                          options.beatsPerMarker = beatsPerMarker;
+                          options.downbeatSeconds = source->firstBeatSeconds;
+                          options.secondsPerBeat = 60.0 / source->bpm;
+                          const auto probe = WarpMarkers::markersFromBeats(beatTimes, options, 0.0);
+                          if (probe.size() < 2)
+                              return;
+                          const auto reference = std::find_if(probe.begin(), probe.end(), [](const WarpMarker& m)
+                                                              { return std::abs(m.beat) < 0.5; });
+                          const auto referenceSeconds =
+                              reference != probe.end() ? reference->sourceSeconds : probe.front().sourceSeconds;
+                          const auto base = std::round(timing.sourceSecondsToWarpBeat(c, referenceSeconds));
+
+                          auto markers = probe;
+                          for (auto& m : markers)
+                              m.beat += base;
+                          WarpMarkers::addEdgeAnchors(c, timing, markers);
+                          c.warpMarkers = WarpMarkers::sanitised(std::move(markers));
+
+                          // Every marker is a whole number of beats from the reference: put it on a timeline
+                          // beat and they all land on the grid.
+                          const auto at = timing.sourceSecondsToBeat(c, referenceSeconds);
+                          auto shift = std::round(at) - at;
+                          if (c.timelineStartBeats + shift < 0.0)
+                              shift += 1.0;
+                          c.timelineStartBeats = juce::jmax(0.0, c.timelineStartBeats + shift);
+                          placed = static_cast<int>(c.warpMarkers.size());
+                      });
+    return placed;
 }
 
 void Edit::setClipTranspose(const juce::Uuid& id, int semitones)
