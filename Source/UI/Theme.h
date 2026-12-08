@@ -74,6 +74,22 @@ constexpr float fadeHandleSize = 7.0f;   // the square handle's side, px
 constexpr float fadeHandleGrabPx = 6.0f; // how near the pointer must be to grab a handle
 constexpr float fadeCurveThickness = 1.2f;
 
+// Warp markers (issue #34): small yellow handles on the sample editor's waveform top edge, as in
+// Ableton, with a faint line down through the audio; the detected transients and beats are drawn
+// fainter still as guides for placing them. On arrangement clips they are tiny ticks.
+inline const juce::Colour warpMarker{0xfff2d35e};
+inline const juce::Colour warpMarkerActive{0xffffe896}; // hovered or being dragged
+inline const juce::Colour warpMarkerLine{0x66f2d35e};
+inline const juce::Colour warpTransient{0x26ffffff};
+inline const juce::Colour warpBeatGuide{0x55f2d35e};
+inline const juce::Colour warpClipTick{0x99f2d35e};
+constexpr float warpMarkerHandleWidth = 9.0f;  // px
+constexpr float warpMarkerHandleHeight = 8.0f; // px
+constexpr float warpMarkerGrabPx = 5.0f;       // how near the pointer must be to grab a marker
+constexpr float warpTransientSnapPx = 6.0f;    // a new marker within this of a transient lands on it
+constexpr int warpMarkerStripHeight = 12;      // the band at the top of the waveform holding the handles
+constexpr float warpClipTickHeight = 4.0f;     // px
+
 // Overview strip: a Serato-style waveform of the whole mix. Each column is the additive blend of
 // its band energies, so kicks and bass read red, mids and vocals green (yellow with bass), hats and
 // highs blue (cyan with mids) and full-spectrum hits near white, on a near-black background.
