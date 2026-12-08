@@ -591,7 +591,7 @@ private:
                     preview.draftWritten(s, draft, start, std::min(700, length - start));
             expect(preview.isComplete());
             expect(preview.isDraft(0) && preview.isDraft(1));
-            expectEquals(preview.getRevision(0), 0u);
+            expect(preview.getRevision(0) == 0u);
             expectEquals(countWrongPeaks(preview, 0, draftPeaks), 0);
             expectEquals(countWrongAudition(preview, 0, draft, length), 0);
 
@@ -638,7 +638,7 @@ private:
             preview.separationStarted(wanted, length, 44100.0);
             preview.stemWritten(0, audio, 0, length / 2);
             preview.stemWritten(0, audio, length / 2, length - length / 2);
-            expectEquals(preview.getRevision(0), 0u);
+            expect(preview.getRevision(0) == 0u);
             expect(!preview.isDraft(0));
             expectEquals(countWrongPeaks(preview, 0, referencePeaks(audio, length)), 0);
         }

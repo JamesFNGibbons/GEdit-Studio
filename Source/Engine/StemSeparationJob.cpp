@@ -1009,9 +1009,9 @@ juce::Result separateOnce(const StemSeparationRequest& request, const StemSepara
                                                   fromModel.has_value() ? &*fromModel : nullptr, modelLength, length,
                                                   *options.observer);
             pipeline->setDraftWriter(
-                [&draft](const std::vector<ai::Stem>& made, const std::vector<juce::AudioBuffer<float>>& stems,
+                [&draft](const std::vector<ai::Stem>& draftStems, const std::vector<juce::AudioBuffer<float>>& stems,
                          int startSample, int numSamples)
-                { return draft->write(made, stems, startSample, numSamples); });
+                { return draft->write(draftStems, stems, startSample, numSamples); });
         }
         pipeline->setMemberListener(
             [&status, &draft](int index, int count)
