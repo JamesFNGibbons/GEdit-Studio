@@ -94,7 +94,8 @@ juce::Result OfflineRenderer::render(const ArrangementSnapshot& snapshot, Source
     // A fresh scratch, as the audio callback has when playback starts: every track begins at its
     // target gain, so the result doesn't depend on what was rendered before.
     RenderScratch scratch;
-    scratch.prepare(settings.blockSize, static_cast<int>(snapshot.tracks.size()));
+    scratch.prepare(settings.blockSize, static_cast<int>(snapshot.tracks.size()),
+                    StretchSettings::forOfflineRender(snapshot, settings.sampleRate));
 
     // Fresh devices too, built from the snapshot's settings exactly as the engine builds them.
     std::vector<std::unique_ptr<DeviceChain>> chainOwners;

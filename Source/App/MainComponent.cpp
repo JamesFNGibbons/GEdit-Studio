@@ -208,6 +208,8 @@ MainComponent::MainComponent()
         stemsPanel.setQuality(*saved);
     stemsPanel.onQualityChanged = [this](ai::StemQuality quality)
     { settings.setString(stemQualityKey, ai::getStemQualityId(quality)); };
+    if (settings.getString(stretchEngineKey, "finer") == "faster")
+        engine.setPlaybackStretchEngine(dsp::Stretcher::Engine::faster);
     auto& stemPreviews = stemsPanel.getStemPreviewList();
     stemPreviews.onAudition = [this](size_t stem, juce::int64 startSample) { return auditionStem(stem, startSample); };
     stemPreviews.onStopAudition = [this] { stopStemAudition(); };

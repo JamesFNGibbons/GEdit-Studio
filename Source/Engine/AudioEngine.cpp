@@ -314,7 +314,13 @@ public:
         sampleRate = rate;
         mixBuffer.setSize(2, blockSize, false, true, false);
         previewBuffer.setSize(2, blockSize, false, true, false);
-        scratch.prepare(blockSize, maxTrackSlots);
+        // The stretch voices for warped and transposed clips are made here, off the audio thread (the
+        // constructor makes none, so an engine that never starts a device doesn't pay for them).
+        StretchSettings stretch;
+        stretch.voices = playbackStretchVoices;
+        stretch.engine = owner.getPlaybackStretchEngine();
+        stretch.sampleRate = rate;
+        scratch.prepare(blockSize, maxTrackSlots, stretch);
         masterBus.prepare(rate, blockSize);
         transport.prepareToPlay(blockSize, rate);
 
@@ -733,6 +739,24 @@ double AudioEngine::getPositionBeats() const noexcept { return positionBeats; }
 void AudioEngine::setPositionBeats(double b) { positionBeats = juce::jmax(0.0, b); }
 
 void AudioEngine::setMetronomeEnabled(bool b) { metronome = b; }
+
+void AudioEngine::setPlaybackStretchEngine(dsp::Stretcher::Engine engine)
+{
+    const bool faster = engine == dsp::Stretcher::Engine::faster;
+    if (fasterStretch.exchange(faster) == faster)
+        return;
+    // The stretch voices are made when the device starts (never on the audio thread): restart it.
+    if (deviceManager.getCurrentAudioDevice() != nullptr)
+    {
+        deviceManager.closeAudioDevice();
+        deviceManager.restartLastAudioDevice();
+    }
+}
+
+dsp::Stretcher::Engine AudioEngine::getPlaybackStretchEngine() const noexcept
+{
+    return fasterStretch ? dsp::Stretcher::Engine::faster : dsp::Stretcher::Engine::finer;
+}
 bool AudioEngine::isMetronomeEnabled() const noexcept { return metronome; }
 
 void AudioEngine::previewFile(const juce::File& file) { impl->previewFile(file); }

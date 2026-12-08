@@ -199,7 +199,8 @@ juce::Result MasterPreviewJob::render(const MasterPreviewRequest& job, MasterPre
         sources.push_back(audio.get());
 
     RenderScratch scratch;
-    scratch.prepare(blockSize, static_cast<int>(snapshot.tracks.size()));
+    scratch.prepare(blockSize, static_cast<int>(snapshot.tracks.size()),
+                    StretchSettings::forOfflineRender(snapshot, rate));
 
     // Fresh devices, built from the snapshot exactly as the engine builds them.
     std::vector<std::unique_ptr<DeviceChain>> chainOwners;

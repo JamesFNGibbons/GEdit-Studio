@@ -117,6 +117,14 @@ public:
     void setMetronomeEnabled(bool enabled);
     bool isMetronomeEnabled() const noexcept;
 
+    /** The Rubber Band engine warped and transposed clips play through: finer (R3, the default) or
+        faster (R2, lighter on the CPU). Export always uses finer. A change restarts the audio device,
+        which makes the stretchers. Message thread. */
+    void setPlaybackStretchEngine(dsp::Stretcher::Engine engine);
+    dsp::Stretcher::Engine getPlaybackStretchEngine() const noexcept;
+    /** Warped or transposed regions that can play at once during playback (each a few megabytes). */
+    static constexpr int playbackStretchVoices = 8;
+
     /** Audition a file from the browser, mixed over the arrangement. */
     void previewFile(const juce::File& file);
     /** Audition `source` (audio at `sourceSampleRate`) from `startSeconds`, mixed over the
@@ -187,6 +195,7 @@ private:
     // Implementation detail; the engine implementation owns everything below.
     std::atomic<double> positionBeats{0.0};
     std::atomic<bool> playing{false}, metronome{false}, previewing{false};
+    std::atomic<bool> fasterStretch{false};
 
     /** Audio callback, snapshot publishing, source decoding and preview playback (AudioEngine.cpp). */
     class Impl;

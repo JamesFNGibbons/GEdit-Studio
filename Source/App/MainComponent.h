@@ -377,6 +377,9 @@ private:
     static constexpr const char* sectionKey = "view.section";
     /** The Stems panel's quality: "fast", "balanced" or "ultra" (ai::getStemQualityId()). */
     static constexpr const char* stemQualityKey = "stems.quality";
+    /** The Rubber Band engine for warped and transposed clips during playback: "finer" (R3, the default)
+        or "faster" (R2, for a busy CPU). See AudioEngine::setPlaybackStretchEngine. */
+    static constexpr const char* stretchEngineKey = "playback.stretchEngine";
 
     /** Drag handles between panels. */
     class Divider;

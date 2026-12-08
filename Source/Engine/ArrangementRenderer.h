@@ -23,11 +23,13 @@
 #pragma once
 
 #include "DSP/Primitives/Fade.h"
+#include "DSP/Stretch/Stretcher.h"
 #include "Model/Edit.h"
 
 #include <juce_audio_basics/juce_audio_basics.h>
 
 #include <array>
+#include <limits>
 #include <memory>
 #include <span>
 #include <utility>
@@ -63,7 +65,12 @@ inline constexpr double antiClickFadeSeconds = 0.003;
     (the longer fade's; the incoming one's on a tie). Where a source has less audio than that
     beyond the clip's edge, that clip extends only as far as it can and fades over the shorter
     stretch, so nothing ever cuts off mid-fade. The model keeps clips non-overlapping; only the
-    snapshot's regions overlap. */
+    snapshot's regions overlap.
+
+    Warped and transposed clips (issues #32 and #33): a region plays its source at `playbackRate`
+    (source seconds per timeline second, from model::ClipTiming) and `pitchScale`. Its times and fades
+    are in timeline seconds; source times are in source seconds. A clip with warp markers becomes one
+    region per stretch of constant rate, joined without fades. */
 struct ArrangementSnapshot
 {
     /** A source the arrangement uses. Regions refer to it by its index in `sources`. */
@@ -90,7 +97,23 @@ struct ArrangementSnapshot
         double fadeOutSeconds = antiClickFadeSeconds;
         dsp::FadeShape fadeOutShape = dsp::FadeShape::linear;
 
-        double getEndSeconds() const noexcept { return timelineStartSeconds + (sourceEndSeconds - sourceStartSeconds); }
+        /** The clip it plays (several regions share one when the clip has warp markers). */
+        juce::Uuid clipId;
+        /** Seconds of source audio per second of timeline: exactly 1 for a clip at source speed. */
+        double playbackRate = 1.0;
+        /** Frequency ratio of the pitch shift: exactly 1 for none. */
+        double pitchScale = 1.0;
+        bool preserveFormants = false;
+        /** Played through a dsp::Stretcher (the rate isn't 1 or the pitch is shifted); otherwise read
+            straight from the source, as before stretching existed. */
+        bool stretched = false;
+
+        /** Seconds of timeline the region covers. */
+        double getTimelineLengthSeconds() const noexcept
+        {
+            return (sourceEndSeconds - sourceStartSeconds) / playbackRate;
+        }
+        double getEndSeconds() const noexcept { return timelineStartSeconds + getTimelineLengthSeconds(); }
     };
 
     /** One track: its clips and mixer settings, resolved for the renderer. */
@@ -121,6 +144,8 @@ struct ArrangementSnapshot
     double getEndSeconds() const noexcept;
     /** Index of a track in `tracks`, or -1. */
     int indexOfTrack(const juce::Uuid& id) const noexcept;
+    /** True if any region is played through a stretcher (so a render needs stretch voices). */
+    bool hasStretchedRegions() const noexcept;
 
     static std::shared_ptr<const ArrangementSnapshot> fromEdit(const model::Edit& edit);
     /** Clips whose source isn't in `sources`, and empty clips, are left out. */
@@ -140,6 +165,47 @@ struct TrackMixState
     std::array<float, 2> peak{0.0f, 0.0f}; // post-fader peak of the last render() call, linear
 };
 
+/** How a RenderScratch prepares its stretch voices (see RenderScratch::stretchVoices). */
+struct StretchSettings
+{
+    /** How many stretched regions can play at once (two per crossfade between stretched clips).
+        0: none, so stretched regions play varispeed (rate and pitch change together). Each voice is a
+        Rubber Band instance of a few megabytes. */
+    int voices = 0;
+    /** The playback setting (engine.stretchEngine) chooses; export always uses finer. */
+    dsp::Stretcher::Engine engine = dsp::Stretcher::Engine::finer;
+    /** The rate the render runs at. */
+    double sampleRate = 44100.0;
+
+    /** For an offline render (export, previews) of `snapshot`: the finer engine, and voices for two
+        stretched regions per track (a crossfade), up to 32; none if nothing is stretched. Any thread. */
+    static StretchSettings forOfflineRender(const ArrangementSnapshot& snapshot, double sampleRate) noexcept;
+};
+
+/** A stretcher playing one region for one track, and where it has got to. Lives in RenderScratch. */
+struct StretchVoice
+{
+    dsp::Stretcher stretcher;
+
+    // The region it is playing (a region with the same values in a new snapshot carries on).
+    static constexpr int noOwner = std::numeric_limits<int>::min();
+    int owner = noOwner; ///< the track slot (or -1 - track index for a track without one)
+    juce::Uuid clipId;
+    int sourceIndex = -1;
+    double sourceStartSeconds = 0.0;
+    double timelineStartSeconds = 0.0;
+    double playbackRate = 1.0;
+    double pitchScale = 1.0;
+    bool preserveFormants = false;
+
+    /** The timeline sample its next output sample plays at; anything else (a seek, a loop wrap) re-primes it. */
+    double nextTimelineSample = -1.0;
+    /** The source sample its next input sample is read from. */
+    juce::int64 readPosition = 0;
+    /** RenderScratch::blockCounter when it last played: the least recently used voice is reused. */
+    juce::uint64 lastUsed = 0;
+};
+
 /** Working memory for ArrangementRenderer::render, allocated up front (prepare) so rendering never
     allocates. One per render path (the audio callback has one, each offline render its own). Owned by
     whoever drives the renderer; use from one thread at a time. */
@@ -155,9 +221,20 @@ struct RenderScratch
     /** The track mix of one chunk, when the master is processed (Options::master). */
     juce::AudioBuffer<float> masterBuffer;
 
+    /** The stretchers for warped and transposed regions: a pool shared by every track, each voice
+        taken by the region it plays and given back when that region stops playing (the least recently
+        used is reused), so a region keeps its stretcher from block to block. A pool rather than one
+        per track slot: the engine has 256 slots, and a stretcher is a few megabytes. */
+    std::vector<std::unique_ptr<StretchVoice>> stretchVoices;
+    /** One chunk of a stretcher's output, before its gain and fades. */
+    juce::AudioBuffer<float> stretchBuffer;
+    /** Counts renderBlock calls, for StretchVoice::lastUsed. */
+    juce::uint64 blockCounter = 0;
+
     /** Allocate for chunks of up to `maxBlockSize` samples and `numTrackSlots` tracks, and reset every
-        track's state. Not on the audio thread. */
-    void prepare(int maxBlockSize, int numTrackSlots);
+        track's state; `stretch` says how many stretch voices to make, with which engine and at what
+        rate (existing voices with the same settings are kept, just reset). Not on the audio thread. */
+    void prepare(int maxBlockSize, int numTrackSlots, const StretchSettings& stretch = StretchSettings());
 };
 
 /** Processes the master bus: the sum of every track after the master volume, before the metronome.
@@ -230,9 +307,10 @@ private:
                               const Options&) noexcept;
 
     /** Adds a track's regions for a stretch with no loop wrap: output sample i is timeline sample
-        t0 + i. */
-    static void renderRegions(const ArrangementSnapshot::Track&, SourceAudioList, float* outL, float* outR,
-                              int numSamples, double t0, double sampleRate) noexcept;
+        t0 + i. Stretched regions play through the scratch's stretch voices, owned by `owner` (see
+        StretchVoice::owner). */
+    static void renderRegions(const ArrangementSnapshot::Track&, SourceAudioList, RenderScratch&, int owner,
+                              float* outL, float* outR, int numSamples, double t0, double sampleRate) noexcept;
 
     /** Adds metronome clicks for a stretch with no loop wrap. outR may be null. */
     static void renderMetronome(const ArrangementSnapshot&, float* outL, float* outR, int numSamples, double t0,
