@@ -26,7 +26,8 @@ Restore an old record, split it into stems, build the edit and master it, all in
 
 GEdit Studio is a **developer preview** for macOS 14+ on Apple Silicon. **v1.2 Stems**, **v1.3 Restore** and
 **v1.4 Master** are in, apart from the items listed under "Not done yet" below. **v1.0 Foundation** is done apart
-from the licensing audit and installers, and **v1.1 Tempo & Key** has its analysis but not yet time stretching.
+from the licensing audit and installers, and **v1.1 Tempo & Key** is in: tempo and key analysis, time stretching, pitch
+shifting and warp markers.
 [ROADMAP.md](ROADMAP.md) has the full plan, and the [project board](https://github.com/users/JamesFNGibbons/projects/3)
 shows what's being worked on.
 
@@ -37,6 +38,10 @@ What works today:
   - split, cut/copy/paste, duplicate, delete and insert time
   - trims, clip gain and colour, fades and crossfades (linear or equal power), a loop region
   - a mixer with volume, pan, mute and solo, and full undo/redo
+- **Warp and pitch (v1.1)**: per-clip **Warp** keeps clips in time when the project tempo changes (Rubber Band, its
+  finest engine for export); **transpose** ±24 semitones and ±50 cents with formant preservation, showing the new key and
+  Camelot code; **warp markers**, placed by **Auto-Warp** from the real beats or by hand, lock a drifting live or vinyl
+  recording to the grid. See [Warp and pitch](docs/guide/warp-and-pitch.md).
 - **Stems (v1.2)**: split a track into **vocals, drums, bass and other**, plus **guitar and piano** at Ultra, or
   vocals and instrumental. Use the Stems section (⌘⌥2) or right-click a clip or track > **Separate Stems…**.
   - Three qualities: **Fast** (HT Demucs), **Balanced** (SCNet XL) and **Ultra**, the default (BS-RoFormer SW for
@@ -84,7 +89,6 @@ What works today:
 
 Not done yet:
 
-- **v1.1**: time stretching, pitch shifting and warp markers.
 - **v1.2**: stem export and batch separation ([#44](https://github.com/JamesFNGibbons/GEdit-Studio/issues/44)); the
   model licensing review is still open ([#38](https://github.com/JamesFNGibbons/GEdit-Studio/issues/38)).
 - **v1.3**: spectral repair ([#53](https://github.com/JamesFNGibbons/GEdit-Studio/issues/53)), stereo restoration
@@ -100,7 +104,7 @@ Not done yet:
 | Release | Focus |
 |---|---|
 | **v1.0 Foundation** (done; licensing audit and installers to come) | Multitrack arrangement, mixer, editing, project files, export, background jobs |
-| **v1.1 Tempo & Key** (in progress) | Beat and key analysis and caching (done), time stretching and pitch shifting |
+| **v1.1 Tempo & Key** (done apart from finishing key detection) | Beat and key analysis and caching, time stretching, pitch shifting and warp markers |
 | **v1.2 Stems** (done, apart from stem export and batch) | AI stem separation (vocals, drums, bass, other, guitar, piano), model manager, GPU acceleration |
 | **v1.3 Restore** (done, apart from spectral, stereo and AI repair) | Assessment, de-click, de-crackle, de-hiss, de-hum, de-clip, restoration modes, A/B |
 | **v1.4 Master** (done) | Loudness metering, EQ, dynamics, limiter, mastering assistant, loudness-normalised export |

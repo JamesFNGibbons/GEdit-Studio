@@ -26,7 +26,7 @@ Systems are built in order rather than all at once.
 | Release | Focus | Epics |
 |---|---|---|
 | **v1.0 Foundation** (done, apart from release work) | Multitrack arrangement, playback, editing, project files, export, background jobs | [#1](https://github.com/JamesFNGibbons/GEdit-Studio/issues/1) Arrangement, [#9](https://github.com/JamesFNGibbons/GEdit-Studio/issues/9) Export, [#12](https://github.com/JamesFNGibbons/GEdit-Studio/issues/12) Release |
-| **v1.1 Tempo & Key** (analysis done; stretching to come) | BPM, beat grid, downbeat and key detection; Rubber Band time stretching and pitch shifting | [#7](https://github.com/JamesFNGibbons/GEdit-Studio/issues/7) Music intelligence |
+| **v1.1 Tempo & Key** (done apart from #30) | BPM, beat grid, downbeat and key detection; Rubber Band time stretching and pitch shifting | [#7](https://github.com/JamesFNGibbons/GEdit-Studio/issues/7) Music intelligence |
 | **v1.2 Stems** (done, apart from stem export) | ONNX Runtime, model manager, BS-RoFormer, SCNet and HT Demucs separation | [#11](https://github.com/JamesFNGibbons/GEdit-Studio/issues/11) AI platform, [#3](https://github.com/JamesFNGibbons/GEdit-Studio/issues/3) Stems |
 | **v1.3 Restore** (done, apart from spectral, stereo and AI repair) | Assessment, de-click, de-crackle, de-hiss, de-hum, de-clip, restoration modes, A/B | [#4](https://github.com/JamesFNGibbons/GEdit-Studio/issues/4) Restoration |
 | **v1.4 Master** (done) | Loudness metering, EQ, dynamics, limiter, mastering assistant and styles, device chains | [#5](https://github.com/JamesFNGibbons/GEdit-Studio/issues/5) Mastering |
@@ -65,7 +65,7 @@ app), coding standards, CI on macOS and Linux, GPL licensing.
   installers, signing and notarisation ([#93](https://github.com/JamesFNGibbons/GEdit-Studio/issues/93), deferred
   while this is a developer preview).
 
-#### v1.1 Tempo & Key: partly done
+#### v1.1 Tempo & Key: done, apart from finishing key detection
 
 - Done: BPM detection ([#28](https://github.com/JamesFNGibbons/GEdit-Studio/issues/28)), beat and downbeat detection
   ([#29](https://github.com/JamesFNGibbons/GEdit-Studio/issues/29)), the analysis cache
@@ -73,8 +73,8 @@ app), coding standards, CI on macOS and Linux, GPL licensing.
   ([#100](https://github.com/JamesFNGibbons/GEdit-Studio/issues/100)).
 - Partial: key detection ([#30](https://github.com/JamesFNGibbons/GEdit-Studio/issues/30)); the key is detected,
   stored and shown as a Camelot chip.
-- Open: time stretching with Rubber Band ([#32](https://github.com/JamesFNGibbons/GEdit-Studio/issues/32)), pitch and
-  key shifting ([#33](https://github.com/JamesFNGibbons/GEdit-Studio/issues/33)), warp markers
+- Done: time stretching with Rubber Band ([#32](https://github.com/JamesFNGibbons/GEdit-Studio/issues/32)), pitch and
+  key shifting ([#33](https://github.com/JamesFNGibbons/GEdit-Studio/issues/33)), warp markers with Auto-Warp
   ([#34](https://github.com/JamesFNGibbons/GEdit-Studio/issues/34)).
 
 #### v1.2 Stems: done, apart from stem export and batch
