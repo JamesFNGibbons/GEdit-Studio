@@ -755,6 +755,16 @@ MasterMeters AudioEngine::getMasterMeters() const noexcept { return impl->master
 void AudioEngine::resetMasterMeters() noexcept { impl->masterBus.resetMeters(); }
 void AudioEngine::setLevelMatchEnabled(bool enabled) noexcept { impl->masterBus.setLevelMatchEnabled(enabled); }
 bool AudioEngine::isLevelMatchEnabled() const noexcept { return impl->masterBus.isLevelMatchEnabled(); }
+void AudioEngine::setMasterSpectrumTapEnabled(bool enabled) noexcept { impl->masterBus.setSpectrumTapEnabled(enabled); }
+bool AudioEngine::readMasterSpectrum(MasterBus::TapPoint point, float* destination, int numSamples) const noexcept
+{
+    return impl->masterBus.readSpectrumTap(point, destination, numSamples);
+}
+double AudioEngine::getMasterSampleRate() const noexcept { return impl->masterBus.getSampleRate(); }
+float AudioEngine::getMasterDeviceGainReductionDb(int slotIndex) const noexcept
+{
+    return impl->masterBus.getDeviceGainReductionDb(slotIndex);
+}
 double AudioEngine::getCpuUsage() const { return deviceManager.getCpuUsage(); }
 
 AudioEngine::PlaybackAudio AudioEngine::getPlaybackAudio() const { return impl->getPlaybackAudio(); }

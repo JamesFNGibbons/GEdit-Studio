@@ -80,6 +80,9 @@ public:
     double getTailSeconds() const noexcept { return chain.getTailSeconds(); }
     /** Sum of the active effects' gain reduction (dB, 0 or negative), for meters. Any thread. */
     float getGainReductionDb() const noexcept;
+    /** The gain reduction of the device in model slot `slotIndex` (dB, 0 or negative); 0 for a slot
+        that is switched off, left out or out of range. Real-time safe. Any thread. */
+    float getGainReductionDb(int slotIndex) const noexcept;
     double getSampleRate() const noexcept { return sampleRate; }
     int getMaxBlockSize() const noexcept { return maxBlockSize; }
 

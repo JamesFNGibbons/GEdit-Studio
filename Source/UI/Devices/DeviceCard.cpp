@@ -22,9 +22,11 @@
 
 #include "UI/Devices/DeviceCard.h"
 
+#include "DSP/Mastering/ParametricEqEffect.h"
 #include "Engine/DeviceChain.h"
 #include "Engine/Mastering/EqResponse.h"
 #include "Engine/Mastering/MasteringDevices.h"
+#include "UI/Master/EqEditor.h"
 #include "UI/Theme.h"
 
 #include <cmath>
@@ -171,7 +173,22 @@ DeviceCard::DeviceCard(model::Edit& e, model::ChainTarget t, const model::Effect
             addAndMakeVisible(*control);
             controls.push_back(std::move(control));
         }
-        if (engine::mastering::countEqBands(*effect) > 0)
+        if (dynamic_cast<dsp::ParametricEqEffect*>(effect.get()) != nullptr)
+        {
+            // GEdit's own EQ: an editable graph.
+            eqEditor = std::make_unique<EqEditor>(*effect);
+            eqEditor->setCompact(true);
+            eqEditor->onGestureStart = [this] { edit.beginGesture("Change " + title); };
+            eqEditor->onGestureEnd = [this] { edit.endGesture(); };
+            eqEditor->onChange = [this]
+            {
+                for (auto& control : controls)
+                    control->refresh();
+                storeState();
+            };
+            addAndMakeVisible(*eqEditor);
+        }
+        else if (engine::mastering::countEqBands(*effect) > 0)
         {
             eqCurve = std::make_unique<EqCurve>(*effect);
             addAndMakeVisible(*eqCurve);
@@ -180,8 +197,9 @@ DeviceCard::DeviceCard(model::Edit& e, model::ChainTarget t, const model::Effect
 
     // Two rows of controls; an EQ is wider for its curve.
     const auto wanted = (controlsWidth + 1) / 2 + 2 * theme::deviceCardPadding;
-    preferredWidth = juce::jlimit(theme::deviceCardMinWidth, theme::deviceCardMaxWidth,
-                                  eqCurve != nullptr ? juce::jmax(wanted, theme::deviceEqCardWidth) : wanted);
+    preferredWidth =
+        juce::jlimit(theme::deviceCardMinWidth, theme::deviceCardMaxWidth,
+                     eqCurve != nullptr || eqEditor != nullptr ? juce::jmax(wanted, theme::deviceEqCardWidth) : wanted);
     setSlot(slot);
 }
 
@@ -203,6 +221,11 @@ void DeviceCard::setSlot(const model::EffectSlot& slot)
         eqCurve->enabled = enabled;
         eqCurve->update();
     }
+    if (eqEditor != nullptr)
+    {
+        eqEditor->setDeviceEnabled(enabled);
+        eqEditor->refresh();
+    }
     repaint();
 }
 
@@ -212,6 +235,8 @@ void DeviceCard::storeState()
         return;
     if (eqCurve != nullptr)
         eqCurve->update();
+    if (eqEditor != nullptr)
+        eqEditor->refresh();
     edit.setDeviceState(target, slotId, effect->getState());
 }
 
@@ -230,6 +255,11 @@ void DeviceCard::resized()
     if (eqCurve != nullptr)
     {
         eqCurve->setBounds(body.removeFromTop(theme::deviceEqCurveHeight));
+        body.removeFromTop(theme::deviceCardPadding);
+    }
+    if (eqEditor != nullptr)
+    {
+        eqEditor->setBounds(body.removeFromTop(theme::deviceEqCurveHeight));
         body.removeFromTop(theme::deviceCardPadding);
     }
     layoutControls(body);

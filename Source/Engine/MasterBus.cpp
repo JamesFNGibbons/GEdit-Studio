@@ -61,6 +61,9 @@ void MasterBus::prepare(double sampleRate, int maxBlockSize)
     matchGain.setCurrentAndTargetValue(1.0f);
     minAutoResetSamples = static_cast<juce::int64>(std::ceil(minAutoResetSeconds * sampleRate));
     samplesSinceReset = minAutoResetSamples; // the first automatic reset is honoured at once
+    preparedSampleRate.store(sampleRate);
+    preTap.clear();
+    postTap.clear();
 }
 
 float MasterBus::computeLevelMatchDb(const dsp::LoudnessMeter::Reading& mastered,
@@ -101,6 +104,7 @@ void MasterBus::processMaster(juce::AudioBuffer<float>& mix, int numSamples) noe
 
     // The original: measured, and kept for the A/B switch.
     originalMeter.process(mix, numSamples);
+    tapSamples(preTap, mix, numSamples);
     for (int ch = 0; ch < 2; ++ch)
         dry.copyFrom(ch, 0, mix, ch, 0, numSamples);
 
@@ -108,6 +112,8 @@ void MasterBus::processMaster(juce::AudioBuffer<float>& mix, int numSamples) noe
     if (currentChain != nullptr)
         currentChain->process(mix, 0, numSamples);
     masteredMeter.process(mix, numSamples);
+    tapSamples(postTap, mix, numSamples);
+    storeDeviceGainReduction();
 
     const auto mastered = masteredMeter.getReading();
     const auto original = originalMeter.getReading();
@@ -139,6 +145,31 @@ void MasterBus::processMaster(juce::AudioBuffer<float>& mix, int numSamples) noe
         left[i] = left[i] * wet + dryLeft[i] * g;
         right[i] = right[i] * wet + dryRight[i] * g;
     }
+}
+
+void MasterBus::tapSamples(core::SampleRing& ring, const juce::AudioBuffer<float>& buffer, int numSamples) noexcept
+{
+    if (tapEnabled.load(std::memory_order_relaxed))
+        ring.pushMixed(buffer.getReadPointer(0), buffer.getReadPointer(1), numSamples);
+}
+
+void MasterBus::storeDeviceGainReduction() noexcept
+{
+    for (int i = 0; i < maxMeteredDevices; ++i)
+        deviceGainReduction[static_cast<size_t>(i)].store(
+            currentChain != nullptr ? currentChain->getGainReductionDb(i) : 0.0f, std::memory_order_relaxed);
+}
+
+bool MasterBus::readSpectrumTap(TapPoint point, float* destination, int numSamples) const noexcept
+{
+    return (point == TapPoint::preChain ? preTap : postTap).readLatest(destination, numSamples);
+}
+
+float MasterBus::getDeviceGainReductionDb(int slotIndex) const noexcept
+{
+    if (slotIndex < 0 || slotIndex >= maxMeteredDevices)
+        return 0.0f;
+    return deviceGainReduction[static_cast<size_t>(slotIndex)].load(std::memory_order_relaxed);
 }
 
 MasterMeters MasterBus::getMeters() const noexcept
