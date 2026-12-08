@@ -123,7 +123,7 @@ private:
 
 namespace
 {
-constexpr double ceilingMarginDb = 0.02;
+constexpr double ceilingMarginDb = 0.05;
 constexpr int alignmentSamples = (TruePeakDetector::delaySamples - 1) + LimiterEffect::holdMargin; // 12
 constexpr double autoReleaseAverageMs = 1000.0;
 constexpr double autoReleaseFastMs = 15.0;

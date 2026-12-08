@@ -49,7 +49,7 @@ namespace gedit::dsp
     whose combined length is the lookahead. Because every average only mixes values that are already low enough for
     the sample they will be applied to, the gain is guaranteed to be at or below each sample's requirement for 7
     samples either side of it, which covers the interpolator's span, and the attack is a smooth S-curve with no
-    distortion of the transient. The internal target sits 0.02 dB under the ceiling, and a final sample clamp at the
+    distortion of the transient. The internal target sits 0.05 dB under the ceiling, and a final sample clamp at the
     ceiling is a safety net that should never engage.
 
     Latency: lookahead + 12 samples. Kept while bypassed. Everything runs per sample, so the output does not depend

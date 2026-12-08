@@ -133,7 +133,7 @@ public:
             expectWithinAbsoluteError(static_cast<double>(limiter.getGainReductionDb()), 6.0, 0.2);
 
             // Once settled the gain is constant: the output is a pure, scaled sine (no gain ripple).
-            const auto expected = std::pow(10.0, (-6.0 - 0.02) / 20.0) / 1.0;
+            const auto expected = std::pow(10.0, (-6.0 - 0.05) / 20.0) / 1.0;
             double worst = 0.0;
             for (int i = length / 2; i < length; ++i)
             {
