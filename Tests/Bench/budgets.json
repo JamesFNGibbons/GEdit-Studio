@@ -12,6 +12,7 @@
     "load.decode_resample_10min_s":      { "max": 3,    "measured": 0.34 },
     "load.decodejob_10min_s":            { "max": 3,    "measured": 0.33 },
     "analysis.track_5min_s":             { "max": 3,    "measured": 0.43 },
-    "export.tracks8_5min_x_realtime":    { "min": 40,   "measured": 380 }
+    "export.tracks8_5min_x_realtime":    { "min": 40,   "measured": 380 },
+    "separation.fake_10min_6stems_peak_rss_mb": { "max": 200, "estimated": 40, "note": "Issue #102: streamed separation. Not yet measured; was about 1500 MB before streaming. Replace `estimated` with `measured` after the first Release run." }
   }
 }
