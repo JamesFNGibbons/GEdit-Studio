@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -35,6 +35,11 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+
+#if JUCE_MAC
+    #include <sys/sysctl.h>
+    #include <sys/types.h>
+#endif
 
 namespace gedit::ai
 {
@@ -74,14 +79,34 @@ juce::String describeShape(const std::vector<std::int64_t>& shape)
     return "[" + dims.joinIntoString(", ") + "]";
 }
 
-/** Creates an ONNX Runtime session for `model` on `provider`. With `strict`, creation fails unless
-    the provider takes every operator. Throws Ort::Exception on failure. */
-Ort::Session makeSession(std::span<const std::byte> model, ExecutionProvider provider, bool strict, int cpuThreads)
+#if JUCE_MAC
+/** The integer sysctl `name`, or nullopt if there is none. */
+std::optional<int> readSysctlInt(const char* name)
+{
+    int value = 0;
+    size_t size = sizeof(value);
+    if (sysctlbyname(name, &value, &size, nullptr, 0) != 0 || size != sizeof(value))
+        return std::nullopt;
+    return value;
+}
+#endif
+
+/** Creates an ONNX Runtime session for `model` on `provider`, with `settings`' threads and memory
+    options. With `strict`, creation fails unless the provider takes every operator. Throws
+    Ort::Exception on failure. */
+Ort::Session makeSession(std::span<const std::byte> model, ExecutionProvider provider, bool strict,
+                         const InferenceOptions& settings)
 {
     Ort::SessionOptions options;
     options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-    if (cpuThreads > 0)
-        options.SetIntraOpNumThreads(cpuThreads);
+    if (settings.cpuThreads > 0)
+        options.SetIntraOpNumThreads(settings.cpuThreads);
+    if (settings.interOpThreads > 0)
+        options.SetInterOpNumThreads(settings.interOpThreads);
+    if (!settings.useCpuMemoryArena)
+        options.DisableCpuMemArena();
+    if (settings.useDeviceAllocatorForInitializers)
+        options.AddConfigEntry("session.use_device_allocator_for_initializers", "1");
 
     if (provider == ExecutionProvider::coreml)
     {
@@ -150,6 +175,32 @@ private:
 
 } // namespace
 
+int getRecommendedCpuThreads()
+{
+    int cores = 0;
+#if JUCE_MAC
+    if (const auto performance = readSysctlInt("hw.perflevel0.physicalcpu"); performance.has_value())
+        cores = *performance;
+    else if (const auto physical = readSysctlInt("hw.physicalcpu"); physical.has_value())
+        cores = *physical;
+#endif
+    if (cores <= 0)
+        cores = juce::SystemStats::getNumPhysicalCpus();
+    return juce::jlimit(1, 6, cores - 1);
+}
+
+InferenceOptions InferenceOptions::forLargeCpuModel()
+{
+    InferenceOptions options;
+    options.preferredProvider = ExecutionProvider::cpu;
+    options.allowPartialOffload = false;
+    options.cpuThreads = getRecommendedCpuThreads();
+    options.interOpThreads = 1;
+    options.useCpuMemoryArena = false;
+    options.useDeviceAllocatorForInitializers = true;
+    return options;
+}
+
 struct InferenceSession::Impl
 {
     Ort::Session session{nullptr};
@@ -199,7 +250,7 @@ juce::Result InferenceSession::create(std::span<const std::byte> model, const In
             {
                 try
                 {
-                    impl->session = makeSession(model, ExecutionProvider::coreml, true, options.cpuThreads);
+                    impl->session = makeSession(model, ExecutionProvider::coreml, true, options);
                     impl->provider = ExecutionProvider::coreml;
                 }
                 catch (const std::exception& e)
@@ -211,7 +262,7 @@ juce::Result InferenceSession::create(std::span<const std::byte> model, const In
                 {
                     try
                     {
-                        impl->session = makeSession(model, ExecutionProvider::coreml, false, options.cpuThreads);
+                        impl->session = makeSession(model, ExecutionProvider::coreml, false, options);
                         impl->provider = ExecutionProvider::coreml;
                         impl->partlyOnCpu = true;
                     }
@@ -227,7 +278,7 @@ juce::Result InferenceSession::create(std::span<const std::byte> model, const In
         {
             try
             {
-                impl->session = makeSession(model, ExecutionProvider::cpu, false, options.cpuThreads);
+                impl->session = makeSession(model, ExecutionProvider::cpu, false, options);
                 impl->provider = ExecutionProvider::cpu;
             }
             catch (const std::exception& e)

@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -118,7 +118,9 @@ public:
     /** Processes `input` (any number of channels) chunk by chunk into `stems` (resized to
         numStems buffers of input channels x input length). Returns ok, the first failure from
         `process`, a failure for bad settings, or core::Job::cancelledResult() if `context` is
-        cancelled (checked before every chunk). On failure `stems` is unspecified. Worker thread. */
+        cancelled (checked before every chunk), or core::MemoryGuard::check()'s failure if the
+        computer runs short of memory (also checked before every chunk). On failure `stems` is
+        unspecified. Worker thread. */
     juce::Result run(const juce::AudioBuffer<float>& input, const ProcessChunk& process,
                      std::vector<juce::AudioBuffer<float>>& stems, core::JobContext& context);
 

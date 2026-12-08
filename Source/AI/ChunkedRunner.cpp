@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -23,6 +23,7 @@
 #include "AI/ChunkedRunner.h"
 
 #include "Core/Jobs/Job.h"
+#include "Core/MemoryGuard.h"
 #include "DSP/Primitives/Reflect.h"
 #include "DSP/Spectral/Stft.h"
 
@@ -166,6 +167,11 @@ juce::Result ChunkedRunner::runStream(int numChannels, int length, const ReadInp
     {
         if (context.isCancelled())
             return core::Job::cancelledResult();
+
+        // Stop cleanly, before the next chunk's buffers and inference, if the computer is short of
+        // memory rather than pushing it into swap.
+        if (const auto memory = core::MemoryGuard::check(); memory.failed())
+            return memory;
 
         const auto start = index * step;
         const auto segment = juce::jmin(chunkLength, paddedLength - start); // real (or border) samples
