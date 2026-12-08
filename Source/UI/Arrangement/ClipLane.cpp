@@ -354,12 +354,12 @@ void ClipLane::paintClip(juce::Graphics& g, const model::Clip& c, double display
                         if (static_cast<double>(to) <= c.sourceStartSeconds ||
                             static_cast<double>(from) >= c.sourceEndSeconds)
                             continue;
-                        const auto bx1 = juce::jmax(
-                            body.getX(),
-                            static_cast<float>(zoom.beatToX(timing.sourceSecondsToBeat(shown, static_cast<double>(from)))));
-                        const auto bx2 = juce::jmin(
-                            body.getRight(),
-                            static_cast<float>(zoom.beatToX(timing.sourceSecondsToBeat(shown, static_cast<double>(to)))));
+                        const auto bx1 =
+                            juce::jmax(body.getX(), static_cast<float>(zoom.beatToX(
+                                                        timing.sourceSecondsToBeat(shown, static_cast<double>(from)))));
+                        const auto bx2 = juce::jmin(body.getRight(),
+                                                    static_cast<float>(zoom.beatToX(
+                                                        timing.sourceSecondsToBeat(shown, static_cast<double>(to)))));
                         const auto width = juce::jmax(2.0f, bx2 - bx1);
                         g.setColour(theme::restoreMarkerFill);
                         g.fillRect(juce::Rectangle<float>(bx1, body.getY(), width, body.getHeight()));
