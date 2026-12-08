@@ -44,6 +44,7 @@ ClickDetectorSettings makeDetectorSettings(float strength, double sampleRate)
     settings.padding = 1 + scaledFor(1, sampleRate);
     settings.maxLength = samplesFor(0.020, sampleRate);
     settings.extendSingleSided = true;
+    settings.robustFit = true;
     return settings;
 }
 

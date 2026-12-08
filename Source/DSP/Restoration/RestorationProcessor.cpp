@@ -322,6 +322,7 @@ juce::Result RestorationProcessor::process(const ReadFunction& read, const Write
     if (declicker != nullptr)
     {
         stats.clicksRepaired = declicker->getNumRepaired();
+        stats.clickFallbacks = declicker->getNumFallbacks();
         for (const auto& region : declicker->getRepairedRegions())
         {
             const auto start = region.first - latencyBeforeDeclick;

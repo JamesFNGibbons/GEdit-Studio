@@ -291,29 +291,41 @@ bool ArModel::interpolate(double* x, int numSamples, const unsigned char* unknow
         bandVector.assign(toSize(m * stride), 0.0);
         auto* band = bandVector.data();
         // band[row * stride + (row - col)] holds L(row, col) for row - width <= col <= row.
-        for (int j = 0; j < m; ++j)
+        // A very tonal model makes the normal matrix nearly singular, and rounding can then give a
+        // non-positive pivot: retry with more diagonal loading rather than give up.
+        bool factorised = false;
+        for (double loading = 1.0e-9; loading < 1.0 && !factorised; loading *= 100.0)
         {
-            for (int i = std::max(0, j - width); i <= j; ++i)
+            factorised = true;
+            for (int j = 0; j < m && factorised; ++j)
             {
-                const int distance = pos[j] - pos[i];
-                auto sum = distance <= p ? rb[distance] : 0.0;
-                if (i == j)
-                    sum += 1.0e-9 * rb[0];
-                for (int k = std::max(0, j - width); k < i; ++k)
-                    sum -= band[j * stride + (j - k)] * band[i * stride + (i - k)];
+                for (int i = std::max(0, j - width); i <= j; ++i)
+                {
+                    const int distance = pos[j] - pos[i];
+                    auto sum = distance <= p ? rb[distance] : 0.0;
+                    if (i == j)
+                        sum += loading * rb[0];
+                    for (int k = std::max(0, j - width); k < i; ++k)
+                        sum -= band[j * stride + (j - k)] * band[i * stride + (i - k)];
 
-                if (i == j)
-                {
-                    if (!(sum > 0.0))
-                        return false;
-                    band[j * stride] = std::sqrt(sum);
-                }
-                else
-                {
-                    band[j * stride + (j - i)] = sum / band[i * stride];
+                    if (i == j)
+                    {
+                        if (!(sum > 0.0))
+                        {
+                            factorised = false;
+                            break;
+                        }
+                        band[j * stride] = std::sqrt(sum);
+                    }
+                    else
+                    {
+                        band[j * stride + (j - i)] = sum / band[i * stride];
+                    }
                 }
             }
         }
+        if (!factorised)
+            return false;
 
         for (int j = 0; j < m; ++j)
         {
@@ -365,55 +377,64 @@ bool ArModel::interpolate(double* x, int numSamples, const unsigned char* unknow
     return true;
 }
 
-bool ArModel::repairGap(float* x, int numSamples, int gapStart, int gapEnd, int order, int context)
+bool ArModel::repairGap(float* x, int numSamples, int gapStart, int gapEnd, int order, int context, bool* usedFallback)
 {
+    if (usedFallback != nullptr)
+        *usedFallback = false;
     gapStart = std::max(0, gapStart);
     gapEnd = std::min(numSamples, gapEnd);
     const int length = gapEnd - gapStart;
     if (length <= 0)
         return true;
 
-    const int p = std::min({order, gapStart, numSamples - gapEnd});
-    if (p < 2)
+    const auto fallBack = [&]
+    {
+        fillLinear(x, numSamples, gapStart, gapEnd);
+        if (usedFallback != nullptr)
+            *usedFallback = true;
+        return true;
+    };
+
+    const int maxOrder = std::min({order, gapStart, numSamples - gapEnd});
+    if (maxOrder < 2)
     {
         if (gapStart == 0 && gapEnd == numSamples)
             return false;
-        fillLinear(x, numSamples, gapStart, gapEnd);
-        return true;
+        return fallBack();
     }
 
     const int before = std::min(context, gapStart);
     const int after = std::min(context, numSamples - gapEnd);
-    std::vector<double> r(toSize(p + 1), 0.0), a(toSize(p), 0.0);
-    accumulateAutocorrelation(x + gapStart - before, before, p, r.data());
-    accumulateAutocorrelation(x + gapEnd, after, p, r.data());
-    if (!levinson(r.data(), p, a.data()))
-    {
-        fillLinear(x, numSamples, gapStart, gapEnd);
-        return true;
-    }
 
-    const int windowStart = gapStart - p;
-    const int windowLength = length + 2 * p;
-    std::vector<double> window(toSize(windowLength));
-    std::vector<unsigned char> unknown(toSize(windowLength), 0);
-    auto* w = window.data();
-    auto* u = unknown.data();
-    for (int i = 0; i < windowLength; ++i)
+    // Try the requested order, then lower ones if the system proves numerically unsolvable.
+    for (int p = maxOrder; p >= 2; p /= 2)
     {
-        w[i] = static_cast<double>(x[windowStart + i]);
-        u[i] = static_cast<unsigned char>((i >= p && i < p + length) ? 1 : 0);
-    }
+        std::vector<double> r(toSize(p + 1), 0.0), a(toSize(p), 0.0);
+        accumulateAutocorrelation(x + gapStart - before, before, p, r.data());
+        accumulateAutocorrelation(x + gapEnd, after, p, r.data());
+        if (!levinson(r.data(), p, a.data()))
+            return fallBack(); // silent surroundings
 
-    if (!interpolate(w, windowLength, u, a.data(), p))
-    {
-        fillLinear(x, numSamples, gapStart, gapEnd);
-        return true;
-    }
+        const int windowStart = gapStart - p;
+        const int windowLength = length + 2 * p;
+        std::vector<double> window(toSize(windowLength));
+        std::vector<unsigned char> unknown(toSize(windowLength), 0);
+        auto* w = window.data();
+        auto* u = unknown.data();
+        for (int i = 0; i < windowLength; ++i)
+        {
+            w[i] = static_cast<double>(x[windowStart + i]);
+            u[i] = static_cast<unsigned char>((i >= p && i < p + length) ? 1 : 0);
+        }
 
-    for (int i = 0; i < length; ++i)
-        x[gapStart + i] = static_cast<float>(w[p + i]);
-    return true;
+        if (interpolate(w, windowLength, u, a.data(), p))
+        {
+            for (int i = 0; i < length; ++i)
+                x[gapStart + i] = static_cast<float>(w[p + i]);
+            return true;
+        }
+    }
+    return fallBack();
 }
 
 } // namespace gedit::dsp

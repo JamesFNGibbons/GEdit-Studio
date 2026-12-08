@@ -73,10 +73,12 @@ public:
                             const signed char* boundSign = nullptr, const double* bound = nullptr);
 
     /** Repairs x[gapStart, gapEnd) in place: fits an AR model of up to `order` on up to `context`
-        samples either side of the gap (excluding the gap) and fills it by LSAR interpolation.
-        Falls back to a straight line when the surroundings are silent or too short. Returns false
-        only when nothing could be done (no room for any context). */
-    static bool repairGap(float* x, int numSamples, int gapStart, int gapEnd, int order, int context);
+        samples either side of the gap (excluding the gap) and fills it by LSAR interpolation,
+        retrying at lower orders if the system is numerically unsolvable. Falls back to a straight
+        line when the surroundings are silent or too short (then *usedFallback, if given, is set).
+        Returns false only when nothing could be done (no room for any context). */
+    static bool repairGap(float* x, int numSamples, int gapStart, int gapEnd, int order, int context,
+                          bool* usedFallback = nullptr);
 
 private:
     ArModel() = delete;

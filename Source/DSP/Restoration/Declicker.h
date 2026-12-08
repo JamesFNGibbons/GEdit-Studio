@@ -55,6 +55,9 @@ public:
     /** Clicks repaired so far (counted per channel). */
     int getNumRepaired() const noexcept { return numRepaired; }
 
+    /** Repairs that fell back to a straight line instead of AR interpolation. */
+    int getNumFallbacks() const noexcept { return detector.getNumFallbacks(); }
+
     /** The repaired regions [start, end) in this stage's input stream positions (the first
         maxStoredRegions of them). */
     const std::vector<std::pair<juce::int64, juce::int64>>& getRepairedRegions() const noexcept
