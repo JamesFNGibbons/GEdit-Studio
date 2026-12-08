@@ -107,6 +107,7 @@ public:
             const int length = 48000;
             auto buffer = masteringtest::sine(2, length, 700.0, std::pow(10.0, -10.0 / 20.0), multibandRate);
             masteringtest::processInBlocks(effect, buffer, multibandBlock);
+            // Hard knee, 4:1, 30 dB over the threshold: (-10 + 40) * (1 - 1/4) = 22.5 dB at the sine's peak level.
             expectWithinAbsoluteError(static_cast<double>(effect.getGainReductionDb(1)), 22.5, 0.5);
             expectWithinAbsoluteError(static_cast<double>(effect.getGainReductionDb(0)), 0.0, 0.01);
             expectWithinAbsoluteError(static_cast<double>(effect.getGainReductionDb(2)), 0.0, 0.01);

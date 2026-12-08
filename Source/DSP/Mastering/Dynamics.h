@@ -97,14 +97,29 @@ struct AutoRelease
     void reset() noexcept { average = 0.0; }
 };
 
-/** Smoothed gain-change envelope with separate attack and release ("smooth branching" detector from Giannoulis et al.):
-    follows `targetDb` with the attack coefficient when the reduction deepens and the release one when it recovers.
-    Returns the new envelope value. */
-[[nodiscard]] inline double followGain(double envelopeDb, double targetDb, double attackCoefficient,
-                                       double releaseCoefficient) noexcept
+/** Gain-change envelope with separate attack and release: the "smooth decoupled" peak detector of Giannoulis et al.,
+    run on the gain change in dB. The release acts on a held copy of the target (it jumps down at once and recovers at
+    the release rate), and the attack then smooths that held value. Because the hold rides over the dips between
+    waveform peaks, a steady tone settles at the static curve's reduction for its peak level, without the ripple and
+    under-reading of a detector that applies attack and release to the instantaneous level. A plain value type, one
+    per channel or band. Audio thread. */
+struct GainEnvelope
 {
-    const auto coefficient = targetDb < envelopeDb ? attackCoefficient : releaseCoefficient;
-    return coefficient * envelopeDb + (1.0 - coefficient) * targetDb;
-}
+    /** The held target in dB (<= 0). */
+    double heldDb = 0.0;
+
+    /** The smoothed gain change in dB (<= 0): the value to apply. */
+    double envelopeDb = 0.0;
+
+    /** Advances by one sample towards `targetDb` and returns the new envelope value. */
+    double next(double targetDb, double attackCoefficient, double releaseCoefficient) noexcept
+    {
+        heldDb = std::min(targetDb, releaseCoefficient * heldDb + (1.0 - releaseCoefficient) * targetDb);
+        envelopeDb = attackCoefficient * envelopeDb + (1.0 - attackCoefficient) * heldDb;
+        return envelopeDb;
+    }
+
+    void reset() noexcept { heldDb = envelopeDb = 0.0; }
+};
 
 } // namespace gedit::dsp::dynamics

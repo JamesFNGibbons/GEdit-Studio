@@ -23,6 +23,7 @@
 #pragma once
 
 #include "DSP/Framework/Effect.h"
+#include "DSP/Mastering/Dynamics.h"
 #include "DSP/Mastering/LinkwitzRiley.h"
 
 #include <juce_dsp/juce_dsp.h>
@@ -104,7 +105,7 @@ private:
 
     struct BandState
     {
-        double envelopeDb = 0.0;
+        dynamics::GainEnvelope envelope;
         double audible = 1.0;  // solo/mute fade, 0 .. 1
         double bypassed = 0.0; // bypass fade, 0 .. 1
     };

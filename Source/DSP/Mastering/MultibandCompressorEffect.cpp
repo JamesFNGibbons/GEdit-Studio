@@ -144,7 +144,7 @@ void MultibandCompressorEffect::resetEffect()
     for (size_t band = 0; band < bandStates.size(); ++band)
     {
         auto& state = bandStates[band];
-        state.envelopeDb = 0.0;
+        state.envelope.reset();
         state.bypassed = mastering::isOn(bands[band].bypass) ? 1.0 : 0.0;
         state.audible = !anySolo || mastering::isOn(bands[band].solo) ? 1.0 : 0.0;
         gainReductionDb[band].store(0.0f, std::memory_order_relaxed);
@@ -259,14 +259,13 @@ void MultibandCompressorEffect::process(const juce::dsp::ProcessContextReplacing
 
             const auto target =
                 dynamics::compressorGainDb(dynamics::amplitudeToDb(peaks[band]), thresholdDb, ratio, kneeDb);
-            state.envelopeDb =
-                dynamics::followGain(state.envelopeDb, target, attackCoefficients[band], releaseCoefficients[band]);
+            const auto gainChangeDb = state.envelope.next(target, attackCoefficients[band], releaseCoefficients[band]);
             state.bypassed = fadeTowards(state.bypassed, bypassTargets[band], fadeCoefficient);
             state.audible = fadeTowards(state.audible, audibleTargets[band], fadeCoefficient);
 
-            const auto compressed = dynamics::dbToAmplitude(state.envelopeDb + makeupDb);
+            const auto compressed = dynamics::dbToAmplitude(gainChangeDb + makeupDb);
             gains[band] = (compressed + (1.0 - compressed) * state.bypassed) * state.audible;
-            deepest[band] = std::max(deepest[band], -state.envelopeDb * (1.0 - state.bypassed));
+            deepest[band] = std::max(deepest[band], -gainChangeDb * (1.0 - state.bypassed));
         }
 
         const auto outputGain = static_cast<double>(decibelsToGain(output.getNextValue()));
