@@ -27,6 +27,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
+#include <vector>
 
 namespace gedit::dsp
 {
@@ -44,6 +46,8 @@ constexpr double analysisTopHz = 1200.0;
 constexpr double minimumScore = 10.0;
 /** Score at which the automatically detected family is locked for the rest of the stream. */
 constexpr double lockScore = 20.0;
+/** Prominence over the surrounding spectrum for a harmonic to count as a clear hum line. */
+constexpr double strongHarmonicDb = 12.0;
 
 } // namespace
 
@@ -63,6 +67,9 @@ HumEstimate Dehummer::analyseSpectrum(const double* power, int numBins, double b
 
     const auto binOf = [binHz](double frequency) { return static_cast<int>(std::lround(frequency / binHz)); };
 
+    // The strongest bin in [low, high], but only if it is a true local peak inside the range: a
+    // maximum on the range's edge is the skirt of something outside it (a nearby musical partial),
+    // not a line at this frequency.
     const auto peakIn = [&](double low, double high, int& bestBin)
     {
         const int first = std::max(1, binOf(low));
@@ -74,6 +81,22 @@ HumEstimate Dehummer::analyseSpectrum(const double* power, int numBins, double b
             {
                 best = power[i];
                 bestBin = i;
+            }
+        if (bestBin <= first || bestBin >= last || !(power[bestBin] > power[bestBin - 1]) ||
+            !(power[bestBin] >= power[bestBin + 1]))
+        {
+            bestBin = -1;
+            return 0.0;
+        }
+        // It must also beat everything just outside the range. A window sidelobe of a louder
+        // partial nearby can be a local peak inside the range, but sidelobes shrink away from
+        // their source, so a bigger one (or the main lobe) then sits in this guard band.
+        const int guard = std::max(2, binOf(std::max(2.0, 8.0 * binHz)));
+        for (int i = std::max(1, first - guard); i <= std::min(numBins - 1, last + guard); ++i)
+            if (power[i] > best)
+            {
+                bestBin = -1;
+                return 0.0;
             }
         return best;
     };
@@ -108,33 +131,43 @@ HumEstimate Dehummer::analyseSpectrum(const double* power, int numBins, double b
         numCandidates = 1;
     }
 
+    // A family counts as hum only when at least two of its first six harmonics stand clearly
+    // (strongHarmonicDb) out of the spectrum around them.
     double bestBase = 0.0, bestScore = -1.0;
+    int bestStrong = 0;
     for (int c = 0; c < numCandidates; ++c)
     {
         const auto base = candidates[c];
         double score = 0.0;
+        int strong = 0;
         for (int k = 1; k <= 6; ++k)
         {
             if (k * base + searchWidth(k, base) + 12.0 >= topHz)
                 break;
             int bin = 0;
-            score += std::max(0.0, prominence(k * base, searchWidth(k, base), bin) - 6.0);
+            const auto prom = prominence(k * base, searchWidth(k, base), bin);
+            score += std::max(0.0, prom - 6.0);
+            if (prom >= strongHarmonicDb)
+                ++strong;
         }
         if (score > bestScore)
         {
             bestScore = score;
             bestBase = base;
+            bestStrong = strong;
         }
     }
 
     estimate.score = std::max(0.0, bestScore);
-    if (nominal <= 0.0 && bestScore < minimumScore)
+    if (nominal <= 0.0 && (bestScore < minimumScore || bestStrong < 2))
         return estimate;
     estimate.baseFrequency = bestBase;
 
-    // The fundamental from the interpolated peaks of the clear harmonics; higher harmonics pin it
-    // down more finely, so they weigh more.
-    double weightedSum = 0.0, weightSum = 0.0;
+    // The fundamental from the interpolated peaks of the clear harmonics (parabolic interpolation
+    // of the log power around each peak; bin n sits at n * binHz). Each harmonic gives an estimate
+    // f_k / k; those more than 0.15 Hz from the median are dropped, and the rest are averaged with
+    // the higher harmonics (which pin the fundamental down more finely) weighing more.
+    std::vector<std::pair<double, double>> estimates; // (fundamental, weight)
     for (int k = 1; k <= 6; ++k)
     {
         const auto search = searchWidth(k, bestBase);
@@ -142,7 +175,7 @@ HumEstimate Dehummer::analyseSpectrum(const double* power, int numBins, double b
             break;
         int bin = 0;
         const auto prom = prominence(k * bestBase, search, bin);
-        if (prom < 10.0 || bin < 1 || bin > numBins - 2)
+        if (prom < strongHarmonicDb || bin < 1 || bin > numBins - 2)
             continue;
         const auto left = std::log(power[bin - 1] + epsilon);
         const auto centre = std::log(power[bin] + epsilon);
@@ -150,12 +183,26 @@ HumEstimate Dehummer::analyseSpectrum(const double* power, int numBins, double b
         const auto curvature = left - 2.0 * centre + right;
         const auto offset = curvature < 0.0 ? std::clamp(0.5 * (left - right) / curvature, -0.5, 0.5) : 0.0;
         const auto frequency = (bin + offset) * binHz;
-        const auto weight = k * std::min(prom - 10.0, 30.0) + 1.0e-3;
-        weightedSum += weight * frequency / k;
-        weightSum += weight;
+        estimates.emplace_back(frequency / k, k * std::min(prom - strongHarmonicDb + 1.0, 30.0));
     }
-    estimate.fundamental =
-        weightSum > 0.0 ? std::clamp(weightedSum / weightSum, bestBase - 1.2, bestBase + 1.2) : bestBase;
+
+    estimate.fundamental = bestBase;
+    if (!estimates.empty())
+    {
+        std::vector<double> values;
+        for (const auto& e : estimates)
+            values.push_back(e.first);
+        const auto median = restoration::medianOf(values);
+        double weightedSum = 0.0, weightSum = 0.0;
+        for (const auto& e : estimates)
+            if (std::abs(e.first - median) <= 0.15)
+            {
+                weightedSum += e.second * e.first;
+                weightSum += e.second;
+            }
+        if (weightSum > 0.0)
+            estimate.fundamental = std::clamp(weightedSum / weightSum, bestBase - 1.2, bestBase + 1.2);
+    }
 
     const int harmonics = std::min(maxHarmonics, HumEstimate::maxHarmonics);
     for (int k = 1; k <= harmonics; ++k)
@@ -169,7 +216,7 @@ HumEstimate Dehummer::analyseSpectrum(const double* power, int numBins, double b
         estimate.prominenceDb[toSize(k - 1)] = prom;
         double sum = 0.0;
         if (bin >= 0)
-            for (int i = std::max(0, bin - 2); i <= std::min(numBins - 1, bin + 2); ++i)
+            for (int i = std::max(0, bin - 4); i <= std::min(numBins - 1, bin + 4); ++i)
                 sum += power[i];
         estimate.power[toSize(k - 1)] = sum;
     }

@@ -101,34 +101,87 @@ void ClickDetector::detect(const float* x, int length, int begin, int end, std::
             std::max(settings.threshold * sigma, settings.absoluteFloor + settings.relativeFloor * rms);
 
         for (int i = 0; i < n; ++i)
-            if (std::abs(ef[i]) > threshold && std::abs(eb[i]) > threshold)
-                flag[frameStart - begin + i] = 1;
+        {
+            const auto forwardHit = std::abs(ef[i]) > threshold ? 1 : 0;
+            const auto backwardHit = std::abs(eb[i]) > threshold ? 2 : 0;
+            flag[frameStart - begin + i] = static_cast<unsigned char>(forwardHit | backwardHit);
+        }
     }
 
+    // A click's core is where both directions agree (flag 3). The forward error smears up to p
+    // samples after a click and the backward error up to p before it, and inside a longer click a
+    // click-polluted model may predict part of it; so with extendSingleSided the core grows over
+    // the neighbouring samples either direction flags (at most 2p each side), covering the whole
+    // click instead of its sharpest samples.
+    const auto firstNew = regions.size();
     int i = 0;
     while (i < count)
     {
-        if (flag[i] == 0)
+        if (flag[i] != 3)
         {
             ++i;
             continue;
         }
 
-        const int first = i;
+        int first = i;
         int last = i;
         int j = i + 1;
         while (j < count && j - last <= settings.mergeDistance)
         {
-            if (flag[j] != 0)
+            if (flag[j] == 3)
                 last = j;
             ++j;
         }
 
+        if (settings.extendSingleSided)
+        {
+            const int core = first;
+            int misses = 0;
+            for (int k = first - 1; k >= 0 && core - k <= 2 * p && misses <= 2; --k)
+            {
+                if (flag[k] != 0)
+                {
+                    first = k;
+                    misses = 0;
+                }
+                else
+                {
+                    ++misses;
+                }
+            }
+            const int coreEnd = last;
+            misses = 0;
+            for (int k = last + 1; k < count && k - coreEnd <= 2 * p && misses <= 2; ++k)
+            {
+                if (flag[k] != 0)
+                {
+                    last = k;
+                    misses = 0;
+                }
+                else
+                {
+                    ++misses;
+                }
+            }
+        }
+
         const int start = std::max(p, begin + first - settings.padding);
         const int stop = std::min(length - p, begin + last + 1 + settings.padding);
-        if (stop > start && stop - start <= settings.maxLength)
-            regions.push_back({start, stop});
-        i = j;
+        if (stop > start)
+        {
+            if (regions.size() > firstNew && start <= regions.back().end)
+            {
+                // Overlaps the previous click once extended: one region.
+                regions.back().end = std::max(regions.back().end, stop);
+                if (regions.back().end - regions.back().start > settings.maxLength)
+                    regions.pop_back();
+            }
+            else if (stop - start <= settings.maxLength)
+            {
+                regions.push_back({start, stop});
+            }
+        }
+        i = std::max(j, last + 1);
     }
 }
 

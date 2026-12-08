@@ -46,7 +46,7 @@ struct HumEstimate
     double score = 0.0;
     /** Per harmonic k (index k - 1): its peak's height above the local spectral floor, in dB. */
     std::array<double, maxHarmonics> prominenceDb{};
-    /** Per harmonic: the power of its peak (the bins within +-2 of it). */
+    /** Per harmonic: the power of its peak (the bins within +-4 of it: the main lobe with 2x zero-padding). */
     std::array<double, maxHarmonics> power{};
 };
 
@@ -55,7 +55,9 @@ struct HumEstimate
 
     - Detection, every second, on a 3 s window centred on the block (1 s before, 1 s ahead): a
       Hann-windowed FFT of the channels' mix (about 0.17 Hz per bin at 44.1 kHz), scored for the
-      50 Hz and 60 Hz families by the prominence of their first 6 harmonics over the local floor.
+      50 Hz and 60 Hz families by the prominence of their first 6 harmonics over the local floor;
+      a family needs at least 2 harmonics 12 dB clear, each a true peak (not a nearby partial's
+      window skirt), or nothing is filtered and the output equals the input.
       With humFrequency 0 the family is chosen automatically and locked once clearly found; a
       non-zero humFrequency forces the nominal frequency.
     - Tracking: the fundamental is the prominence-weighted mean of the harmonics' interpolated peak

@@ -176,11 +176,12 @@ QualityReport QualityAssessor::assess(
 
     // Long frames (about 1.5 s) for hum.
     const int humSize = juce::nextPowerOfTwo(restoration::samplesFor(1.4, sampleRate));
-    juce::dsp::FFT humFft(Stft::getFftOrder(humSize));
+    const int humFftSize = 2 * humSize; // 2x zero-padding for precise peak interpolation
+    juce::dsp::FFT humFft(Stft::getFftOrder(humFftSize));
     const auto humWindow = restoration::makePeriodicHann(humSize);
-    std::vector<float> humBuffer(toSize(2 * humSize));
-    const auto humBinHz = sampleRate / humSize;
-    const int humBins = std::min(humSize / 2, static_cast<int>(std::ceil(1200.0 / humBinHz)) + 1);
+    std::vector<float> humBuffer(toSize(2 * humFftSize));
+    const auto humBinHz = sampleRate / humFftSize;
+    const int humBins = std::min(humFftSize / 2, static_cast<int>(std::ceil(1200.0 / humBinHz)) + 1);
     std::vector<double> humPower(toSize(humBins), 0.0);
     double humTotal = 0.0;
     int humFrames = 0;
@@ -278,10 +279,10 @@ QualityReport QualityAssessor::assess(
         auto* b = humBuffer.data();
         for (int n = 0; n < humSize; ++n)
             b[n] = frame[n] * humWindow[toSize(n)];
-        std::fill(b + humSize, b + 2 * humSize, 0.0f);
+        std::fill(b + humSize, b + 2 * humFftSize, 0.0f);
         humFft.performRealOnlyForwardTransform(b, true);
         auto* hp = humPower.data();
-        for (int k = 0; k <= humSize / 2; ++k)
+        for (int k = 0; k <= humFftSize / 2; ++k)
         {
             const auto power =
                 static_cast<double>(b[2 * k]) * b[2 * k] + static_cast<double>(b[2 * k + 1]) * b[2 * k + 1];

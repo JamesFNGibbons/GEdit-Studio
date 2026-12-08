@@ -43,6 +43,7 @@ ClickDetectorSettings makeDetectorSettings(float strength, double sampleRate)
     settings.mergeDistance = samplesFor(0.001, sampleRate);
     settings.padding = 1 + scaledFor(1, sampleRate);
     settings.maxLength = samplesFor(0.020, sampleRate);
+    settings.extendSingleSided = true;
     return settings;
 }
 

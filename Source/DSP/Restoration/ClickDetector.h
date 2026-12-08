@@ -48,6 +48,9 @@ struct ClickDetectorSettings
         synthetic material with a near-zero excitation doesn't flag rounding noise. */
     double absoluteFloor = 2.0e-5;
     double relativeFloor = 1.0e-3;
+    /** Grow each click over the neighbouring samples that only one prediction direction flags
+        (at most 2 * order each side), so longer or ringing clicks are covered whole. */
+    bool extendSingleSided = false;
 };
 
 /** A run of samples [start, end) judged to be a click, in buffer indices. */
