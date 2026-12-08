@@ -135,6 +135,14 @@ public:
     /** Samples added so far. */
     juce::int64 getSamplesProcessed() const noexcept { return peaks.length; }
 
+    /** A read-only copy of everything finished so far, for drawing a render as it streams in. Level 0
+        holds its finished buckets (the one still filling is left out, so the snapshot covers a whole
+        number of 64-sample buckets); every coarser level holds its finished buckets plus a provisional
+        last one merging the rest, so every level covers the same samples and summarise() works on it
+        at any zoom. The finished buckets are exactly those finish() will return. Copies the buckets
+        (about 11 bytes per 64 samples: a few MB at most); the builder carries on unchanged. */
+    WaveformPeaks snapshot() const;
+
     /** Flushes the partly filled buckets and returns the mipmap; the builder is then empty until
         prepared again. */
     WaveformPeaks finish();
@@ -150,6 +158,11 @@ private:
         bool isEmpty() const noexcept { return frames == 0; }
         void merge(const Accumulator& other) noexcept;
     };
+
+    /** Appends `acc` to `level` as one bucket. */
+    static void store(WaveformPeaks::Level& level, const Accumulator& acc);
+    /** A copy of `from` with room for `extra` more buckets. */
+    static WaveformPeaks::Level copyLevel(const WaveformPeaks::Level& from, size_t extra);
 
     /** Stores the pending bucket of `level` and, if `mergeUp`, merges it into the level above. */
     void emit(size_t level, bool mergeUp);

@@ -248,6 +248,67 @@ void WaveformPeaksBuilder::process(const float* left, const float* right, int nu
     }
 }
 
+void WaveformPeaksBuilder::store(WaveformPeaks::Level& level, const Accumulator& acc)
+{
+    level.mins.push_back(acc.min);
+    level.maxs.push_back(acc.max);
+    level.rms.push_back(encodeRms(std::sqrt(acc.sumSquares / (2.0 * static_cast<double>(acc.frames)))));
+    level.reduction.push_back(encodeReduction(acc.reduction));
+}
+
+WaveformPeaks::Level WaveformPeaksBuilder::copyLevel(const WaveformPeaks::Level& from, size_t extra)
+{
+    WaveformPeaks::Level to;
+    const auto size = from.mins.size() + extra;
+    to.mins.reserve(size);
+    to.maxs.reserve(size);
+    to.rms.reserve(size);
+    to.reduction.reserve(size);
+    to.mins.assign(from.mins.begin(), from.mins.end());
+    to.maxs.assign(from.maxs.begin(), from.maxs.end());
+    to.rms.assign(from.rms.begin(), from.rms.end());
+    to.reduction.assign(from.reduction.begin(), from.reduction.end());
+    return to;
+}
+
+WaveformPeaks WaveformPeaksBuilder::snapshot() const
+{
+    WaveformPeaks result;
+    result.sampleRate = peaks.sampleRate;
+    if (peaks.levels.empty() || peaks.levels.front().mins.empty())
+        return result;
+
+    // Level 0: its finished buckets only, so the snapshot ends on a bucket boundary.
+    const auto& finest = peaks.levels.front();
+    result.length = static_cast<juce::int64>(finest.mins.size()) * WaveformPeaks::samplesPerBucket;
+    const auto numLevels = juce::jmax(peaks.levels.size(), pending.size());
+    result.levels.reserve(numLevels);
+    result.levels.push_back(copyLevel(finest, 0));
+    if (finest.mins.size() == 1)
+        return result;
+
+    // Above it: the finished buckets, then a provisional one with what is pending at this level plus
+    // the provisional bucket of the level below (which, at level 1, is nothing: level 0's unfinished
+    // bucket is left out). So each level covers exactly level 0's finished buckets.
+    Accumulator carry;
+    for (size_t level = 1; level < numLevels; ++level)
+    {
+        auto provisional = level < pending.size() ? pending[level] : Accumulator{};
+        provisional.merge(carry);
+        auto copy = level < peaks.levels.size() ? copyLevel(peaks.levels[level], 1) : WaveformPeaks::Level{};
+        if (!provisional.isEmpty())
+            store(copy, provisional);
+        if (copy.mins.empty())
+            break;
+        const auto buckets = copy.mins.size();
+        result.levels.push_back(std::move(copy));
+        carry = provisional;
+        if (buckets == 1)
+            break; // this level covers everything: any above would repeat it
+    }
+    return result;
+}
+
 void WaveformPeaksBuilder::emit(size_t level, bool mergeUp)
 {
     if (level >= peaks.levels.size())
@@ -260,11 +321,7 @@ void WaveformPeaksBuilder::emit(size_t level, bool mergeUp)
     if (acc.isEmpty())
         return;
 
-    auto& l = peaks.levels[level];
-    l.mins.push_back(acc.min);
-    l.maxs.push_back(acc.max);
-    l.rms.push_back(encodeRms(std::sqrt(acc.sumSquares / (2.0 * static_cast<double>(acc.frames)))));
-    l.reduction.push_back(encodeReduction(acc.reduction));
+    store(peaks.levels[level], acc);
 
     if (!mergeUp)
         return;
