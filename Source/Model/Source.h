@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -23,11 +23,22 @@
 #pragma once
 
 #include <juce_core/juce_core.h>
+#include <juce_data_structures/juce_data_structures.h>
 
 #include <optional>
 
 namespace gedit::model
 {
+
+/** A juce::ValueTree held by value in the document: compared by content (isEquivalentTo), so a
+    Source holding one still compares, saves and undoes like plain data. Never modified in place:
+    a change replaces the whole tree. */
+struct StoredTree
+{
+    juce::ValueTree tree;
+
+    bool operator==(const StoredTree& other) const { return tree.isEquivalentTo(other.tree); }
+};
 
 /** A file's musical key as stored in the document: the tonic's pitch class and major or minor.
     dsp::analysis::MusicalKey gives it its names ("A minor", "8A"). */
@@ -61,6 +72,16 @@ struct Source
     std::optional<SourceKey> key = std::nullopt;
     /** How sure the detection was of `key`, 0..1; below about 0.15 it is a guess. */
     double keyConfidence = 0.0;
+    /** A restored version of another source (issue #90, "Original and restored versions"): the id of
+        the original it was restored from, which the edit keeps so the user can switch back
+        (Edit::useSourceVersion). Null for an ordinary file. */
+    juce::Uuid restoredFrom = juce::Uuid::null();
+    /** The restoration settings that made this file (dsp::RestorationSettings::toValueTree()); an
+        invalid tree unless restoredFrom is set. */
+    StoredTree restoration = {};
+
+    /** True for a restored version of another source. */
+    bool isRestored() const noexcept { return !restoredFrom.isNull(); }
 
     JUCE_BEGIN_IGNORE_WARNINGS_GCC_LIKE("-Wfloat-equal") // exact compare is intended (change detection)
     bool operator==(const Source&) const = default;

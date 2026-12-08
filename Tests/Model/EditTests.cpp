@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -980,6 +980,86 @@ public:
             const auto copies = middle.copyClips({middle.getClips()[0].id}, 60.0, 0, PlaceMode::crossfade);
             expectEquals(middle.getClips().size(), static_cast<size_t>(5)); // C is split around the copy
             expect(!middle.findClip(copies[0])->fadeIn.isActive() && !middle.findClip(copies[0])->fadeOut.isActive());
+        }
+
+        beginTest("Restored audio swaps a source's clips in one undo step and can switch back");
+        {
+            Edit e;
+            load(e);
+            e.splitAt(16.0);
+            const auto tmp = juce::File::getSpecialLocation(juce::File::tempDirectory);
+            const auto other = e.addTrackWithFile(tmp.getChildFile("b.wav"), 30.0, BeatGrid(120.0, 0.0, 4));
+            const auto originalId = e.getClips().front().sourceId;
+            e.setSourceKey(originalId, SourceKey{9, true}, 0.8);
+            const auto before = e.getProjectState();
+
+            juce::ValueTree settings("Restoration");
+            settings.setProperty("dehiss", 0.4, nullptr);
+            const auto restoredId = e.useRestoredAudio(originalId, tmp.getChildFile("a-restored.wav"), 60.0, settings);
+            expect(!restoredId.isNull());
+            const auto* restored = e.findSource(restoredId);
+            expect(restored != nullptr && restored->restoredFrom == originalId && restored->isRestored());
+            expect(restored->restoration.tree.isEquivalentTo(settings));
+            expect(restored->key == std::optional<SourceKey>(SourceKey{9, true}));
+            expect(e.getPrimarySource()->id == originalId); // the original stays first
+            for (const auto& c : e.getClips())
+                expect(c.sourceId == restoredId);
+            expect(e.findTrack(other)->clips.front().sourceId != restoredId); // other files are untouched
+            expect(e.isUsingRestored(originalId) && e.isUsingRestored(restoredId));
+            expect(e.findOriginalSource(restoredId)->id == originalId);
+            expect(e.findRestoredSource(originalId)->id == restoredId);
+
+            // Clips keep their positions and ranges.
+            for (size_t i = 0; i < before.tracks[0].clips.size(); ++i)
+            {
+                const auto& a = before.tracks[0].clips[i];
+                const auto& b = e.getClips()[i];
+                expect(a.id == b.id);
+                expectNear(a.timelineStartBeats, b.timelineStartBeats);
+                expectNear(a.sourceStartSeconds, b.sourceStartSeconds);
+                expectNear(a.sourceEndSeconds, b.sourceEndSeconds);
+            }
+
+            e.undo();
+            expect(e.getProjectState() == before); // one step
+            e.redo();
+            expect(e.getClips().front().sourceId == restoredId);
+
+            // Use Original keeps the restored version for Use Restored, and the grid follows the clips.
+            e.setSourceGrid(restoredId, 126.0, 0.25);
+            expect(e.useSourceVersion(restoredId, false));
+            expect(e.getClips().front().sourceId == originalId);
+            expect(!e.isUsingRestored(originalId));
+            expect(e.findRestoredSource(originalId) != nullptr);
+            expectNear(e.findSource(originalId)->bpm, 126.0);
+            expect(!e.useSourceVersion(originalId, false)); // nothing to change
+            expect(e.useSourceVersion(originalId, true));
+            expect(e.getClips().front().sourceId == restoredId);
+            e.undo();
+            expect(e.getClips().front().sourceId == originalId);
+            e.redo();
+
+            // Deleting another track keeps both versions; restoring again replaces the restored one.
+            e.removeTrack(other);
+            expect(e.findSource(originalId) != nullptr && e.findSource(restoredId) != nullptr);
+            const auto again = e.useRestoredAudio(restoredId, tmp.getChildFile("a-restored-2.wav"), 60.0, settings);
+            expect(e.findSource(restoredId) == nullptr);
+            expect(e.findRestoredSource(originalId)->id == again);
+            expect(e.findSource(again)->restoredFrom == originalId);
+            expectEquals(e.getSources().size(), static_cast<size_t>(2));
+
+            // Deleting the track drops both.
+            e.removeTrack(e.getTracks().front().id);
+            expect(e.getSources().empty());
+
+            // Unknown sources and empty files change nothing.
+            Edit f;
+            load(f);
+            expect(f.useRestoredAudio(juce::Uuid(), tmp.getChildFile("x.wav"), 60.0, settings).isNull());
+            expect(
+                f.useRestoredAudio(f.getClips().front().sourceId, tmp.getChildFile("x.wav"), 0.0, settings).isNull());
+            expect(!f.useSourceVersion(f.getClips().front().sourceId, true));
+            expect(!f.getUndoManager().canUndo());
         }
     }
 };

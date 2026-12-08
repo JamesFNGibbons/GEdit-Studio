@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -338,17 +338,173 @@ void Edit::setSourceKey(const juce::Uuid& sourceId, std::optional<SourceKey> key
            });
 }
 
+// --- original and restored versions -----------------------------------------------------------
+juce::Uuid Edit::originalIdIn(const State& s, const juce::Uuid& sourceId)
+{
+    const auto it =
+        std::find_if(s.sources.begin(), s.sources.end(), [&](const Source& src) { return src.id == sourceId; });
+    if (it == s.sources.end())
+        return juce::Uuid::null();
+    if (it->isRestored() &&
+        std::any_of(s.sources.begin(), s.sources.end(), [&](const Source& src) { return src.id == it->restoredFrom; }))
+        return it->restoredFrom;
+    return it->id;
+}
+
+const Source* Edit::findOriginalSource(const juce::Uuid& sourceId) const
+{
+    return findSource(originalIdIn(state, sourceId));
+}
+
+const Source* Edit::findRestoredSource(const juce::Uuid& sourceId) const
+{
+    const auto originalId = originalIdIn(state, sourceId);
+    if (originalId.isNull())
+        return nullptr;
+    for (const auto& src : state.sources)
+        if (src.restoredFrom == originalId)
+            return &src;
+    return nullptr;
+}
+
+bool Edit::isUsingRestored(const juce::Uuid& sourceId) const
+{
+    const auto* restored = findRestoredSource(sourceId);
+    if (restored == nullptr)
+        return false;
+    for (const auto& t : state.tracks)
+        for (const auto& c : t.clips)
+            if (c.sourceId == restored->id)
+                return true;
+    return false;
+}
+
+juce::Uuid Edit::useRestoredAudio(const juce::Uuid& sourceId, const juce::File& file, double lengthSeconds,
+                                  const juce::ValueTree& settings)
+{
+    juce::Uuid added = juce::Uuid::null();
+    if (!(lengthSeconds > 0.0) || findSource(sourceId) == nullptr)
+        return added;
+
+    modify("Restore Audio",
+           [&](State& s)
+           {
+               added = juce::Uuid::null();
+               const auto originalId = originalIdIn(s, sourceId);
+               const auto current = std::find_if(s.sources.begin(), s.sources.end(),
+                                                 [&](const Source& src) { return src.id == sourceId; });
+               if (originalId.isNull() || current == s.sources.end())
+                   return;
+
+               // The version the clips play now gives the tempo, bar 1 and key (they may have been
+               // set since the original was added).
+               Source restored = *current;
+               restored.id = juce::Uuid();
+               restored.file = file;
+               restored.lengthSeconds = lengthSeconds;
+               restored.restoredFrom = originalId;
+               restored.restoration = StoredTree{settings.createCopy()};
+
+               // An earlier restored version is replaced by this one.
+               juce::Uuid previous = juce::Uuid::null();
+               for (const auto& src : s.sources)
+                   if (src.restoredFrom == originalId)
+                       previous = src.id;
+
+               for (auto& t : s.tracks)
+                   for (auto& c : t.clips)
+                   {
+                       if (c.sourceId != originalId && (previous.isNull() || c.sourceId != previous))
+                           continue;
+                       const auto end = std::min(c.sourceEndSeconds, lengthSeconds);
+                       if (end <= c.sourceStartSeconds)
+                           continue; // a clip wholly past the restored file's end keeps the original
+                       c.sourceId = restored.id;
+                       c.sourceEndSeconds = end;
+                   }
+
+               if (!previous.isNull())
+                   std::erase_if(s.sources, [&](const Source& src) { return src.id == previous; });
+               s.sources.push_back(std::move(restored));
+               added = s.sources.back().id;
+           });
+    return added;
+}
+
+bool Edit::useSourceVersion(const juce::Uuid& sourceId, bool restored)
+{
+    bool changed = false;
+    modify(restored ? "Use Restored" : "Use Original",
+           [&](State& s)
+           {
+               changed = false;
+               const auto originalId = originalIdIn(s, sourceId);
+               if (originalId.isNull())
+                   return;
+               const auto byId = [&](const juce::Uuid& id)
+               {
+                   return std::find_if(s.sources.begin(), s.sources.end(),
+                                       [&](const Source& src) { return src.id == id; });
+               };
+               const auto version = std::find_if(s.sources.begin(), s.sources.end(),
+                                                 [&](const Source& src) { return src.restoredFrom == originalId; });
+               const auto original = byId(originalId);
+               if (version == s.sources.end() || original == s.sources.end())
+                   return;
+
+               const auto from = restored ? original : version;
+               const auto to = restored ? version : original;
+               const auto toId = to->id;
+               const auto fromId = from->id;
+               const auto toLength = to->lengthSeconds;
+               for (auto& t : s.tracks)
+                   for (auto& c : t.clips)
+                   {
+                       if (c.sourceId != fromId)
+                           continue;
+                       const auto end = std::min(c.sourceEndSeconds, toLength);
+                       if (end <= c.sourceStartSeconds)
+                           continue;
+                       c.sourceId = toId;
+                       c.sourceEndSeconds = end;
+                       changed = true;
+                   }
+
+               // The grid and key go with the clips: a tempo set on one version carries over.
+               if (changed)
+               {
+                   to->bpm = from->bpm;
+                   to->firstBeatSeconds = from->firstBeatSeconds;
+                   to->key = from->key;
+                   to->keyConfidence = from->keyConfidence;
+               }
+           });
+    return changed;
+}
+
 void Edit::removeUnusedSources(State& s)
 {
+    const auto used = [&](const juce::Uuid& id)
+    {
+        for (const auto& t : s.tracks)
+            for (const auto& c : t.clips)
+                if (c.sourceId == id)
+                    return true;
+        return false;
+    };
+
+    // Decided before erasing anything: an original or restored version stays while the other is used.
+    std::vector<juce::Uuid> keep;
+    for (const auto& src : s.sources)
+    {
+        bool kept = used(src.id) || (src.isRestored() && used(src.restoredFrom));
+        for (const auto& other : s.sources)
+            kept = kept || (other.restoredFrom == src.id && used(other.id));
+        if (kept)
+            keep.push_back(src.id);
+    }
     std::erase_if(s.sources,
-                  [&](const Source& src)
-                  {
-                      for (const auto& t : s.tracks)
-                          for (const auto& c : t.clips)
-                              if (c.sourceId == src.id)
-                                  return false;
-                      return true;
-                  });
+                  [&](const Source& src) { return std::find(keep.begin(), keep.end(), src.id) == keep.end(); });
 
     // The grid's bar 1 follows whichever source is now first.
     if (!s.sources.empty())

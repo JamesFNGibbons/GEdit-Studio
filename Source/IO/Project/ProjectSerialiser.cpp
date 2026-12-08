@@ -4,7 +4,7 @@
  *
  * Author:   James Gibbons
  * Created:  2026-12-07
- * Modified: 2026-12-07
+ * Modified: 2026-12-08
  *
  * This program is free software: you can redistribute it and/or modify it under the terms of the
  * GNU General Public License as published by the Free Software Foundation, either version 3 of the
@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <vector>
 
 namespace gedit::io
 {
@@ -95,6 +96,46 @@ juce::Uuid uuidOrNew(const juce::var& v)
     juce::Uuid id(v.toString());
     return id.isNull() ? juce::Uuid() : id;
 }
+
+/** A ValueTree as JSON ({"type", "properties", "children"}), keeping each property's type (number,
+    bool, string), so it loads back equivalent. */
+juce::var treeToJson(const juce::ValueTree& tree)
+{
+    auto object = makeObject();
+    set(object, "type", tree.getType().toString());
+    auto properties = makeObject();
+    for (int i = 0; i < tree.getNumProperties(); ++i)
+    {
+        const auto name = tree.getPropertyName(i);
+        const auto& value = tree.getProperty(name);
+        // Only plain values: a property that can't be written as JSON (binary, objects) is skipped.
+        if (value.isDouble() || value.isInt() || value.isInt64() || value.isBool() || value.isString())
+            set(properties, name, value);
+    }
+    set(object, "properties", properties);
+    juce::Array<juce::var> children;
+    for (const auto& child : tree)
+        children.add(treeToJson(child));
+    set(object, "children", children);
+    return object;
+}
+
+/** treeToJson()'s output as a ValueTree; an invalid tree if `json` isn't one. */
+juce::ValueTree treeFromJson(const juce::var& json, int depth = 0)
+{
+    const auto type = json["type"].toString();
+    if (json.getDynamicObject() == nullptr || type.isEmpty() || depth > 32)
+        return {};
+    juce::ValueTree tree{juce::Identifier(type)};
+    if (const auto* properties = json["properties"].getDynamicObject())
+        for (const auto& property : properties->getProperties())
+            tree.setProperty(property.name, property.value, nullptr);
+    if (const auto* children = json["children"].getArray())
+        for (const auto& child : *children)
+            if (const auto loaded = treeFromJson(child, depth + 1); loaded.isValid())
+                tree.appendChild(loaded, nullptr);
+    return tree;
+}
 } // namespace
 
 juce::var ProjectSerialiser::toJson(const model::Edit::ProjectState& project, const juce::File& projectFile)
@@ -127,6 +168,12 @@ juce::var ProjectSerialiser::toJson(const model::Edit::ProjectState& project, co
             set(key, "minor", s.key->isMinor);
             set(key, "confidence", s.keyConfidence);
             set(source, "key", key);
+        }
+        if (s.isRestored())
+        {
+            set(source, "restoredFrom", s.restoredFrom.toDashedString());
+            if (s.restoration.tree.isValid())
+                set(source, "restoration", treeToJson(s.restoration.tree));
         }
         sources.add(source);
     }
@@ -278,6 +325,13 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
             source.key = model::SourceKey{static_cast<int>(key["tonic"]), static_cast<bool>(key["minor"])};
             source.keyConfidence = juce::jlimit(0.0, 1.0, number(key, "confidence").value_or(0.0));
         }
+        // Optional: a restored version of another source (files saved before restoration have none).
+        if (const auto restoredFrom = s["restoredFrom"].toString(); restoredFrom.isNotEmpty())
+        {
+            source.restoredFrom = juce::Uuid(restoredFrom);
+            if (!source.restoredFrom.isNull())
+                source.restoration = model::StoredTree{treeFromJson(s["restoration"])};
+        }
 
         // The relative path first (the project moved with its audio), then the absolute path.
         const auto relative = s["relativePath"].toString();
@@ -360,6 +414,34 @@ juce::Result ProjectSerialiser::fromJson(const juce::var& json, const juce::File
         }
         project.tracks.push_back(track);
     }
+
+    // A restored file that is gone (e.g. the restore cache was cleared) while its original is still
+    // there: the clips play the original again, rather than asking the user to find a cache file.
+    const auto isMissing = [&found](const juce::Uuid& id)
+    {
+        return std::any_of(found.missingSources.begin(), found.missingSources.end(),
+                           [&](const MissingSource& m) { return m.sourceId == id; });
+    };
+    std::vector<juce::Uuid> dropped;
+    for (const auto& source : project.sources)
+    {
+        if (!source.isRestored() || !isMissing(source.id) || isMissing(source.restoredFrom))
+            continue;
+        if (std::none_of(project.sources.begin(), project.sources.end(),
+                         [&](const model::Source& s) { return s.id == source.restoredFrom; }))
+            continue;
+        for (auto& track : project.tracks)
+            for (auto& clip : track.clips)
+                if (clip.sourceId == source.id)
+                    clip.sourceId = source.restoredFrom;
+        dropped.push_back(source.id);
+    }
+    for (const auto& id : dropped)
+    {
+        std::erase_if(project.sources, [&](const model::Source& s) { return s.id == id; });
+        found.missingSources.removeIf([&](const MissingSource& m) { return m.sourceId == id; });
+    }
+    found.restoredVersionsDropped = static_cast<int>(dropped.size());
 
     out = std::move(project);
     report = std::move(found);
