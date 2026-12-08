@@ -102,8 +102,7 @@ juce::Result makeModelSeparator(const ai::ModelInfo& model, const StemSeparation
             if (const auto found = run.failed->find(model.id); found != run.failed->end())
             {
                 const auto& failedHere = found->second;
-                order.erase(std::remove_if(order.begin(), order.end(),
-                                           [&failedHere](ai::ExecutionProvider p)
+                order.erase(std::remove_if(order.begin(), order.end(), [&failedHere](ai::ExecutionProvider p)
                                            { return p != ai::ExecutionProvider::cpu && contains(failedHere, p); }),
                             order.end());
             }
@@ -115,7 +114,8 @@ juce::Result makeModelSeparator(const ai::ModelInfo& model, const StemSeparation
         if (run.phaseChanged)
             run.phaseChanged(ai::SeparationPhase::preparing, ai::ExecutionProvider::cpu);
         const io::ModelStore store;
-        const auto loaded = loadCatalogueModel(model, store, ai::ModelCatalogue::getInferenceOptions(model.id), separator);
+        const auto loaded =
+            loadCatalogueModel(model, store, ai::ModelCatalogue::getInferenceOptions(model.id), separator);
         if (loaded.wasOk() && run.phaseChanged)
             run.phaseChanged(ai::SeparationPhase::separating, ai::ExecutionProvider::cpu);
         return loaded;
@@ -164,8 +164,8 @@ juce::Result makeModelSeparator(const ai::ModelInfo& model, const StemSeparation
                 coreMLCache = cache.getCoreMLCacheFolder(key);
         }
         const io::ModelStore store;
-        return loadCatalogueModel(model, store, ai::ModelCatalogue::getInferenceOptions(model.id, provider, coreMLCache),
-                                  made);
+        return loadCatalogueModel(model, store,
+                                  ai::ModelCatalogue::getInferenceOptions(model.id, provider, coreMLCache), made);
     };
 
     separator = std::make_unique<ai::ProviderFallbackSeparator>(std::move(order), std::move(make), std::move(hooks),
@@ -526,8 +526,8 @@ private:
         switch (phase)
         {
             case ai::SeparationPhase::preparing:
-                return juce::String(juce::CharPointer_UTF8(onGpu ? "Preparing the GPU\xe2\x80\xa6"
-                                                                 : "Loading the model\xe2\x80\xa6"));
+                return juce::String(
+                    juce::CharPointer_UTF8(onGpu ? "Preparing the GPU\xe2\x80\xa6" : "Loading the model\xe2\x80\xa6"));
             case ai::SeparationPhase::checking:
                 return juce::String(juce::CharPointer_UTF8("Checking the GPU\xe2\x80\xa6"));
             case ai::SeparationPhase::separating: break;
@@ -580,8 +580,9 @@ juce::Result separateOnce(const StemSeparationRequest& request, const StemSepara
     std::unique_ptr<ai::Separator> separator;
     if (options.makeSeparator)
         status.setPhase(ai::SeparationPhase::preparing, ai::ExecutionProvider::cpu);
-    const auto made = options.makeSeparator ? options.makeSeparator(request.quality, separator)
-                                            : StemSeparationJob::makeCatalogueSeparator(request.quality, separator, run);
+    const auto made = options.makeSeparator
+                          ? options.makeSeparator(request.quality, separator)
+                          : StemSeparationJob::makeCatalogueSeparator(request.quality, separator, run);
     if (made.failed() || separator == nullptr)
         return made.failed() ? made : juce::Result::fail("Couldn't create the separator.");
     if (context.isCancelled())

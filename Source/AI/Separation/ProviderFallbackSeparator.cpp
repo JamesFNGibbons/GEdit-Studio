@@ -241,8 +241,8 @@ juce::Result ProviderFallbackSeparator::separate(const juce::AudioBuffer<float>&
     stems.assign(producedStems.size(), juce::AudioBuffer<float>(mix.getNumChannels(), numSamples));
 
     int readPosition = 0, writePosition = 0;
-    const MixReader readMix = [&mix, &readPosition, numSamples](juce::AudioBuffer<float>& dest, int destStart,
-                                                                int count)
+    const MixReader readMix =
+        [&mix, &readPosition, numSamples](juce::AudioBuffer<float>& dest, int destStart, int count)
     {
         const auto available = juce::jlimit(0, count, numSamples - readPosition);
         for (int c = 0; c < dest.getNumChannels(); ++c)
@@ -257,8 +257,8 @@ juce::Result ProviderFallbackSeparator::separate(const juce::AudioBuffer<float>&
         readPosition += available;
         return juce::Result::ok();
     };
-    const StemWriter writeStems = [&stems, &writePosition, numSamples](
-                                      const std::vector<juce::AudioBuffer<float>>& blocks, int start, int count)
+    const StemWriter writeStems =
+        [&stems, &writePosition, numSamples](const std::vector<juce::AudioBuffer<float>>& blocks, int start, int count)
     {
         if (count > numSamples - writePosition || blocks.size() != stems.size())
             return juce::Result::fail("The separation produced the wrong amount of audio.");
@@ -286,8 +286,8 @@ juce::Result ProviderFallbackSeparator::runSettled(int length, const MixReader& 
             downstreamFailed = true;
         return loaded;
     };
-    const StemWriter write = [&writeStems, &downstreamFailed](const std::vector<juce::AudioBuffer<float>>& blocks,
-                                                              int start, int count)
+    const StemWriter write =
+        [&writeStems, &downstreamFailed](const std::vector<juce::AudioBuffer<float>>& blocks, int start, int count)
     {
         auto written = writeStems(blocks, start, count);
         if (written.failed())

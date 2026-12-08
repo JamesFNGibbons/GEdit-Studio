@@ -124,7 +124,6 @@ std::optional<AccelerationMode> AccelerationSettings::fromString(const juce::Str
     return std::nullopt;
 }
 
-
 // --- memory budget ----------------------------------------------------------------------------------
 std::int64_t FootprintBudget::compute(std::optional<std::int64_t> physicalBytes,
                                       std::optional<std::int64_t> footprintBytes)
@@ -509,7 +508,6 @@ juce::Result ProviderSelector::choose(const juce::String& key, AccelerationMode 
     choice.provider = decision.provider;
     return store(cache, key, decision, finished);
 }
-
 
 // --- GPU first --------------------------------------------------------------------------------------
 namespace

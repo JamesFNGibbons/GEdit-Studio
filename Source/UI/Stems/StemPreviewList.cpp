@@ -116,8 +116,9 @@ public:
     /** Takes in the peaks that have arrived since the last call and repaints. */
     void refresh()
     {
-        updateColumns();
         const auto& shown = owner.preview;
+        ranges = shown != nullptr ? shown->getReadyRanges(index) : std::vector<engine::StemPreview::Range>{};
+        updateColumns();
         button.setEnabled(shown != nullptr && shown->getNumSamplesAudible(index) > 0);
         setMouseCursor(button.isEnabled() ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
@@ -134,6 +135,7 @@ public:
         area.removeFromLeft(innerGap);
         wave = area;
         columns.clear();
+        columnReady.clear();
         refresh();
     }
 
@@ -153,42 +155,60 @@ public:
 
         const bool started = shown != nullptr && shown->hasStarted();
         const auto length = started ? shown->getLength() : juce::int64{0};
-        const auto done = started ? shown->getNumSamplesReady(index) : juce::int64{0};
-        const auto fraction = length > 0 ? static_cast<double>(done) / static_cast<double>(length) : 0.0;
-        const auto edgeX = bed.getX() + static_cast<float>(fraction) * bed.getWidth();
+        const auto toX = [&bed, length](juce::int64 sample)
+        {
+            const auto fraction = length > 0 ? static_cast<double>(sample) / static_cast<double>(length) : 0.0;
+            return bed.getX() + static_cast<float>(juce::jlimit(0.0, 1.0, fraction)) * bed.getWidth();
+        };
 
-        // Still to come: a dim bed with a centre line.
+        // Still to come: a dim bed with a centre line, everywhere outside the ready stretches (which
+        // may start anywhere: a separation from the playhead wraps round to the start).
         const auto midY = bed.getCentreY();
-        g.setColour(theme::stemsPreviewPending);
-        g.fillRect(juce::Rectangle<float>(edgeX, bed.getY(), bed.getRight() - edgeX, bed.getHeight()));
-        g.setColour(theme::stemsPreviewCentreLine);
-        g.fillRect(juce::Rectangle<float>(edgeX, midY - 0.5f, bed.getRight() - edgeX, 1.0f));
+        juce::int64 from = 0;
+        const auto drawPending = [&](juce::int64 start, juce::int64 end)
+        {
+            if (end <= start && length > 0)
+                return;
+            const auto left = length > 0 ? toX(start) : bed.getX();
+            const auto right = length > 0 ? toX(end) : bed.getRight();
+            g.setColour(theme::stemsPreviewPending);
+            g.fillRect(juce::Rectangle<float>(left, bed.getY(), right - left, bed.getHeight()));
+            g.setColour(theme::stemsPreviewCentreLine);
+            g.fillRect(juce::Rectangle<float>(left, midY - 0.5f, right - left, 1.0f));
+        };
+        for (const auto& range : ranges)
+        {
+            drawPending(from, range.start);
+            from = range.end;
+        }
+        drawPending(from, length);
 
         // Separated: one bar per pixel column, min to max, in the stem's colour.
         const auto halfHeight = bed.getHeight() * 0.5f - 2.0f;
         g.setColour(colour.withAlpha(theme::stemsPreviewWaveAlpha));
         for (size_t x = 0; x < columns.size(); ++x)
         {
+            if (!columnReady[x])
+                continue;
             const auto top = midY - juce::jlimit(0.0f, 1.0f, columns[x].maximum) * halfHeight;
             const auto bottom = midY - juce::jlimit(-1.0f, 0.0f, columns[x].minimum) * halfHeight;
             g.fillRect(
                 juce::Rectangle<float>(bed.getX() + static_cast<float>(x), top, 1.0f, std::max(1.0f, bottom - top)));
         }
 
-        if (!started || done == 0)
+        if (ranges.empty())
         {
             g.setColour(theme::textDim);
             g.setFont(theme::font(theme::stemsHintHeight));
-            const auto waiting =
-                !owner.running ? juce::String("Not separated")
-                : started      ? (owner.pendingText.isNotEmpty() ? owner.pendingText : juce::String("Separating..."))
-                               : juce::String("Loading the model...");
-            g.drawText(waiting, wave.reduced(8, 0), juce::Justification::centredLeft, true);
+            g.drawText(getWaitingText(), wave.reduced(8, 0), juce::Justification::centredLeft, true);
         }
 
-        // The generating edge: a soft band that pulses behind a bright line, while there is more to come.
-        if (owner.running && started && done > 0 && done < length)
+        // The generating edge: a soft band that pulses behind a bright line, where the separator is
+        // writing, while there is more to come.
+        const auto edge = started ? shown->getLastWrittenEnd(index) : juce::int64{-1};
+        if (owner.running && edge > 0 && edge < length && !shown->isComplete())
         {
+            const auto edgeX = toX(edge);
             const auto phase = static_cast<float>(juce::Time::getMillisecondCounter() % 1200u) / 1200.0f;
             const auto pulse = 0.6f + 0.4f * std::sin(phase * juce::MathConstants<float>::twoPi);
             const auto glow = theme::stemsPreviewEdgeGlow.withMultipliedAlpha(pulse);
@@ -203,8 +223,7 @@ public:
         // Where this stem's audition is.
         if (owner.auditioning == index && length > 0 && shown->getSampleRate() > 0.0)
         {
-            const auto played = owner.auditionSeconds * shown->getSampleRate() / static_cast<double>(length);
-            const auto x = bed.getX() + static_cast<float>(juce::jlimit(0.0, 1.0, played)) * bed.getWidth();
+            const auto x = toX(static_cast<juce::int64>(owner.auditionSeconds * shown->getSampleRate()));
             g.setColour(theme::stemsPreviewPlayhead);
             g.fillRect(juce::Rectangle<float>(x - 0.5f, bed.getY(), 1.0f, bed.getHeight()));
         }
@@ -215,17 +234,39 @@ public:
         const auto& shown = owner.preview;
         if (shown == nullptr || !wave.contains(e.getPosition()) || wave.getWidth() <= 0)
             return;
-        const auto length = shown->getLength();
-        const auto audible = shown->getNumSamplesAudible(index);
         const auto fraction = static_cast<double>(e.x - wave.getX()) / static_cast<double>(wave.getWidth());
-        const auto sample = static_cast<juce::int64>(fraction * static_cast<double>(length));
-        if (audible > 0 && sample < audible)
+        const auto sample = static_cast<juce::int64>(fraction * static_cast<double>(shown->getLength()));
+        // Only where it is separated: the stretch under the click.
+        if (shown->getNumSamplesAudible(index) > 0 && engine::StemPreview::findRange(ranges, sample).has_value())
             owner.play(index, std::max(juce::int64{0}, sample));
     }
 
 private:
-    /** Extends `columns` (one min/max per pixel of the waveform) over the peaks that are ready.
-        A column is computed once, when all of its peaks have arrived. */
+    /** What an empty waveform says: the phase the separation is in. */
+    juce::String getWaitingText() const
+    {
+        const auto& shown = owner.preview;
+        if (!owner.running)
+            return "Not separated";
+        const auto phase = shown != nullptr ? shown->getPhase() : std::nullopt;
+        const bool onGpu = shown != nullptr && shown->isOnGpu();
+        if (!phase.has_value())
+            return juce::String(juce::CharPointer_UTF8("Starting\xe2\x80\xa6"));
+        switch (*phase)
+        {
+            case ai::SeparationPhase::preparing:
+                return juce::String(
+                    juce::CharPointer_UTF8(onGpu ? "Preparing the GPU\xe2\x80\xa6" : "Loading the model\xe2\x80\xa6"));
+            case ai::SeparationPhase::checking:
+                return juce::String(juce::CharPointer_UTF8("Checking the GPU\xe2\x80\xa6"));
+            case ai::SeparationPhase::separating: break;
+        }
+        return owner.pendingText.isNotEmpty() ? owner.pendingText
+                                              : juce::String(juce::CharPointer_UTF8("Separating\xe2\x80\xa6"));
+    }
+
+    /** Fills in the columns (one min/max per pixel of the waveform) whose peaks have all arrived,
+        wherever they are. A column is computed once. */
     void updateColumns()
     {
         const auto& shown = owner.preview;
@@ -233,28 +274,34 @@ private:
         if (shown == nullptr || !shown->hasStarted() || width <= 0)
         {
             columns.clear();
+            columnReady.clear();
             return;
         }
         const auto total = shown->getNumPeaks();
-        if (total != columnsPeaks || static_cast<int>(columns.capacity()) < width)
+        if (total != columnsPeaks || columns.size() != static_cast<size_t>(width))
         {
-            columns.clear();
-            columns.reserve(static_cast<size_t>(width));
+            columns.assign(static_cast<size_t>(width), {});
+            columnReady.assign(static_cast<size_t>(width), false);
             columnsPeaks = total;
         }
-        if (total <= 0)
+        if (total <= 0 || ranges.empty())
             return;
 
-        const auto ready = shown->getNumPeaksReady(index);
+        const auto length = shown->getLength();
         const auto w = static_cast<juce::int64>(width);
         const auto peaks = static_cast<juce::int64>(total);
-        while (columns.size() < static_cast<size_t>(width))
+        for (size_t x = 0; x < columns.size(); ++x)
         {
-            const auto x = static_cast<juce::int64>(columns.size());
-            const auto first = static_cast<int>(x * peaks / w);
-            const auto last = std::max(first + 1, static_cast<int>((x + 1) * peaks / w));
-            if (last > ready)
-                break;
+            if (columnReady[x])
+                continue;
+            const auto first = static_cast<int>(static_cast<juce::int64>(x) * peaks / w);
+            const auto last = std::max(first + 1, static_cast<int>((static_cast<juce::int64>(x) + 1) * peaks / w));
+            bool ready = true;
+            for (int p = first; p < last && ready; ++p)
+                ready = engine::StemPreview::isPeakCovered(ranges, p, length);
+            if (!ready)
+                continue;
+
             auto column = shown->getPeak(index, first);
             for (int p = first + 1; p < last; ++p)
             {
@@ -262,7 +309,8 @@ private:
                 column.minimum = std::min(column.minimum, peak.minimum);
                 column.maximum = std::max(column.maximum, peak.maximum);
             }
-            columns.push_back(column);
+            columns[x] = column;
+            columnReady[x] = true;
         }
     }
 
@@ -272,7 +320,9 @@ private:
     const juce::Colour colour;
     PlayButton button;
     juce::Rectangle<int> chip, label, wave;
+    std::vector<engine::StemPreview::Range> ranges; // ready, as of the last refresh()
     std::vector<engine::StemPreview::Peak> columns;
+    std::vector<bool> columnReady;
     int columnsPeaks = 0;
 
     JUCE_DECLARE_NON_COPYABLE(Row)
@@ -394,9 +444,13 @@ void StemPreviewList::updateTimer()
 void StemPreviewList::rowButtonClicked(size_t stem)
 {
     if (auditioning == stem)
+    {
         stop();
-    else
-        play(stem, 0);
+        return;
+    }
+    // From the start, or from the first stretch that is ready (a separation from the playhead).
+    const auto range = preview != nullptr ? preview->getAudibleRange(stem, 0) : std::nullopt;
+    play(stem, range.has_value() ? range->start : 0);
 }
 
 void StemPreviewList::play(size_t stem, juce::int64 startSample)

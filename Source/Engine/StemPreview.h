@@ -168,7 +168,7 @@ public:
     void stemWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, int numSamples) override;
     void stemRangeWritten(size_t index, const juce::AudioBuffer<float>& audio, int startSample, juce::int64 position,
                           int numSamples) override;
-    void phaseChanged(ai::SeparationPhase phase, bool onGpu) override;
+    void phaseChanged(ai::SeparationPhase newPhase, bool onGpu) override;
     void separationRestarted() override;
 
 private:
