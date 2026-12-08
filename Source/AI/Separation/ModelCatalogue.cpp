@@ -129,6 +129,10 @@ std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const ju
     p.numChannels = 2;
     p.numOverlap = 2;
 
+    // Chunking, per model: Unblend's reference (unblend/apply.py) splits with split_overlap 0.25 (a
+    // step of three quarters of a chunk) and its triangular weight. MSST's usual num_overlap 2 (a
+    // step of half a chunk) runs about a third more chunks for the same track, and the time is
+    // almost all in the chunks.
     if (modelId == bsRoFormerSwId)
     {
         p.hopSize = 512;
@@ -136,6 +140,8 @@ std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const ju
         p.sources = {"bass", "drums", "other", "vocals", "guitar", "piano"};
         p.numStems = 6;
         p.outputComplement = false;
+        p.splitOverlap = 0.25; // step 441600
+        p.chunkWindow = ChunkWindow::triangular;
         return p;
     }
     if (modelId == bsRoFormerAnvuewId)
@@ -145,6 +151,8 @@ std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const ju
         p.sources = {"vocals", "other"};
         p.numStems = 1;
         p.outputComplement = true;
+        p.splitOverlap = 0.25; // step 720000
+        p.chunkWindow = ChunkWindow::triangular;
         return p;
     }
     if (modelId == melBandRoFormerKimId)
@@ -154,6 +162,8 @@ std::optional<RoFormerParameters> ModelCatalogue::getRoFormerParameters(const ju
         p.sources = {"vocals", "other"};
         p.numStems = 1;
         p.outputComplement = true;
+        p.splitOverlap = 0.25; // step 264600
+        p.chunkWindow = ChunkWindow::triangular;
         return p;
     }
     return std::nullopt;

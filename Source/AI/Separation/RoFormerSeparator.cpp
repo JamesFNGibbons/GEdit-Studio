@@ -139,6 +139,13 @@ juce::Result RoFormerParameters::getStems(std::vector<Stem>& stems) const
     return juce::Result::ok();
 }
 
+int RoFormerParameters::getStep() const noexcept
+{
+    if (splitOverlap > 0.0)
+        return juce::jmax(1, static_cast<int>(static_cast<double>(segmentSamples) * (1.0 - splitOverlap)));
+    return juce::jmax(1, segmentSamples / juce::jmax(1, numOverlap));
+}
+
 juce::Result RoFormerParameters::validate() const
 {
     if (fftSize < 2 || !juce::isPowerOfTwo(fftSize))
@@ -153,6 +160,8 @@ juce::Result RoFormerParameters::validate() const
         return juce::Result::fail("This separation model's channel count isn't supported.");
     if (numOverlap < 1)
         return juce::Result::fail("The separation overlap must be at least 1.");
+    if (!(splitOverlap >= 0.0 && splitOverlap < 1.0))
+        return juce::Result::fail("The separation overlap must be at least 0 and less than 1.");
     if (outputComplement && numStems != 1)
         return juce::Result::fail("The separation model's stem list doesn't match its outputs.");
     std::vector<Stem> stems;
@@ -513,8 +522,9 @@ juce::Result RoFormerSeparator::runChunks(int numSamples, int firstSample, const
     ChunkSettings settings;
     settings.chunkLength = params.segmentSamples;
     settings.numOverlap = params.numOverlap;
+    settings.stepLength = params.splitOverlap > 0.0 ? params.getStep() : 0; // 0: from numOverlap
     settings.numStems = params.numStems;
-    settings.window = ChunkWindow::fade;
+    settings.window = params.chunkWindow;
 
     core::JobContext* contextPointer = nullptr;
     core::JobContext context(

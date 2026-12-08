@@ -22,6 +22,7 @@
 
 #pragma once
 
+#include "AI/ChunkedRunner.h"
 #include "AI/InferenceSession.h"
 #include "AI/Separation/Separator.h"
 #include "AI/Stems.h"
@@ -65,8 +66,19 @@ struct RoFormerParameters
         here as mix - sources[0] ("output_complement"). */
     bool outputComplement = false;
 
-    /** MSST's num_overlap: chunks start every segmentSamples / numOverlap samples (ai::ChunkedRunner). */
+    /** MSST's num_overlap: chunks start every segmentSamples / numOverlap samples (ai::ChunkedRunner).
+        Used when splitOverlap is 0. */
     int numOverlap = 2;
+
+    /** Unblend's split_overlap: the share of a chunk the next one overlaps, so chunks start every
+        int(segmentSamples * (1 - splitOverlap)) samples (0.25: a step of three quarters of a chunk,
+        which no whole numOverlap gives). 0 uses numOverlap instead. 0 <= splitOverlap < 1. The
+        model's time scales with the number of chunks, so this is the main speed setting. */
+    double splitOverlap = 0.0;
+
+    /** How each chunk's output is weighted when the chunks are overlap-added: MSST's fade (the
+        default), or Unblend's triangular split weight, which goes with splitOverlap. */
+    ChunkWindow chunkWindow = ChunkWindow::fade;
 
     std::string inputReal = "spec_real", inputImag = "spec_imag";
     std::string outputReal = "out_spec_real", outputImag = "out_spec_imag";
@@ -76,6 +88,11 @@ struct RoFormerParameters
 
     /** fftSize / 2 + 1: every onesided bin, uncropped. */
     int getNumBins() const noexcept { return fftSize / 2 + 1; }
+
+    /** Samples from one chunk's start to the next: int(segmentSamples * (1 - splitOverlap)) when
+        splitOverlap is set (as unblend/apply.py computes its stride), else segmentSamples /
+        numOverlap. At least 1. */
+    int getStep() const noexcept;
 
     /** The stems separate() produces: the first numStems sources, then the complement if there is
         one. A vocal model's complement ("other" in Unblend's metadata) is Stem::instrumental. Fails
@@ -97,7 +114,8 @@ std::optional<Stem> stemFromSourceName(const juce::String& name);
 /** A RoFormer separator: up to six stems (BS-RoFormer SW) or vocals plus their complement
     (BS-RoFormer anvuew, Mel-Band RoFormer Kim).
 
-    Per chunk of segmentSamples (ai::ChunkedRunner: MSST's overlap-add with its fade window; the
+    Per chunk of segmentSamples (ai::ChunkedRunner: overlap-add with the parameters' step and window,
+    MSST's fade by default and Unblend's triangular weight in the catalogue; the
     last chunk is completed by reflection or zeros, so every call has the graph's fixed T):
     1. dsp::Stft: torch.stft(center=True, reflect, periodic Hann, unnormalized), all n_fft / 2 + 1
        bins, laid out planar as spec_real / spec_imag [1, C, F, T].

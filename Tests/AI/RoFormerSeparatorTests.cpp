@@ -415,12 +415,63 @@ public:
             expect(ModelCatalogue::describeModel(unknown, rate, stems).failed());
         }
 
+        beginTest("The catalogue chunks every RoFormer as Unblend does: a quarter overlap, triangular weight");
+        {
+            for (const auto& model : {ModelCatalogue::getSixStemModel(), ModelCatalogue::getBsRoFormerAnvuew(),
+                                      ModelCatalogue::getMelBandRoFormerKim()})
+            {
+                const auto params = ModelCatalogue::getRoFormerParameters(model.id);
+                expect(params.has_value(), model.id);
+                if (!params.has_value())
+                    continue;
+                expectWithinAbsoluteError(params->splitOverlap, 0.25, 1.0e-12);
+                expect(params->chunkWindow == ChunkWindow::triangular, model.id);
+                expect(params->validate().wasOk(), model.id);
+                // int(L * 0.75), as unblend/apply.py computes the stride.
+                expectEquals(params->getStep(), static_cast<int>(static_cast<double>(params->segmentSamples) * 0.75));
+            }
+            expectEquals(ModelCatalogue::getRoFormerParameters("bs-roformer-sw")->getStep(), 441600);
+            expectEquals(ModelCatalogue::getRoFormerParameters("bs-roformer-anvuew")->getStep(), 720000);
+            expectEquals(ModelCatalogue::getRoFormerParameters("melband-roformer-kim")->getStep(), 264600);
+
+            // A third fewer model calls than MSST's num_overlap 2 for a 4:42 track at 44.1 kHz.
+            const auto sw = *ModelCatalogue::getRoFormerParameters("bs-roformer-sw");
+            ChunkSettings unblend;
+            unblend.chunkLength = sw.segmentSamples;
+            unblend.numOverlap = 1;
+            unblend.stepLength = sw.getStep();
+            ChunkSettings msst;
+            msst.chunkLength = sw.segmentSamples;
+            msst.numOverlap = 2;
+            const auto length = static_cast<int>(282.0 * 44100.0);
+            const auto fewer = ChunkedRunner(unblend).getNumChunks(length);
+            const auto more = ChunkedRunner(msst).getNumChunks(length);
+            logMessage("BS-RoFormer SW, 4:42: " + juce::String(fewer) + " chunks (was " + juce::String(more) + ")");
+            expectLessThan(fewer * 4, more * 3);
+
+            // Out of range overlaps are refused.
+            auto wrong = sw;
+            wrong.splitOverlap = 1.0;
+            expect(wrong.validate().failed());
+            wrong.splitOverlap = -0.1;
+            expect(wrong.validate().failed());
+        }
+
         beginTest("From the playhead: separateFrom() writes every sample once, identical to separateStream()");
         {
             const auto mix = makeNoise(3001, 5);
-            for (const auto complement : {false, true})
+            for (const auto variant : {0, 1, 2, 3})
             {
-                const auto params = smallParameters(complement ? 1 : 6, complement);
+                // MSST's num_overlap 2 with its fade, and the catalogue's Unblend chunking (a step of
+                // 48 that doesn't divide the 64-sample chunk, triangular weight).
+                const bool complement = (variant & 1) != 0;
+                auto params = smallParameters(complement ? 1 : 6, complement);
+                if ((variant & 2) != 0)
+                {
+                    params.splitOverlap = 0.25;
+                    params.chunkWindow = ChunkWindow::triangular;
+                    expectEquals(params.getStep(), 48);
+                }
                 const auto plane = static_cast<size_t>(2 * params.getNumBins() * params.getNumFrames());
                 const auto numStems = static_cast<size_t>(params.numStems);
                 // Non-linear in the spectrum, so a wrong join shows.

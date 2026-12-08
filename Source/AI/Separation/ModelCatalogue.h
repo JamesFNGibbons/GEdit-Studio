@@ -77,7 +77,9 @@ struct ModelCatalogue
     static std::optional<MdxParameters> getMdxParameters(const juce::String& modelId);
 
     /** The RoFormer settings of the model with id `modelId`, or nullopt if it isn't a RoFormer. These
-        are fallbacks: the model's own metadata overrides them when it is loaded. */
+        are fallbacks: the model's own metadata overrides them when it is loaded. The chunking
+        (splitOverlap 0.25 with ChunkWindow::triangular, as Unblend runs them) isn't in the metadata,
+        so it always comes from here. */
     static std::optional<RoFormerParameters> getRoFormerParameters(const juce::String& modelId);
 
     /** The HT Demucs or SCNet settings of the model with id `modelId`, or nullopt if it is neither.
