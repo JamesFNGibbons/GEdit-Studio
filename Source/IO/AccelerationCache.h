@@ -65,6 +65,10 @@ public:
     /** Core ML's cache folder for `key`: "<folder>/CoreML/<key>" (not created here). Any thread. */
     juce::File getCoreMLCacheFolder(const juce::String& key) const;
 
+    /** Creates getCoreMLCacheFolder(`key`) if it doesn't exist yet, so Core ML can write its compiled
+        model there. */
+    juce::Result createCoreMLCacheFolder(const juce::String& key) const;
+
     /** The decision stored for `key`, parsed, or nullopt if there is none, the key isn't valid or the
         file isn't a JSON object. */
     std::optional<juce::var> readDecision(const juce::String& key) const;

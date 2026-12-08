@@ -57,6 +57,13 @@ juce::File AccelerationCache::getCoreMLCacheFolder(const juce::String& key) cons
     return folder.getChildFile("CoreML").getChildFile(key);
 }
 
+juce::Result AccelerationCache::createCoreMLCacheFolder(const juce::String& key) const
+{
+    if (!isValidKey(key))
+        return juce::Result::fail("\"" + key + "\" can't name an acceleration cache entry.");
+    return getCoreMLCacheFolder(key).createDirectory();
+}
+
 std::optional<juce::var> AccelerationCache::readDecision(const juce::String& key) const
 {
     if (!isValidKey(key))

@@ -126,8 +126,16 @@ BenchmarkMeasurement measureOnce(const ModelInfo& model, const juce::MemoryBlock
     BenchmarkMeasurement measured;
     measured.provider = provider;
 
-    const auto options = ModelCatalogue::getInferenceOptions(
-        model.id, provider, cache.getCoreMLCacheFolder(ProviderSelector::getCacheKey(model)));
+    const auto key = ProviderSelector::getCacheKey(model);
+    if (provider == ExecutionProvider::coreml)
+    {
+        if (const auto created = cache.createCoreMLCacheFolder(key); created.failed())
+        {
+            measured.result = created;
+            return measured;
+        }
+    }
+    const auto options = ModelCatalogue::getInferenceOptions(model.id, provider, cache.getCoreMLCacheFolder(key));
 
     FootprintSampler footprint;
     auto error = juce::Result::ok();
@@ -261,7 +269,12 @@ juce::Result SeparatorBenchmark::chooseOptions(const ModelInfo& model, const io:
     if (core::Job::isCancelledResult(chosen))
         return chosen;
 
-    options = ModelCatalogue::getInferenceOptions(model.id, choice.provider, cache.getCoreMLCacheFolder(key));
+    // The benchmark made the Core ML cache; it may have been deleted since. Without it, Core ML
+    // compiles into a temporary folder instead.
+    auto coreMLCache = cache.getCoreMLCacheFolder(key);
+    if (choice.provider == ExecutionProvider::coreml && cache.createCoreMLCacheFolder(key).failed())
+        coreMLCache = juce::File();
+    options = ModelCatalogue::getInferenceOptions(model.id, choice.provider, coreMLCache);
     return chosen;
 }
 
