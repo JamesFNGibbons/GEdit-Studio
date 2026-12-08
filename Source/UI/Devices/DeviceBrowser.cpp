@@ -45,7 +45,7 @@ std::optional<juce::String> DeviceBrowser::typeIdFromDrag(const juce::var& descr
     const auto text = description.toString();
     if (!text.startsWith(devicePrefix))
         return std::nullopt;
-    return text.substringStart(static_cast<int>(juce::String(devicePrefix).length()));
+    return text.substring(juce::String(devicePrefix).length());
 }
 
 void DeviceBrowser::setCollapsed(bool shouldCollapse)
